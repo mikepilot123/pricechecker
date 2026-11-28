@@ -280,6 +280,7 @@
     const question = String(textArg ?? input.value).trim();
     const spoken = voiceAsked;
     voiceAsked = false;
+    unlockSpeech();
     if (!question || busy) return;
     stopListening();
     stopSpeaking();
@@ -371,6 +372,7 @@
     const listen = e.target.closest("[data-speak]");
     if (listen) {
       const wasThis = speakingButton === listen;
+      unlockSpeech();
       stopSpeaking();
       if (!wasThis) speak(listen.closest(".orin-msg")?.dataset.raw || "", listen);
       return;
@@ -417,8 +419,14 @@
     if (!speakAll) stopSpeaking();
   }
 
-  // iOS only lets a page speak after a tap has started speech once.
+  // iOS only lets a page play sound after a tap has started it once, so the
+  // first tap primes both the device voice and the audio player Gemini uses.
+  const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+  let audioEl = null;
   function unlockSpeech() {
+    if (!audioEl && typeof Audio === "function") {
+      try { audioEl = new Audio(); audioEl.src = SILENT_WAV; audioEl.play().catch(() => {}); } catch (_) { audioEl = null; }
+    }
     if (!synth || speechUnlocked) return;
     speechUnlocked = true;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); } catch (_) { /* ignore */ }
@@ -492,17 +500,72 @@
       .trim();
   }
 
-  function speak(markdown, button) {
-    if (!synth) return;
+  // Sentences packed into pieces of at most `max` characters.
+  function chunkText(text, max) {
+    return text.match(/[^.!?]+[.!?]*\s*/g)?.reduce((out, sentence) => {
+      if (out.length && (out[out.length - 1] + sentence).length < max) out[out.length - 1] += sentence;
+      else out.push(sentence.slice(0, max));
+      return out;
+    }, []) || [text.slice(0, max)];
+  }
+
+  // Gemini's voice when it's switched on and answering; otherwise (or the
+  // moment it fails) the device's own voice, so an answer is always read.
+  let geminiVoiceOffUntil = 0;
+  let speakToken = 0;
+  async function speak(markdown, button) {
     const text = speakable(markdown);
     if (!text) return;
     stopSpeaking();
+    const token = speakToken;
+    speakingButton = button || null;
+    if (status?.voice?.engine !== "gemini" || Date.now() < geminiVoiceOffUntil) { deviceSpeak(text, button); return; }
+    if (button) button.textContent = "Preparing voice…";
+    const pieces = chunkText(text, 850);
+    const fetchPiece = (piece) => post({ action: "speak", text: piece });
+    let next = fetchPiece(pieces[0]);
+    for (let i = 0; i < pieces.length; i++) {
+      let clip;
+      try { clip = await next; } catch (err) {
+        if (token !== speakToken) return;
+        const limited = /limit/i.test(err.message || "");
+        geminiVoiceOffUntil = Date.now() + (limited ? 10 : 2) * 60_000;
+        if (limited) voiceStatus("Gemini's voice has reached its free limit for now — using this device's voice.");
+        deviceSpeak(pieces.slice(i).join(" "), button);
+        return;
+      }
+      if (token !== speakToken) return;
+      if (i + 1 < pieces.length) next = fetchPiece(pieces[i + 1]);
+      if (button) button.textContent = "Stop reading";
+      const played = await playClip(clip);
+      if (token !== speakToken) return;
+      if (!played) { deviceSpeak(pieces.slice(i).join(" "), button); return; }
+    }
+    resetSpeakingButton(button);
+  }
+
+  function playClip({ audio, mimeType }) {
+    return new Promise((resolve) => {
+      let url = "";
+      try {
+        const bytes = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0));
+        url = URL.createObjectURL(new Blob([bytes], { type: mimeType || "audio/wav" }));
+      } catch (_) { resolve(false); return; }
+      const el = audioEl || (audioEl = new Audio());
+      const done = (ok) => { el.onended = el.onerror = null; URL.revokeObjectURL(url); resolve(ok); };
+      el.onended = () => done(true);
+      el.onerror = () => done(false);
+      el.src = url;
+      const playing = el.play();
+      if (playing && playing.catch) playing.catch(() => done(false));
+    });
+  }
+
+  function deviceSpeak(text, button) {
+    if (!synth) { resetSpeakingButton(button); return; }
     // Short pieces: some browsers cut off a single long utterance.
-    const pieces = text.match(/[^.!?]+[.!?]*\s*/g)?.reduce((out, sentence) => {
-      if (out.length && (out[out.length - 1] + sentence).length < 220) out[out.length - 1] += sentence;
-      else out.push(sentence);
-      return out;
-    }, []) || [text];
+    const pieces = chunkText(text, 220);
+    const token = speakToken;
     const voice = pickVoice();
     speakingButton = button || null;
     if (speakingButton) speakingButton.textContent = "Stop reading";
@@ -511,7 +574,7 @@
       u.lang = voice?.lang || english;
       if (voice) u.voice = voice;
       u.rate = 1.02;
-      if (i === pieces.length - 1) u.onend = u.onerror = () => resetSpeakingButton(button);
+      if (i === pieces.length - 1) u.onend = u.onerror = () => { if (token === speakToken) resetSpeakingButton(button); };
       synth.speak(u);
     });
   }
@@ -533,11 +596,12 @@
   }
 
   function stopSpeaking() {
-    if (!synth) return;
+    speakToken += 1;
     const button = speakingButton;
     speakingButton = null;
     if (button) button.textContent = "Listen";
-    synth.cancel();
+    if (audioEl && audioEl.onended) { audioEl.pause(); audioEl.onended(); }
+    if (synth) synth.cancel();
   }
 
   // Leaving the page or the app stops the mic and the voice.
@@ -645,6 +709,20 @@
             <div class="select-wrap"><select id="orinSetMode" class="text-input select-input">
               ${["auto", "fast", "advanced"].map((m) => `<option value="${m}" ${s.defaultMode === m ? "selected" : ""}>${m === "auto" ? "Auto (recommended)" : m === "fast" ? "Fast" : "Advanced"}</option>`).join("")}
             </select></div>
+            <label class="field-label" for="orinSetVoiceEngine">Spoken voice</label>
+            <div class="select-wrap"><select id="orinSetVoiceEngine" class="text-input select-input">
+              <option value="gemini" ${s.voice.engine === "gemini" ? "selected" : ""}>Gemini voice — natural, free tier</option>
+              <option value="device" ${s.voice.engine === "device" ? "selected" : ""}>This device's own voice</option>
+            </select></div>
+            <div class="orin-voice-pick" id="orinVoicePick" ${s.voice.engine === "gemini" ? "" : "hidden"}>
+              <div class="select-wrap"><select id="orinSetVoice" class="text-input select-input" aria-label="Gemini voice">
+                ${(data.voices || []).map((v) => `<option value="${esc(v.name)}" ${s.voice.name === v.name ? "selected" : ""}>${esc(v.name)} — ${esc(v.style)}</option>`).join("")}
+              </select></div>
+              <button type="button" class="ghost-btn" id="orinVoiceSample"><svg class="icon"><use href="#i-speaker"></use></svg>Play sample</button>
+            </div>
+            <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
+              ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
+              : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
             <p class="orin-fine">Models: ${esc((s.provider === "gemini" ? s.geminiModels.fast : [s.models.fast]).map(modelName).join(" → "))} (Fast) · ${esc((s.provider === "gemini" ? s.geminiModels.advanced : [s.models.advanced]).map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
@@ -656,13 +734,32 @@
         </div></div>
       </div>`;
     modal.hidden = false;
+    $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
+    $("orinVoiceSample").onclick = async () => {
+      const btn = $("orinVoiceSample");
+      unlockSpeech();
+      stopSpeaking();
+      btn.disabled = true;
+      const label = btn.innerHTML;
+      btn.textContent = "Preparing…";
+      try {
+        const clip = await post({ action: "speak", voice: $("orinSetVoice").value, text: "Hi, I'm Sorin. Three repairs are waiting for parts, and two are ready for collection." });
+        btn.textContent = "Playing…";
+        await playClip(clip);
+      } catch (err) {
+        window.RPC_TOAST?.(err.message || "Couldn't play the sample.");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = label;
+      }
+    };
     $("orinSettingsSave").onclick = async () => {
       const budget = Number($("orinSetBudget").value);
       const errEl = $("orinSettingsError");
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.");
         refreshStatus();

@@ -390,7 +390,13 @@ function sse(chunks) {
   let sent = false;
   return { ok: true, status: 200, body: { getReader: () => ({ read: async () => (sent ? { done: true } : (sent = true, { done: false, value: bytes })) }) } };
 }
+const titleCalls = [];
 gemini.setGeminiFetch(async (url, init) => {
+  // Conversation titles: a separate, non-streamed request.
+  if (url.endsWith(":generateContent")) {
+    titleCalls.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: "\"Phones waiting for parts.\"\n" }] } }] }) };
+  }
   geminiCalls.push({ url, init, body: JSON.parse(init.body) });
   const step = geminiScript.shift();
   if (step.status) return { ok: false, status: step.status, text: async () => step.detail || "" };
@@ -483,6 +489,99 @@ await test("endpoint: status reports the provider and its key", async () => {
   assert.equal(st.payload.provider, "gemini");
   assert.equal(st.payload.keyName, "GEMINI_API_KEY");
   assert.equal(st.payload.connected, true);
+});
+
+await test("conversations get short names: an AI title on Gemini, a few words otherwise", async () => {
+  const { shortTitle, cleanSuggestedTitle } = await import("../lib/orin/titles.js");
+  assert.equal(shortTitle("Hey Sorin, can you please tell me which phones have been waiting on parts the longest? And why?"), "Which phones have been waiting");
+  assert.equal(shortTitle("check invoices to confirm the exact model of phones"), "Check invoices to confirm");
+  assert.equal(shortTitle("   "), "New conversation");
+  assert.equal(cleanSuggestedTitle('Title: "October profit."'), "October profit");
+  assert.equal(cleanSuggestedTitle("Here is a much longer sentence that is clearly not a short title at all"), "");
+
+  titleCalls.length = 0;
+  geminiScript = [{ chunks: [{ candidates: [{ content: { parts: [{ text: "Two are waiting." }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] }];
+  const result = await agent.askOrin({ question: "Can you tell me which phones have been waiting for parts for more than two weeks and what each one needs?", ctx: staffCtx });
+  assert.equal(titleCalls.length, 1);
+  const [conv] = (await db.query("SELECT title FROM orin_conversations WHERE id = $1", [result.conversationId])).rows;
+  assert.equal(conv.title, "Phones waiting for parts");
+
+  // A follow-up in the same conversation doesn't rename it.
+  geminiScript = [{ chunks: [{ candidates: [{ content: { parts: [{ text: "Ok." }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] }];
+  await agent.askOrin({ question: "thanks", conversationId: result.conversationId, ctx: staffCtx });
+  assert.equal(titleCalls.length, 1);
+
+  // Older long titles are shown short.
+  await db.query("UPDATE orin_conversations SET title = $1 WHERE id = $2", ["what were our best selling repairs over the last three months compared with before", result.conversationId]);
+  const { listConversations } = await import("../lib/orin/store.js");
+  const listed = (await listConversations({ deviceId: staffDevice, role: "employee" })).find((c) => c.id === result.conversationId);
+  assert.equal(listed.title, "What were our best selling");
+});
+
+// ---- Gemini voice ---------------------------------------------------------------
+const speech = await import("../lib/orin/speech.js");
+const ttsCalls = [];
+let ttsScript = [];
+speech.setSpeechFetch(async (url, init) => {
+  ttsCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+  const turn = ttsScript.shift() || { status: 200 };
+  if (turn.status !== 200) return { ok: false, status: turn.status, json: async () => ({}) };
+  const pcm = Buffer.alloc(4800, 1).toString("base64");
+  return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: pcm } }] } }] }) };
+});
+
+await test("voice: status says Gemini voice; speak returns a playable WAV in the chosen voice", async () => {
+  speech.resetSpeechCooldowns();
+  ttsCalls.length = 0;
+  const st = await call(orinApi, { action: "status" }, staffCredential);
+  assert.deepEqual(st.payload.voice, { engine: "gemini", name: "Kore" });
+  const r = await call(orinApi, { action: "speak", text: "Two repairs are waiting for parts." }, staffCredential);
+  assert.equal(r.payload.ok, true, r.payload.error);
+  assert.equal(r.payload.mimeType, "audio/wav");
+  const wav = Buffer.from(r.payload.audio, "base64");
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+  assert.equal(wav.readUInt32LE(24), 24000, "sample rate from the response");
+  assert.equal(wav.length, 44 + 4800);
+  const sent = ttsCalls[0];
+  assert.match(sent.url, /gemini-3\.8-flash-tts:generateContent$/);
+  assert.equal(sent.headers["x-goog-api-key"], "gemini-test-key");
+  assert.ok(!sent.url.includes("gemini-test-key"), "key never in the URL");
+  assert.deepEqual(sent.body.generationConfig.responseModalities, ["AUDIO"]);
+  assert.equal(sent.body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Kore");
+  assert.match(JSON.stringify(sent.body.contents), /Two repairs are waiting for parts/);
+});
+
+await test("voice: a retired model is skipped; when all are over the limit, a clear 'limit' answer", async () => {
+  speech.resetSpeechCooldowns();
+  ttsCalls.length = 0;
+  ttsScript = [{ status: 404 }, { status: 200 }];
+  const r = await call(orinApi, { action: "speak", text: "Hello." }, staffCredential);
+  assert.equal(r.payload.model, "gemini-3.1-flash-tts-preview");
+  ttsScript = [{ status: 429 }, { status: 429 }];
+  const limited = await call(orinApi, { action: "speak", text: "Hello." }, staffCredential);
+  assert.equal(limited.payload.ok, false);
+  assert.equal(limited.payload.code, "limit");
+  assert.match(limited.payload.error, /free limit/);
+  ttsCalls.length = 0;
+  await call(orinApi, { action: "speak", text: "Hello." }, staffCredential);
+  assert.equal(ttsCalls.length, 0, "models over the limit are rested instead of hammered");
+});
+
+await test("voice: only the owner can sample other voices; the owner's choice is saved for everyone", async () => {
+  speech.resetSpeechCooldowns();
+  ttsCalls.length = 0;
+  await call(orinApi, { action: "speak", text: "Hi.", voice: "Puck" }, staffCredential);
+  assert.equal(ttsCalls.at(-1).body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Kore");
+  await call(orinApi, { action: "speak", text: "Hi.", voice: "Puck", ownerPin: "9876" }, ownerCredential);
+  assert.equal(ttsCalls.at(-1).body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Puck");
+  const got = await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential);
+  assert.equal(got.payload.voices.length, 30);
+  await call(orinApi, { action: "saveSettings", settings: { voice: { engine: "gemini", name: "Sulafat" } }, ownerPin: "9876" }, ownerCredential);
+  assert.equal((await call(orinApi, { action: "status" }, staffCredential)).payload.voice.name, "Sulafat");
+  await call(orinApi, { action: "saveSettings", settings: { voice: { engine: "robot" } }, ownerPin: "9876" }, ownerCredential);
+  assert.equal((await config.getOrinSettings()).voice.engine, "gemini", "unknown engine ignored");
+  await call(orinApi, { action: "saveSettings", settings: { voice: { engine: "device" } }, ownerPin: "9876" }, ownerCredential);
+  assert.equal((await call(orinApi, { action: "status" }, staffCredential)).payload.voice.engine, "device");
 });
 
 console.log(`All ${passed} Sorin tests passed`);

@@ -9430,6 +9430,10 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-voice-status[hidden] { display: none; }
 .orin-voice-status.is-live { color: var(--orin-ink); }
 .orin-voice-status.is-error { color: var(--danger); }
+.orin-voice-pick { display: flex; gap: 8px; align-items: center; }
+.orin-voice-pick[hidden] { display: none; }
+.orin-voice-pick .select-wrap { flex: 1; }
+.orin-voice-pick .ghost-btn { white-space: nowrap; }
 .orin-fine { margin: 0; color: var(--text-dim); font-size: 0.75rem; }
 .orin-ask-btn .icon { color: var(--orin); }
 .orin-settings-panel { max-width: 560px; }

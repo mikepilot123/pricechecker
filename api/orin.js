@@ -14,6 +14,8 @@ import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChai
 import { budgetStatus, usageBreakdown, BudgetError } from "../lib/orin/budget.js";
 import { askOrin, hasApiKey, apiKeyName } from "../lib/orin/agent.js";
 import { listConversations, getMessages, ownsConversation, deleteConversation, purgeOldConversations } from "../lib/orin/store.js";
+import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../lib/orin/speech.js";
+import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 
 export const maxDuration = 60;
 
@@ -58,11 +60,11 @@ export default async function handler(req, res) {
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, settings, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment() });
+      return res.status(200).json({ ok: true, settings, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured() });
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "pricing", "limits", "disabledDevices", "retentionDays"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }
@@ -88,6 +90,7 @@ export default async function handler(req, res) {
         // Staff see the budget's state, not its figures.
         budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
         models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] },
+        voice: { engine: settings.voice.engine === "gemini" && geminiConfigured() ? "gemini" : "device", name: settings.voice.name },
       });
     }
     if (switchedOff) return res.status(200).json({ ok: false, error: "Sorin is switched off. The owner can turn it on in Sorin Settings.", disabled: true });
@@ -103,6 +106,17 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: await deleteConversation(body.id, { deviceId, role }) });
     }
     if (action === "ask") return streamAnswer(req, res, body, ctx);
+    if (action === "speak") {
+      // A sample in another voice is for the owner's settings preview only.
+      const voice = role === "owner" && isGeminiVoice(body.voice) ? body.voice : settings.voice.name;
+      try {
+        const spoken = await synthesizeSpeech({ text: body.text, voice, models: settings.voice.models });
+        return res.status(200).json({ ok: true, ...spoken });
+      } catch (err) {
+        if (!(err instanceof SpeechError)) throw err;
+        return res.status(200).json({ ok: false, error: err.message, code: err.code });
+      }
+    }
     return res.status(400).json({ ok: false, error: "Unknown action" });
   } catch (err) {
     console.error("Sorin error:", err?.message || err);

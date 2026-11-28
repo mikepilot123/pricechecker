@@ -361,3 +361,11 @@ spend is needed. Claude stays available: Sorin settings → AI service.
   products. Sorin's tools never send phone numbers or emails; repair details,
   customer names and business figures are still sent when a question needs
   them. A paid Gemini key (or Claude) avoids this — no code change needed.
+
+## Voice (added after Phase 1)
+
+- **Asking by voice:** the browser's own speech recognition (Chrome/Edge/Safari). The mic button is hidden where it isn't supported.
+- **Answers read aloud:** by default in a **Gemini voice** — Gemini's text-to-speech through the existing `GEMINI_API_KEY` (`action: "speak"` in `api/orin.js`, `lib/orin/speech.js`). The owner picks one of the 30 prebuilt voices in Sorin Settings, with a sample button.
+- Speech models are tried in order (`settings.voice.models`); a model answering 404/400 (renamed or retired) is skipped for an hour, and one answering 429 (free-tier limit) for a minute.
+- When no model can answer, the page switches to the device's own voice for 10 minutes (2 minutes after other errors), so answers are always read.
+- The free-tier limits for speech models weren't verified when this was written (Google's docs weren't reachable from the build environment). Check AI Studio for the current model names and limits.
