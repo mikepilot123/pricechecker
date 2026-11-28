@@ -307,8 +307,8 @@ await test("notes: lead search and lead notes; no phone numbers or emails", asyn
 });
 
 const wipeTestExpenses = async () => {
-  await db.exec("DELETE FROM bank_transactions WHERE id LIKE 'CASHEXP_ESRN%' OR id IN ('CASHEXP_EDITME1', 'CASHEXP_SUPPLIERX', 'CASHEXP_BANKEXP_T1')");
-  await db.exec("DELETE FROM expenses WHERE id LIKE 'ESRN%' OR id IN ('EDITME1', 'SUPPLIERX', 'BANKEXP_T1')");
+  await db.exec("DELETE FROM bank_transactions WHERE id LIKE 'CASHEXP_ESRN%' OR id LIKE 'CASHEXP_BANKEXP_%' OR id IN ('CASHEXP_EDITME1', 'CASHEXP_SUPPLIERX') OR notes LIKE '%(sorin test)%'");
+  await db.exec("DELETE FROM expenses WHERE id LIKE 'ESRN%' OR id LIKE 'BANKEXP_%' OR id IN ('EDITME1', 'SUPPLIERX') OR vendor = 'Repair guys (test)'");
 };
 
 await test("expenses: Sorin only drafts; the owner's confirmation saves once and takes cash out", async () => {
@@ -362,23 +362,16 @@ await test("expenses: Sorin only drafts; the owner's confirmation saves once and
   await wipeTestExpenses();
 });
 
-await test("expenses: Sorin drafts changes to existing expenses; the owner confirms; linked ones are refused", async () => {
+await test("expenses: Sorin drafts changes to existing expenses; the owner confirms", async () => {
   await reset();
   const o = { ...ownerCtx, hidden: [] };
   const mk = async (id, fields) => (await call(intake, { action: "addExpense", id, date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Ainsley", amount: 350, notes: "screen", ...fields }, ownerCredential)).payload.expense;
-  const e1 = await mk("EDITME1", {});
-  await mk("BANKEXP_T1", { vendor: "Bank withdrawal", amount: 90 });
-  // An expense that is a repair's supplier cost.
-  const linkedExp = await mk("SUPPLIERX", { vendor: "Supplier", amount: 120 });
-  const originalLink = (await db.query("SELECT parts_check_expense_id AS v FROM tickets WHERE id = $1", [r1.id])).rows[0].v;
-  await db.query("UPDATE tickets SET parts_check_expense_id = $1 WHERE id = $2", [linkedExp.id, r1.id]);
+  await mk("EDITME1", {});
 
-  // Finding: ids and whether each can be changed.
+  // Finding: ids, and which belong to another record.
   const found = JSON.parse((await runTool("find_expenses", { query: "ainsley" }, o)).content).expenses;
-  assert.ok(found.find((e) => e.id === "EDITME1").ok);
-  const all = JSON.parse((await runTool("find_expenses", {}, o)).content).expenses;
-  assert.match(all.find((e) => e.id === "BANKEXP_T1").reason, /Bank account page/);
-  assert.match(all.find((e) => e.id === "SUPPLIERX").reason, new RegExp("repair #" + r1.id));
+  assert.ok(found.find((e) => e.id === "EDITME1"));
+  assert.equal(found.find((e) => e.id === "EDITME1").linkedTo, undefined);
   // Staff, hidden Accounting and the switch all keep these tools away.
   for (const c of [staffCtx, { ...o, hidden: ["accounting"] }]) assert.match((await runTool("find_expenses", {}, c)).content, /Not permitted/);
   assert.match((await runTool("draft_expense_update", { expenseId: "EDITME1", amount: 340 }, { ...o, allowExpenses: false })).content, /Not permitted/);
@@ -390,7 +383,7 @@ await test("expenses: Sorin drafts changes to existing expenses; the owner confi
   assert.equal(draft.before.amount, 350);
   assert.equal(Number(draft.amount), 340);
   assert.equal(Number((await db.query("SELECT amount FROM expenses WHERE id = 'EDITME1'")).rows[0].amount), 350, "a draft writes nothing");
-  for (const [input, msg] of [[{ expenseId: "BANKEXP_T1", amount: 5 }, /Bank account page/], [{ expenseId: "SUPPLIERX", amount: 5 }, /supplier cost/], [{ expenseId: "NOPE", amount: 5 }, /No expense/], [{ expenseId: "EDITME1" }, /what should change/], [{ expenseId: "EDITME1", amount: 350 }, /already how/], [{ expenseId: "EDITME1", date: "2999-01-01" }, /future/]]) {
+  for (const [input, msg] of [[{ expenseId: "NOPE", amount: 5 }, /No expense/], [{ expenseId: "EDITME1" }, /what should change/], [{ expenseId: "EDITME1", amount: 350 }, /already how/], [{ expenseId: "EDITME1", date: "2999-01-01" }, /future/]]) {
     assert.match((await runTool("draft_expense_update", input, o)).content, msg, JSON.stringify(input));
   }
 
@@ -406,12 +399,56 @@ await test("expenses: Sorin drafts changes to existing expenses; the owner confi
   assert.equal(ok.payload.ok, true, ok.payload.error);
   assert.equal(Number(ok.payload.expense.amount), 340);
   assert.equal(Number((await db.query("SELECT amount FROM bank_transactions WHERE id = 'CASHEXP_EDITME1'")).rows[0].amount), 340, "Cash on hand follows");
-  // Linked kinds are refused at save time too.
-  assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: { id: "SUPPLIERX", updatedAt: "x", amount: 5, date: draft.date, category: "Parts" }, ownerPin: "9876" }, ownerCredential)).payload.error, /supplier cost/);
   await call(orinApi, { action: "saveSettings", settings: { allowExpenses: false }, ownerPin: "9876" }, ownerCredential);
   assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: body, ownerPin: "9876" }, ownerCredential)).payload.error, /switched off/);
   await call(orinApi, { action: "saveSettings", settings: { allowExpenses: true }, ownerPin: "9876" }, ownerCredential);
-  await db.query("UPDATE tickets SET parts_check_expense_id = $1 WHERE id = $2", [originalLink, r1.id]);
+  await wipeTestExpenses();
+});
+
+await test("expenses: changes to a withdrawal's expense or a repair's supplier cost go through that record", async () => {
+  await reset();
+  const o = { ...ownerCtx, hidden: [] };
+  const save = (dr, extra = {}) => call(orinApi, { action: "saveExpenseUpdate", draft: { id: dr.id, updatedAt: dr.updatedAt, amount: Number(dr.amount), date: dr.date, category: dr.category, vendor: dr.vendor, notes: dr.notes, ...extra }, ownerPin: "9876" }, ownerCredential);
+
+  // A cash withdrawal on the Bank account page makes a BANKEXP_ expense.
+  const tx = (await call(intake, { action: "addBankTransaction", kind: "withdrawal", accountType: "cash", amount: 150, category: "Yesh", notes: "150 given to Lorenzo for scroll (sorin test)", ownerPin: "9876" }, ownerCredential)).payload.transaction;
+  assert.match(tx.expenseId, /^BANKEXP_/);
+  const listed = JSON.parse((await runTool("find_expenses", { query: "yesh" }, o)).content).expenses.find((e) => e.id === tx.expenseId);
+  assert.equal(listed.linkedTo.kind, "bank withdrawal");
+  // Its category can't change; everything else can.
+  assert.match((await runTool("draft_expense_update", { expenseId: tx.expenseId, category: "Parts" }, o)).content, /always \\"Cash withdrawal\\"/);
+  const bd = JSON.parse((await runTool("draft_expense_update", { expenseId: tx.expenseId, amount: 100, notes: "100 given to Lorenzo for scroll (sorin test)" }, o)).content).expenseDraft;
+  assert.deepEqual(bd.changed.sort(), ["amount", "notes"], "the category isn't counted as a change");
+  assert.equal(bd.lockCategory, true);
+  assert.match(bd.linkedNote, /Bank account page/);
+  const bs = await save(bd);
+  assert.equal(bs.payload.ok, true, bs.payload.error);
+  const row = (await db.query("SELECT amount, notes, category FROM bank_transactions WHERE id = $1", [tx.id])).rows[0];
+  assert.equal(Number(row.amount), 100, "the withdrawal itself changed");
+  assert.equal(row.notes, "100 given to Lorenzo for scroll (sorin test)");
+  assert.equal(row.category, "Yesh");
+  const be = (await db.query("SELECT amount, category, vendor FROM expenses WHERE id = $1", [tx.expenseId])).rows[0];
+  assert.equal(Number(be.amount), 100, "and its expense followed");
+  assert.equal(be.category, "Cash withdrawal");
+  assert.equal(be.vendor, "Yesh");
+
+  // A repair's supplier cost.
+  const rx = await addRepair({ customerName: "Supplier Fake (test)", device: "iPad 10", issues: "Screen Cracked / Broken", repairCost: "900" });
+  const sc = await call(intake, { action: "setSupplierCost", id: rx.id, spent: true, amount: 150, vendor: "Repair guys (test)", ownerPin: "9876" }, ownerCredential);
+  const expId = sc.payload.expense.id;
+  assert.equal(JSON.parse((await runTool("find_expenses", { query: "repair guys" }, o)).content).expenses.find((e) => e.id === expId).linkedTo.id, rx.id);
+  const sd = JSON.parse((await runTool("draft_expense_update", { expenseId: expId, amount: 300 }, o)).content).expenseDraft;
+  assert.match(sd.linkedNote, new RegExp("repair #" + rx.id));
+  const ss = await save(sd);
+  assert.equal(ss.payload.ok, true, ss.payload.error);
+  assert.equal(Number(ss.payload.expense.amount), 300);
+  const t = (await db.query("SELECT parts_check_expense_id FROM tickets WHERE id = $1", [rx.id])).rows[0];
+  assert.equal(t.parts_check_expense_id, expId, "still the same linked expense");
+  const log = (await db.query("SELECT change_summary AS summary FROM ticket_versions WHERE ticket_id = $1 ORDER BY version_number DESC LIMIT 1", [rx.id])).rows[0];
+  assert.match(log?.summary || "", /Supplier cost changed: TT\$150\.00 to Repair guys \(test\) → TT\$300\.00/);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM expenses WHERE vendor = 'Repair guys (test)'")).rows[0].n, 1, "no second expense");
+
+  await db.query("DELETE FROM tickets WHERE id = $1", [rx.id]);
   await wipeTestExpenses();
 });
 

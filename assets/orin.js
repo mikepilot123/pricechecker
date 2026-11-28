@@ -1129,18 +1129,19 @@
     const card = document.createElement("div");
     card.className = "orin-expense-card";
     card.dataset.draftId = d.id;
-    const cats = d.categories || ["Parts", "Tools", "Rent", "Utilities", "Marketing", "Other"];
+    const baseCats = d.categories || ["Parts", "Tools", "Rent", "Utilities", "Marketing", "Other"];
+    const cats = d.category && !baseCats.includes(d.category) ? [d.category, ...baseCats] : baseCats;
     const isUpdate = d.kind === "update";
     const label = { amount: "Amount", date: "Date", category: "Category", vendor: "Paid to", notes: "Notes" };
     const fmt = (k, v) => (k === "amount" ? "TT$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2 }) : v || "—");
     const changes = isUpdate ? (d.changed || []).map((k) => `<li><strong>${esc(label[k])}:</strong> <s>${esc(fmt(k, d.before[k]))}</s> → <strong>${esc(fmt(k, d[k]))}</strong></li>`).join("") : "";
     card.innerHTML = `
       <p class="field-label">${isUpdate ? "Change to an existing expense" : "Expense"} — waiting for your confirmation</p>
-      ${isUpdate ? `<p class="orin-fine">${esc(d.before.vendor || d.before.category)} · ${esc(d.before.date)} · currently ${esc(fmt("amount", d.before.amount))}</p><ul class="ci-list-plain">${changes}</ul>` : ""}
+      ${isUpdate ? `<p class="orin-fine">${esc(d.before.vendor || d.before.category)} · ${esc(d.before.date)} · currently ${esc(fmt("amount", d.before.amount))}</p><ul class="ci-list-plain">${changes}</ul>${d.linkedNote ? `<p class="orin-fine"><strong>${esc(d.linkedNote)}</strong></p>` : ""}` : ""}
       <div class="orin-expense-grid">
         <label><span>Amount (TT$)</span><input class="text-input" type="number" min="0.01" step="0.01" data-x="amount" value="${esc(d.amount)}" /></label>
         <label><span>Date</span><input class="text-input" type="date" data-x="date" value="${esc(d.date)}" /></label>
-        <label><span>Category</span><span class="select-wrap"><select class="text-input select-input" data-x="category">${cats.map((c) => `<option ${c === d.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></span></label>
+        <label><span>Category</span><span class="select-wrap"><select class="text-input select-input" data-x="category" ${d.lockCategory ? "disabled" : ""}>${cats.map((c) => `<option ${c === d.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></span></label>
         <label><span>Paid to</span><input class="text-input" data-x="vendor" maxlength="80" value="${esc(d.vendor)}" placeholder="Supplier or shop" /></label>
         <label class="orin-expense-wide"><span>Notes</span><input class="text-input" data-x="notes" maxlength="300" value="${esc(d.notes)}" /></label>
       </div>

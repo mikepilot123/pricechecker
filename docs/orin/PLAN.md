@@ -426,6 +426,8 @@ How it works:
 ### Changing an existing expense
 
 - `find_expenses` lists recent expenses with their ids. `draft_expense_update` prepares a change to one (amount, date, category, paid-to, notes) and saves nothing. The card shows the old and new values and has **Save change** (`action: "saveExpenseUpdate"`, same guards as saving a new expense).
-- Refused, with the reason and where to change it instead: a repair's **supplier cost** (it's tied to that repair's parts check) and expenses that come from a **bank withdrawal** (`BANKEXP_…`).
+- Any expense can be changed. Two kinds belong to another record and are saved through it, so the two stay in step (the card says so):
+  - an expense made by a **bank/cash withdrawal** (`bank_transactions.expense_id`): the withdrawal is changed with `updateBankTransaction` (amount, date, paid to → the withdrawal's category, notes) and its expense follows. Its category stays Cash/Bank withdrawal.
+  - a repair's **supplier cost** (`tickets.parts_check_expense_id`, parts check "expense"): changed with `setSupplierCost`, so the repair's summary records "Supplier cost changed: was → now"; category and notes go on the expense directly.
 - A change is refused if the expense was edited by anyone after Sorin prepared the draft (compared by its last-updated time), so nothing is silently overwritten. Cash on hand follows the new amount through the normal `updateExpense`.
 - Dates that haven't changed aren't re-validated; a new date can't be in the future or over a year old.
