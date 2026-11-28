@@ -9654,3 +9654,11 @@ body.orin-vm-open { overflow: hidden; }
   .ci-msg { max-width: 92%; }
 }
 .ci-drawer.ci-stay, .ci-drawer.ci-stay .modal-panel { animation: none !important; }
+
+/* Sorin: expense card (draft waiting for confirmation) */
+.orin-expense-card { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--orin); border-radius: 12px; background: var(--card); }
+.orin-expense-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.orin-expense-grid label { display: grid; gap: 3px; font-size: 0.8rem; color: var(--text-dim); }
+.orin-expense-wide { grid-column: span 2; }
+.orin-expense-card .orin-error[hidden] { display: none; }
+@media (max-width: 480px) { .orin-expense-grid { grid-template-columns: 1fr; } .orin-expense-wide { grid-column: auto; } }

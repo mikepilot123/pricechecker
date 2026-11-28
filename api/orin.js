@@ -18,6 +18,7 @@ import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../
 import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 import { saveNoteFromChat } from "../lib/orin/notes.js";
+import { saveExpenseDraft } from "../lib/orin/expense-draft.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
 
 export const maxDuration = 60;
@@ -58,7 +59,7 @@ export default async function handler(req, res) {
       role = "owner";
     }
     const ciSettings = await getCiSettings();
-    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
+    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, allowExpenses: settings.allowExpenses, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
 
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
@@ -68,7 +69,7 @@ export default async function handler(req, res) {
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "pricing", "limits", "disabledDevices", "retentionDays"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }
@@ -92,6 +93,7 @@ export default async function handler(req, res) {
         defaultMode: settings.defaultMode,
         advancedAvailable: (role === "owner" || settings.employeeAdvanced) && budget.advancedAllowed,
         allowNotes: settings.allowNotes,
+        allowExpenses: settings.allowExpenses,
         // Staff see the budget's state, not its figures.
         budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
         models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] },
@@ -133,6 +135,18 @@ export default async function handler(req, res) {
       const result = await saveNoteFromChat({ repair: body.repair, note: body.note });
       if (result.error) return res.status(200).json({ ok: false, error: result.error });
       return res.status(200).json({ ok: true, ...result });
+    }
+    if (action === "saveExpense") {
+      // The owner's tap on a draft card: owner PIN, Accounting visible on this device, setting on.
+      if (ownerOnly()) return;
+      if (!settings.allowExpenses) return res.status(200).json({ ok: false, error: "Expenses from Sorin are switched off in Sorin settings." });
+      if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting isn't available on this device." });
+      try {
+        const expense = await saveExpenseDraft(body.draft);
+        return res.status(200).json({ ok: true, expense: { id: expense.id, date: expense.date, category: expense.category, vendor: expense.vendor, amount: expense.amount } });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: err.message || "The expense couldn't be saved." });
+      }
     }
     if (action === "liveTool") {
       const results = await runLiveTools({ calls: body.calls, heard: body.heard, lastAnswer: body.lastAnswer, ctx, settings });

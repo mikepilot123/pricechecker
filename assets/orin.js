@@ -151,7 +151,7 @@
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
-            <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. The only thing it can change is adding notes you ask for.</p>
+            <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. It only adds the notes you ask for, and prepares expenses for you to confirm.</p>
           </form>
         </div>
       </section>`;
@@ -292,6 +292,7 @@
     const working = answerEl.querySelector(".orin-working-text");
     let raw = "";
     let meta = {};
+    const drafts = [];
     busy = new AbortController();
     $("orinSend").hidden = true;
     $("orinStop").hidden = false;
@@ -331,6 +332,7 @@
           if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
+          else if (event.type === "expenseDraft") drafts.push(event.draft);
           else if (event.type === "done") meta = { ...meta, ...event };
           else if (event.type === "error") throw new Error(event.message);
         }
@@ -339,6 +341,7 @@
       answerEl.querySelector(".orin-working")?.remove();
       answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
       answerEl.dataset.raw = raw;
+      for (const d of drafts) answerEl.appendChild(expenseCard(d));
       if (!spoken && speakAll && raw.trim()) speak(raw, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) { status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted }; renderBanner(); }
       loadConversations();
@@ -665,6 +668,7 @@
       results = calls.map((c) => ({ id: c.id, name: c.name, response: { error: err.message || "The lookup failed." } }));
     }
     if (vm.live !== live) return;
+    for (const r of results) if (r.response?.expenseDraft) showLiveExpenseDraft(r.response.expenseDraft);
     liveSend(vm, { toolResponse: { functionResponses: results } });
     if (vm.state === "thinking") setVoiceState("thinking");
   }
@@ -1120,6 +1124,53 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) { stopListening(); stopSpeaking(); } });
   window.addEventListener("rpc-view-change", (e) => { if (e.detail !== "orin") { stopListening(); stopSpeaking(); } });
 
+  // ---- Expenses Sorin prepared: nothing is saved until the owner taps Save ----------
+  function expenseCard(d) {
+    const card = document.createElement("div");
+    card.className = "orin-expense-card";
+    card.dataset.draftId = d.id;
+    const cats = d.categories || ["Parts", "Tools", "Rent", "Utilities", "Marketing", "Other"];
+    card.innerHTML = `
+      <p class="field-label">Expense — waiting for your confirmation</p>
+      <div class="orin-expense-grid">
+        <label><span>Amount (TT$)</span><input class="text-input" type="number" min="0.01" step="0.01" data-x="amount" value="${esc(d.amount)}" /></label>
+        <label><span>Date</span><input class="text-input" type="date" data-x="date" value="${esc(d.date)}" /></label>
+        <label><span>Category</span><span class="select-wrap"><select class="text-input select-input" data-x="category">${cats.map((c) => `<option ${c === d.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></span></label>
+        <label><span>Paid to</span><input class="text-input" data-x="vendor" maxlength="80" value="${esc(d.vendor)}" placeholder="Supplier or shop" /></label>
+        <label class="orin-expense-wide"><span>Notes</span><input class="text-input" data-x="notes" maxlength="300" value="${esc(d.notes)}" /></label>
+      </div>
+      <p class="orin-fine">Saving takes this out of Cash on hand, like any expense added in Accounting.</p>
+      <p class="orin-error" data-x-error hidden></p>
+      <div class="orin-note-actions"><button type="button" class="ghost-btn" data-x-cancel>Discard</button><button type="button" class="primary-btn" data-x-save>Save expense</button></div>`;
+    card.querySelector("[data-x-cancel]").onclick = () => { card.outerHTML = `<p class="orin-note">Expense discarded — nothing was saved.</p>`; };
+    card.querySelector("[data-x-save]").onclick = async () => {
+      const err = card.querySelector("[data-x-error]");
+      const btn = card.querySelector("[data-x-save]");
+      const val = (k) => card.querySelector(`[data-x="${k}"]`).value;
+      err.hidden = true;
+      btn.disabled = true;
+      btn.textContent = "Saving…";
+      try {
+        const r = await post({ action: "saveExpense", draft: { id: d.id, amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
+        card.outerHTML = `<p class="orin-note-saved">✓ Expense saved: TT$${esc(Number(r.expense.amount).toLocaleString("en-US", { minimumFractionDigits: 2 }))} · ${esc(r.expense.category)}${r.expense.vendor ? " · " + esc(r.expense.vendor) : ""} · ${esc(r.expense.date)}. It's in Accounting and has come off Cash on hand.</p>`;
+        window.RPC_TOAST?.("Expense saved.");
+      } catch (e) {
+        err.textContent = e.message || "The expense couldn't be saved.";
+        err.hidden = false;
+        btn.disabled = false;
+        btn.textContent = "Save expense";
+      }
+    };
+    return card;
+  }
+
+  // In voice mode the card goes into the chat thread behind the voice screen; Sorin says it's waiting.
+  function showLiveExpenseDraft(d) {
+    const el = addMessage("assistant", `<div class="orin-body"><p>I've prepared an expense for TT$${esc(Number(d.amount).toLocaleString("en-US"))} — check it in the chat and tap <strong>Save expense</strong> when you're ready.</p></div>`);
+    el.appendChild(expenseCard(d));
+    window.RPC_TOAST?.("An expense is waiting for your confirmation in the Sorin chat.");
+  }
+
   // ---- Save an answer as a repair note -------------------------------------------
   // Markdown → plain text that reads well in the repair's notes.
   function plainNote(md) {
@@ -1321,6 +1372,7 @@
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetNotes" ${s.allowNotes ? "checked" : ""} /><span><strong>Sorin may add notes</strong><small>When asked, Sorin adds internal notes to repairs and leads, starting "Sorin:". It can't edit or delete notes or change anything else.</small></span></label>
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetExpenses" ${s.allowExpenses ? "checked" : ""} /><span><strong>Sorin may prepare expenses</strong><small>The owner asks; Sorin fills in an expense card. Nothing is saved until you tap Save expense.</small></span></label>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
             <p class="orin-fine">Models: ${esc((s.provider === "gemini" ? s.geminiModels.fast : [s.models.fast]).map(modelName).join(" → "))} (Fast) · ${esc((s.provider === "gemini" ? s.geminiModels.advanced : [s.models.advanced]).map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
@@ -1357,7 +1409,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, allowNotes: $("orinSetNotes").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, allowNotes: $("orinSetNotes").checked, allowExpenses: $("orinSetExpenses").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.");
         refreshStatus();

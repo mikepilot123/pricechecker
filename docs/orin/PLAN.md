@@ -414,3 +414,11 @@ How it works:
   - The note saves as an internal repair note starting "Sorin:" (`action: "saveNote"`, `lib/orin/notes.js`).
 - The button follows the owner's "Sorin may add notes" switch.
 - Asking Sorin by text or voice also accepts "save/record/log that (to the repair)" and "add this to the … repair", as well as "note"/"jot"/"write down".
+
+## Expenses from Sorin (drafts only)
+
+- The owner asks ("I paid Ainsley 350 for the iPhone screen"); Sorin calls `draft_expense`, which saves nothing. A card appears in the chat (and in the chat thread behind voice mode) with amount, date, category, paid-to and notes, all editable.
+- The expense is recorded only when the owner taps **Save expense** (`action: "saveExpense"`). Owner PIN, Accounting visible on that device, and the "Sorin may prepare expenses" setting are all required.
+- It goes through the app's normal `addExpense`, so the cash comes off Cash on hand (the `CASHEXP_` ledger row) exactly as for an expense added in Accounting. Notes end "Added via Sorin".
+- A draft's id is the expense id, so tapping Save twice can't record it twice. Amount must be > 0 and ≤ TT$1,000,000; the date can't be in the future or over a year old.
+- Sorin can't edit or delete expenses, and can't mark cash as reclaimable.
