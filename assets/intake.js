@@ -304,6 +304,7 @@
     if (target === "pendingExpenses") window.dispatchEvent(new Event("rpc-enter-pending-expenses"));
     if (target === "orin") window.dispatchEvent(new CustomEvent("rpc-enter-orin", { detail: window.RPC_ORIN_CONTEXT || { view: previousView } }));
     window.RPC_CURRENT_VIEW = target;
+    window.dispatchEvent(new CustomEvent("rpc-view-change", { detail: target }));
   }
   window.RPC_SHOW_VIEW = navigateTo;
   navBtns.forEach((btn) => {

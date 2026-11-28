@@ -10,6 +10,7 @@
   const LS_OWNER_PIN = "rpc_parts_owner_pin";
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
   const LS_MODE = "rpc_orin_mode";
+  const LS_SPEAK = "rpc_orin_speak";
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const store = {
@@ -133,6 +134,7 @@
                 <button type="button" role="radio" data-mode="fast" title="Quick everyday answers">Fast</button>
                 <button type="button" role="radio" data-mode="advanced" title="Deeper analysis">Advanced</button>
               </div>
+              <button type="button" class="ghost-btn orin-icon-btn orin-speak-btn" id="orinSpeakBtn" aria-pressed="false" hidden><svg class="icon"><use href="#i-speaker"></use></svg></button>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-history-toggle" id="orinHistoryToggle" title="Conversations" aria-label="Conversations"><svg class="icon"><use href="#i-clock"></use></svg></button>
@@ -144,9 +146,11 @@
             <div class="orin-context" id="orinContext" hidden></div>
             <div class="orin-input-row">
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything about the shop…"></textarea>
+              <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Ask by voice" title="Ask by voice" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
+            <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. It can't change anything.</p>
           </form>
         </div>
@@ -157,8 +161,13 @@
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
     });
     $("orinInput").addEventListener("input", autosize);
-    $("orinStop").addEventListener("click", () => busy?.abort());
-    $("orinNew").addEventListener("click", () => { conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
+    $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
+    $("orinMic").addEventListener("click", toggleListening);
+    $("orinSpeakBtn").addEventListener("click", () => { unlockSpeech(); setSpeakAll(!speakAll); });
+    $("orinMic").hidden = !Recognition;
+    $("orinSpeakBtn").hidden = !synth;
+    setSpeakAll(speakAll);
+    $("orinNew").addEventListener("click", () => { stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
     $("orinOwner").addEventListener("click", toggleOwner);
     $("orinSettingsBtn").addEventListener("click", openSettings);
     $("orinHistoryToggle").addEventListener("click", () => $("orinSidebar").classList.toggle("is-open"));
@@ -247,6 +256,7 @@
     return `<div class="orin-msg-foot">
       <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}</span>
       <button type="button" class="orin-copy" data-copy>Copy</button>
+      ${synth ? `<button type="button" class="orin-copy" data-speak>Listen</button>` : ""}
     </div>`;
   }
 
@@ -268,7 +278,11 @@
   async function send(textArg) {
     const input = $("orinInput");
     const question = String(textArg ?? input.value).trim();
+    const spoken = voiceAsked;
+    voiceAsked = false;
     if (!question || busy) return;
+    stopListening();
+    stopSpeaking();
     input.value = "";
     autosize();
     addMessage("user", `<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
@@ -291,7 +305,7 @@
       const res = await fetch(ORIN_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, mode, page: pageContext }),
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, mode, page: spoken ? { ...(pageContext || {}), voice: true } : pageContext }),
         signal: busy.signal,
       });
       const type = res.headers.get("content-type") || "";
@@ -324,6 +338,7 @@
       answerEl.querySelector(".orin-working")?.remove();
       answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
       answerEl.dataset.raw = raw;
+      if ((spoken || speakAll) && raw.trim()) speak(raw, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) { status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted }; renderBanner(); }
       loadConversations();
     } catch (err) {
@@ -353,6 +368,13 @@
       navigator.clipboard?.writeText(raw).then(() => { copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1500); }).catch(() => {});
       return;
     }
+    const listen = e.target.closest("[data-speak]");
+    if (listen) {
+      const wasThis = speakingButton === listen;
+      stopSpeaking();
+      if (!wasThis) speak(listen.closest(".orin-msg")?.dataset.raw || "", listen);
+      return;
+    }
     const link = e.target.closest(".orin-repair-link");
     if (link) {
       e.preventDefault();
@@ -360,6 +382,167 @@
       setTimeout(() => window.RPC_OPEN_TICKET_BY_ID?.(link.dataset.repair), 50);
     }
   }
+
+  // ---- Voice ----------------------------------------------------------------------
+  // Speech-to-text and text-to-speech come from the browser itself (free). The
+  // browser's speech service (Google in Chrome, Apple in Safari) hears the audio.
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const synth = window.speechSynthesis || null;
+  const english = (navigator.language || "").toLowerCase().startsWith("en") ? navigator.language : "en-US";
+  let recognitionLang = english;
+  let recognizer = null;
+  let voiceAsked = false; // the question about to be sent was spoken
+  let speakAll = store.get(LS_SPEAK) === "1";
+  let speakingButton = null;
+  let speechUnlocked = false;
+
+  function voiceStatus(text, tone) {
+    const el = $("orinVoiceStatus");
+    if (!el) return;
+    el.hidden = !text;
+    el.textContent = text || "";
+    el.className = "orin-voice-status" + (tone ? " is-" + tone : "");
+  }
+
+  function setSpeakAll(on) {
+    speakAll = !!on;
+    store.set(LS_SPEAK, speakAll ? "1" : "0");
+    const btn = $("orinSpeakBtn");
+    if (!btn) return;
+    btn.classList.toggle("is-on", speakAll);
+    btn.setAttribute("aria-pressed", String(speakAll));
+    const label = speakAll ? "Reading answers aloud — tap to turn off" : "Read every answer aloud (answers to spoken questions are always read)";
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    if (!speakAll) stopSpeaking();
+  }
+
+  // iOS only lets a page speak after a tap has started speech once.
+  function unlockSpeech() {
+    if (!synth || speechUnlocked) return;
+    speechUnlocked = true;
+    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); } catch (_) { /* ignore */ }
+  }
+
+  function toggleListening() {
+    if (recognizer) { recognizer.stop(); return; }
+    if (busy || !Recognition) return;
+    stopSpeaking();
+    unlockSpeech();
+    const input = $("orinInput");
+    const before = input.value.trim();
+    let heard = "";
+    let failed = "";
+    const rec = new Recognition();
+    rec.lang = recognitionLang;
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e) => {
+      heard = Array.from(e.results).map((r) => r[0].transcript).join("").trim();
+      input.value = [before, heard].filter(Boolean).join(" ");
+      autosize();
+    };
+    rec.onerror = (e) => { failed = e.error || "error"; };
+    rec.onend = () => {
+      recognizer = null;
+      $("orinMic")?.classList.remove("is-listening");
+      if (failed === "language-not-supported" && recognitionLang !== "en-US") { recognitionLang = "en-US"; voiceStatus(""); toggleListening(); return; }
+      if (failed && failed !== "no-speech" && failed !== "aborted") { voiceStatus(voiceError(failed), "error"); return; }
+      if (!heard) { voiceStatus(failed === "no-speech" ? "Didn't catch that — tap the mic and try again." : ""); return; }
+      voiceStatus("");
+      voiceAsked = true;
+      send();
+    };
+    try { rec.start(); } catch (err) { voiceStatus(voiceError(err && err.name), "error"); return; }
+    recognizer = rec;
+    $("orinMic").classList.add("is-listening");
+    voiceStatus("Listening… ask your question, then pause. Tap the mic to stop.", "live");
+  }
+
+  function stopListening() {
+    if (!recognizer) return;
+    const rec = recognizer;
+    rec.onend = () => { recognizer = null; $("orinMic")?.classList.remove("is-listening"); voiceStatus(""); };
+    try { rec.abort(); } catch (_) { /* ignore */ }
+  }
+
+  function voiceError(code) {
+    if (code === "not-allowed" || code === "service-not-allowed" || code === "NotAllowedError") return "The microphone is blocked for this app. Allow it in the browser's site settings, then try again.";
+    if (code === "audio-capture") return "No microphone was found on this device.";
+    if (code === "network") return "Voice needs an internet connection — check the connection and try again.";
+    return "Voice input didn't work this time. Try again, or type the question.";
+  }
+
+  // Markdown → something pleasant to hear.
+  function speakable(md) {
+    return String(md || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/^\s*\|?\s*:?-{3,}.*$/gm, "")
+      .replace(/\|/g, ", ")
+      .replace(/^#+\s*/gm, "")
+      .replace(/^\s*(?:[-*•]|\d+\.)\s+/gm, "")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\*\*|__|[*_`]/g, "")
+      .replace(/#\s?(\w)/g, "number $1")
+      .replace(/\bTTD\b/g, "TT dollars")
+      .replace(/(,\s*){2,}/g, ", ")
+      .replace(/\s*\n+\s*/g, ". ")
+      .replace(/\.\s*\./g, ".")
+      .trim();
+  }
+
+  function speak(markdown, button) {
+    if (!synth) return;
+    const text = speakable(markdown);
+    if (!text) return;
+    stopSpeaking();
+    // Short pieces: some browsers cut off a single long utterance.
+    const pieces = text.match(/[^.!?]+[.!?]*\s*/g)?.reduce((out, sentence) => {
+      if (out.length && (out[out.length - 1] + sentence).length < 220) out[out.length - 1] += sentence;
+      else out.push(sentence);
+      return out;
+    }, []) || [text];
+    const voice = pickVoice();
+    speakingButton = button || null;
+    if (speakingButton) speakingButton.textContent = "Stop reading";
+    pieces.forEach((piece, i) => {
+      const u = new SpeechSynthesisUtterance(piece.trim());
+      u.lang = voice?.lang || english;
+      if (voice) u.voice = voice;
+      u.rate = 1.02;
+      if (i === pieces.length - 1) u.onend = u.onerror = () => resetSpeakingButton(button);
+      synth.speak(u);
+    });
+  }
+
+  function pickVoice() {
+    try { const chosen = window.RPC_PREFERRED_VOICE?.(); if (chosen) return chosen; } catch (_) { /* fall through */ }
+    const voices = synth?.getVoices?.() || [];
+    const lang = english.toLowerCase();
+    return voices.find((v) => v.lang.toLowerCase() === lang && v.localService)
+      || voices.find((v) => v.lang.toLowerCase() === lang)
+      || voices.find((v) => v.lang.toLowerCase().startsWith("en") && v.default)
+      || voices.find((v) => v.lang.toLowerCase().startsWith("en"))
+      || null;
+  }
+
+  function resetSpeakingButton(button) {
+    if (button) button.textContent = "Listen";
+    if (speakingButton === button) speakingButton = null;
+  }
+
+  function stopSpeaking() {
+    if (!synth) return;
+    const button = speakingButton;
+    speakingButton = null;
+    if (button) button.textContent = "Listen";
+    synth.cancel();
+  }
+
+  // Leaving the page or the app stops the mic and the voice.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { stopListening(); stopSpeaking(); } });
+  window.addEventListener("rpc-view-change", (e) => { if (e.detail !== "orin") { stopListening(); stopSpeaking(); } });
 
   // ---- Conversations --------------------------------------------------------------
   async function loadConversations() {

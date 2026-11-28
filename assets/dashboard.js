@@ -2687,6 +2687,8 @@
     }
     return voices.slice().sort((a, b) => rankVoice(a) - rankVoice(b))[0];
   }
+  // Sorin reads its answers in the same voice as the reminders.
+  window.RPC_PREFERRED_VOICE = alertVoice;
 
   // A two-note rising tone in the shape of Siri's, rather than a sample file:
   // nothing to download, nothing to 404 on a cached deploy, and it cuts

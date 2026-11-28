@@ -9419,6 +9419,17 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-send { width: 44px; min-height: 44px; padding: 0; justify-content: center; background: var(--orin); border-color: var(--orin); }
 .orin-send .icon { width: 20px; height: 20px; }
 .orin-send[hidden], .orin-stop[hidden] { display: none; }
+.orin-mic { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+.orin-mic .icon { width: 20px; height: 20px; }
+.orin-mic[hidden], .orin-speak-btn[hidden] { display: none; }
+.orin-mic.is-listening { background: var(--danger); border-color: var(--danger); color: #fff; animation: orin-listen 1.4s ease-in-out infinite; }
+@keyframes orin-listen { 0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45); } 50% { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); } }
+@media (prefers-reduced-motion: reduce) { .orin-mic.is-listening { animation: none; } }
+.orin-speak-btn.is-on { background: var(--orin-soft); border-color: var(--orin); color: var(--orin-ink); }
+.orin-voice-status { margin: 0; font-size: 0.82rem; color: var(--text-dim); }
+.orin-voice-status[hidden] { display: none; }
+.orin-voice-status.is-live { color: var(--orin-ink); }
+.orin-voice-status.is-error { color: var(--danger); }
 .orin-fine { margin: 0; color: var(--text-dim); font-size: 0.75rem; }
 .orin-ask-btn .icon { color: var(--orin); }
 .orin-settings-panel { max-width: 560px; }

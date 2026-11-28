@@ -350,6 +350,16 @@ await test("endpoint: streams an answer; conversations are private to device and
   assert.equal((await call(orinApi, { action: "conversations" }, staffCredential)).payload.conversations.length >= 0, true);
 });
 
+await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
+  const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
+  script = [{ text: "Two repairs are waiting for parts." }];
+  await call(orinApi, { action: "ask", question: "what's waiting on parts", page: { voice: true } }, staffCredential);
+  assert.match(lastUserText(), /asked by voice/);
+  script = [{ text: "Typed answer." }];
+  await call(orinApi, { action: "ask", question: "what's waiting on parts", page: { view: "intake", voice: "yes" } }, staffCredential);
+  assert.doesNotMatch(lastUserText(), /asked by voice/, "only a real true turns voice on");
+});
+
 await test("endpoint: owner can switch Sorin off; it stays off for everyone until switched on", async () => {
   await call(orinApi, { action: "saveSettings", settings: { enabled: false, monthlyBudgetUsd: 25 }, ownerPin: "9876" }, ownerCredential);
   const st = await call(orinApi, { action: "status" }, staffCredential);
