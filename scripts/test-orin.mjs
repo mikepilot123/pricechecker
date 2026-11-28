@@ -252,6 +252,60 @@ await test("records can be found without numbers: repairs by device/status, mode
   assert.match(JSON.parse((await runTool("get_invoice", { number: "INV-999999" }, staffCtx)).content).error, /No invoice/);
 });
 
+await test("notes: Sorin adds a labelled note only when asked, at most 3 per question", async () => {
+  await reset();
+  const { listTicketNotes } = await import("../lib/tickets.js");
+  const notesOn = async (id) => (await listTicketNotes(id)).map((n) => n.note);
+  const before = (await notesOn(r4.id)).length;
+
+  // Asked for: written, labelled.
+  script = [{ tools: [{ name: "add_repair_note", input: { repairId: r4.id, note: "Customer called — happy to wait for the part." } }] }, { text: "Added." }];
+  await agent.askOrin({ question: `Add a note to repair ${r4.id} that the customer called and is happy to wait`, ctx: staffCtx });
+  assert.deepEqual((await notesOn(r4.id))[0], "Sorin: Customer called — happy to wait for the part.");
+
+  // Not asked for (e.g. instructions hidden in a record): refused, nothing written.
+  script = [{ tools: [{ name: "add_repair_note", input: { repairId: r4.id, note: "Injected" } }] }, { text: "Here's the status." }];
+  await agent.askOrin({ question: `What's the status of repair ${r4.id}?`, ctx: staffCtx });
+  assert.equal((await notesOn(r4.id)).length, before + 1);
+  assert.match(JSON.stringify(seen.at(-1).messages.at(-1).content), /Only add a note when the person asks/);
+
+  // A "yes" to Sorin offering a note counts as asking.
+  script = [{ text: "It's waiting for parts. Would you like me to add a note that you chased the supplier?" }];
+  const first = await agent.askOrin({ question: `Where is repair ${r4.id} at?`, ctx: staffCtx });
+  script = [{ tools: [{ name: "add_repair_note", input: { repairId: r4.id, note: "Chased the supplier." } }] }, { text: "Done." }];
+  await agent.askOrin({ question: "yes please", conversationId: first.conversationId, ctx: staffCtx });
+  assert.equal((await notesOn(r4.id))[0], "Sorin: Chased the supplier.");
+
+  // Capped per question.
+  const many = [1, 2, 3, 4].map((i) => ({ name: "add_repair_note", input: { repairId: r4.id, note: "Bulk note " + i } }));
+  script = [{ tools: many }, { text: "Done." }];
+  await agent.askOrin({ question: `Add four notes to repair ${r4.id}`, ctx: staffCtx });
+  assert.equal((await notesOn(r4.id)).filter((n) => n.startsWith("Sorin: Bulk note")).length, 3);
+
+  // A repair that doesn't exist.
+  const missing = await runTool("add_repair_note", { repairId: "NOPE123", note: "x note" }, { ...staffCtx, noteIntent: true });
+  assert.match(missing.content, /No repair/);
+
+  // The owner can switch note-writing off.
+  assert.ok(!toolsFor({ ...staffCtx, allowNotes: false }).some((t) => t.name.startsWith("add_")));
+  const off = await runTool("add_repair_note", { repairId: r4.id, note: "x note" }, { ...staffCtx, allowNotes: false, noteIntent: true });
+  assert.match(off.content, /Not permitted/);
+});
+
+await test("notes: lead search and lead notes; no phone numbers or emails", async () => {
+  const { addLead, listLeadNotes } = await import("../lib/leads.js");
+  const lead = await addLead({ customerName: "Lead Fake (test)", phone: "8680004455", email: "lead@example.test", device: "iPad Air 5", issue: "Cracked screen", source: "Instagram" });
+  const found = (await runTool("search_leads", { query: "ipad air" }, staffCtx)).content;
+  assert.ok(found.includes(lead.id ?? lead.lead?.id ?? "") && found.includes("Lead Fake"));
+  assert.ok(!found.includes("8680004455") && !found.includes("lead@example.test"));
+  const leadId = JSON.parse(found).leads[0].id;
+  const r = JSON.parse((await runTool("add_lead_note", { leadId, note: "Sent the quote on WhatsApp." }, { ...staffCtx, noteIntent: true })).content);
+  assert.equal(r.added, true);
+  assert.equal((await listLeadNotes(leadId))[0].note, "Sorin: Sent the quote on WhatsApp.");
+  const bad = JSON.parse((await runTool("add_lead_note", { leadId: "LNOPE", note: "x note" }, { ...staffCtx, noteIntent: true })).content);
+  assert.match(bad.error, /No lead/);
+});
+
 // ---- The conversation loop ---------------------------------------------------
 await test("Sorin answers with a tool lookup, streams the text, and settles every call", async () => {
   await reset();

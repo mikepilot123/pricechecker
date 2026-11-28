@@ -373,3 +373,17 @@ spend is needed. Claude stays available: Sorin settings → AI service.
 - Speech models are tried in order (`settings.voice.models`); a model answering 404/400 (renamed or retired) is skipped for an hour, and one answering 429 (free-tier limit) for a minute.
 - When no model can answer, the page switches to the device's own voice for 10 minutes (2 minutes after other errors), so answers are always read.
 - The free-tier limits for speech models weren't verified when this was written (Google's docs weren't reachable from the build environment). Check AI Studio for the current model names and limits.
+
+## Writing notes (first write capability, enabled at the owner's request)
+
+- Tools: `add_repair_note` (internal repair notes, `ticket_notes`, never on invoices) and `add_lead_note` (`lead_notes`), plus a read-only `search_leads` to find the lead.
+- Add only: Sorin can't edit or delete notes. Every note starts "Sorin: ".
+- A note is written only when the person's own message asks for one (note / jot / write down / log …), or when they say "yes" to Sorin offering a note. Text inside records can't trigger a write.
+- At most 3 notes per question.
+- The owner can switch this off in Sorin Settings ("Sorin may add notes", `allowNotes`).
+- Preview deployments stay read-only (Sorin is off there).
+
+## Shortcut
+
+- A floating button at the bottom right of every page (above the phone tab bar) opens Sorin in voice mode in the same tap. Browsers without voice input get the Sorin chat instead.
+- It's hidden on the Sorin page, while voice mode is open, and on devices where Sorin is hidden.

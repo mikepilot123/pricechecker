@@ -9517,3 +9517,22 @@ body.orin-vm-open { overflow: hidden; }
 .orin-vm-btn:focus-visible { outline: none; }
 .orin-vm-btn:focus-visible .icon { outline: 3px solid #c4b5fd; outline-offset: 3px; }
 @media (max-height: 640px) { .orin-vm-orb { width: 128px; height: 128px; } .orin-vm-captions { max-height: 26vh; } }
+
+/* ---- Sorin shortcut: floating button, bottom right ------------------------ */
+.orin-fab {
+  position: fixed; z-index: 90;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(var(--bottom-nav-space, env(safe-area-inset-bottom, 0px)) + 16px);
+  width: 56px; height: 56px; border-radius: 50%; border: 0; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #fff;
+  background: radial-gradient(circle at 35% 30%, #c7d2fe 0%, #8b5cf6 38%, #5b3fd9 75%, #3b2a8f 100%);
+  box-shadow: 0 6px 18px rgba(91, 63, 217, 0.38), 0 2px 4px rgba(15, 23, 42, 0.18);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.orin-fab[hidden] { display: none; }
+.orin-fab .icon { width: 24px; height: 24px; stroke-width: 2; }
+.orin-fab:hover { transform: translateY(-2px) scale(1.04); box-shadow: 0 10px 24px rgba(91, 63, 217, 0.45), 0 2px 4px rgba(15, 23, 42, 0.2); }
+.orin-fab:active { transform: scale(0.95); }
+.orin-fab:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 3px; }
+@media print { .orin-fab { display: none !important; } }

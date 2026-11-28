@@ -36,7 +36,7 @@
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
     data_quality: "Checking data quality",
-    list_repairs: "Listing repairs", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
+    list_repairs: "Listing repairs", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
   const MODEL_NAMES = { "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
   // "gemini-3.6-flash" → "Gemini 3.6 Flash"; "gemini-3.5-flash-lite" → "Gemini 3.5 Flash Lite".
@@ -151,7 +151,7 @@
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
-            <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. It can't change anything.</p>
+            <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. The only thing it can change is adding notes you ask for.</p>
           </form>
         </div>
       </section>`;
@@ -464,6 +464,7 @@
       </div>`;
     document.body.appendChild(overlay);
     document.body.classList.add("orin-vm-open");
+    syncShortcut();
     $("orinVmOrb").addEventListener("click", onOrbTap);
     $("orinVmMute").addEventListener("click", toggleVoiceMute);
     $("orinVmEnd").addEventListener("click", closeVoiceMode);
@@ -484,6 +485,7 @@
     try { vm.wakeLock?.release(); } catch (_) { /* ignore */ }
     $("orinVoiceMode")?.remove();
     document.body.classList.remove("orin-vm-open");
+    syncShortcut();
     $("orinMic")?.focus();
   }
   // Leaving Sorin or the app ends voice mode, like hanging up.
@@ -863,6 +865,7 @@
             <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetNotes" ${s.allowNotes ? "checked" : ""} /><span><strong>Sorin may add notes</strong><small>When asked, Sorin adds internal notes to repairs and leads, starting "Sorin:". It can't edit or delete notes or change anything else.</small></span></label>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
             <p class="orin-fine">Models: ${esc((s.provider === "gemini" ? s.geminiModels.fast : [s.models.fast]).map(modelName).join(" → "))} (Fast) · ${esc((s.provider === "gemini" ? s.geminiModels.advanced : [s.models.advanced]).map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
@@ -899,7 +902,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, allowNotes: $("orinSetNotes").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.");
         refreshStatus();
@@ -919,13 +922,16 @@
     }
     renderOwnerButton();
     renderBanner();
+    const vmVoice = document.querySelector(".orin-vm-voice");
+    if (vmVoice) vmVoice.textContent = status?.voice?.engine === "gemini" ? status.voice.name + " voice" : "Device voice";
   }
 
   // ---- Entry --------------------------------------------------------------------
   window.addEventListener("rpc-enter-orin", async (e) => {
     shell();
-    const ctx = e.detail || window.RPC_ORIN_CONTEXT || null;
+    const raw = e.detail || window.RPC_ORIN_CONTEXT || null;
     window.RPC_ORIN_CONTEXT = null;
+    const ctx = raw ? { view: raw.view, repairId: raw.repairId } : null;
     pageContext = ctx && (ctx.repairId || (ctx.view && ctx.view !== "orin")) ? ctx : null;
     // Opened about a specific record ("Ask Sorin" on a repair): a fresh conversation.
     if (pageContext?.repairId && !busy) { conversationId = ""; $("orinThread").innerHTML = ""; }
@@ -933,8 +939,44 @@
     await refreshStatus();
     if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
     loadConversations();
-    if (window.matchMedia("(min-width: 900px)").matches) $("orinInput").focus();
+    if (!voiceMode && window.matchMedia("(min-width: 900px)").matches) $("orinInput").focus();
   });
+
+  // ---- Shortcut: a floating Sorin button, bottom right, on every page ---------
+  // Tap: open Sorin in voice mode (in the same tap, so phones allow the mic).
+  // Browsers without voice input open the Sorin chat instead.
+  function installShortcut() {
+    if ($("orinFab") || !document.body) return;
+    const fab = document.createElement("button");
+    fab.type = "button";
+    fab.id = "orinFab";
+    fab.className = "orin-fab";
+    fab.hidden = true;
+    const label = Recognition ? "Talk to Sorin" : "Ask Sorin";
+    fab.title = label;
+    fab.setAttribute("aria-label", label);
+    fab.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-${Recognition ? "mic" : "orin"}"></use></svg>`;
+    fab.addEventListener("click", () => {
+      unlockSpeech();
+      window.RPC_ORIN_CONTEXT = { view: window.RPC_CURRENT_VIEW || "" };
+      if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");
+      if (Recognition && $("orinMic")) openVoiceMode();
+    });
+    document.body.appendChild(fab);
+    const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
+    if (navBtn && typeof MutationObserver === "function") new MutationObserver(syncShortcut).observe(navBtn, { attributes: true, attributeFilter: ["hidden"] });
+    syncShortcut();
+  }
+  function syncShortcut() {
+    const fab = $("orinFab");
+    if (!fab) return;
+    const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
+    const allowed = !!credential() && !!navBtn && !navBtn.hidden;
+    fab.hidden = !allowed || window.RPC_CURRENT_VIEW === "orin" || !!voiceMode;
+  }
+  window.addEventListener("rpc-view-change", syncShortcut);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installShortcut);
+  else installShortcut();
 
   // "Ask Sorin" from elsewhere (e.g. the repair window): open Sorin about that record.
   window.RPC_ASK_ORIN = (context) => {

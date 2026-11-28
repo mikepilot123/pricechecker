@@ -54,7 +54,7 @@ export default async function handler(req, res) {
       if (ownerDenied) return res.status(ownerDenied.status).json({ ok: false, error: ownerDenied.error, ownerPinRejected: true });
       role = "owner";
     }
-    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures") };
+    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
 
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
@@ -64,7 +64,7 @@ export default async function handler(req, res) {
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "pricing", "limits", "disabledDevices", "retentionDays"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }
