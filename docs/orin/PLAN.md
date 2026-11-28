@@ -421,4 +421,11 @@ How it works:
 - The expense is recorded only when the owner taps **Save expense** (`action: "saveExpense"`). Owner PIN, Accounting visible on that device, and the "Sorin may prepare expenses" setting are all required.
 - It goes through the app's normal `addExpense`, so the cash comes off Cash on hand (the `CASHEXP_` ledger row) exactly as for an expense added in Accounting. Notes end "Added via Sorin".
 - A draft's id is the expense id, so tapping Save twice can't record it twice. Amount must be > 0 and ≤ TT$1,000,000; the date can't be in the future or over a year old.
-- Sorin can't edit or delete expenses, and can't mark cash as reclaimable.
+- Sorin can't delete expenses, and can't mark cash as reclaimable.
+
+### Changing an existing expense
+
+- `find_expenses` lists recent expenses with their ids. `draft_expense_update` prepares a change to one (amount, date, category, paid-to, notes) and saves nothing. The card shows the old and new values and has **Save change** (`action: "saveExpenseUpdate"`, same guards as saving a new expense).
+- Refused, with the reason and where to change it instead: a repair's **supplier cost** (it's tied to that repair's parts check) and expenses that come from a **bank withdrawal** (`BANKEXP_…`).
+- A change is refused if the expense was edited by anyone after Sorin prepared the draft (compared by its last-updated time), so nothing is silently overwritten. Cash on hand follows the new amount through the normal `updateExpense`.
+- Dates that haven't changed aren't re-validated; a new date can't be in the future or over a year old.

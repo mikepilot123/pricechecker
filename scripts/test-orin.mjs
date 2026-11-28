@@ -306,6 +306,11 @@ await test("notes: lead search and lead notes; no phone numbers or emails", asyn
   assert.match(bad.error, /No lead/);
 });
 
+const wipeTestExpenses = async () => {
+  await db.exec("DELETE FROM bank_transactions WHERE id LIKE 'CASHEXP_ESRN%' OR id IN ('CASHEXP_EDITME1', 'CASHEXP_SUPPLIERX', 'CASHEXP_BANKEXP_T1')");
+  await db.exec("DELETE FROM expenses WHERE id LIKE 'ESRN%' OR id IN ('EDITME1', 'SUPPLIERX', 'BANKEXP_T1')");
+};
+
 await test("expenses: Sorin only drafts; the owner's confirmation saves once and takes cash out", async () => {
   await reset();
   const ownerWithAccounting = { ...ownerCtx, hidden: [] };
@@ -354,6 +359,60 @@ await test("expenses: Sorin only drafts; the owner's confirmation saves once and
   assert.match((await call(orinApi, { action: "saveExpense", draft: { ...draft, id: "ESRN" + "B".repeat(20) }, ownerPin: "9876" }, ownerCredential)).payload.error, /switched off/);
   assert.ok(!toolsFor({ ...ownerCtx, allowExpenses: false }).some((t) => t.name === "draft_expense"));
   await call(orinApi, { action: "saveSettings", settings: { allowExpenses: true }, ownerPin: "9876" }, ownerCredential);
+  await wipeTestExpenses();
+});
+
+await test("expenses: Sorin drafts changes to existing expenses; the owner confirms; linked ones are refused", async () => {
+  await reset();
+  const o = { ...ownerCtx, hidden: [] };
+  const mk = async (id, fields) => (await call(intake, { action: "addExpense", id, date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Ainsley", amount: 350, notes: "screen", ...fields }, ownerCredential)).payload.expense;
+  const e1 = await mk("EDITME1", {});
+  await mk("BANKEXP_T1", { vendor: "Bank withdrawal", amount: 90 });
+  // An expense that is a repair's supplier cost.
+  const linkedExp = await mk("SUPPLIERX", { vendor: "Supplier", amount: 120 });
+  const originalLink = (await db.query("SELECT parts_check_expense_id AS v FROM tickets WHERE id = $1", [r1.id])).rows[0].v;
+  await db.query("UPDATE tickets SET parts_check_expense_id = $1 WHERE id = $2", [linkedExp.id, r1.id]);
+
+  // Finding: ids and whether each can be changed.
+  const found = JSON.parse((await runTool("find_expenses", { query: "ainsley" }, o)).content).expenses;
+  assert.ok(found.find((e) => e.id === "EDITME1").ok);
+  const all = JSON.parse((await runTool("find_expenses", {}, o)).content).expenses;
+  assert.match(all.find((e) => e.id === "BANKEXP_T1").reason, /Bank account page/);
+  assert.match(all.find((e) => e.id === "SUPPLIERX").reason, new RegExp("repair #" + r1.id));
+  // Staff, hidden Accounting and the switch all keep these tools away.
+  for (const c of [staffCtx, { ...o, hidden: ["accounting"] }]) assert.match((await runTool("find_expenses", {}, c)).content, /Not permitted/);
+  assert.match((await runTool("draft_expense_update", { expenseId: "EDITME1", amount: 340 }, { ...o, allowExpenses: false })).content, /Not permitted/);
+
+  // A draft changes nothing and shows old → new.
+  const d = JSON.parse((await runTool("draft_expense_update", { expenseId: "EDITME1", amount: 340, notes: "screen (cheaper)" }, o)).content);
+  const draft = d.expenseDraft;
+  assert.deepEqual(draft.changed.sort(), ["amount", "notes"]);
+  assert.equal(draft.before.amount, 350);
+  assert.equal(Number(draft.amount), 340);
+  assert.equal(Number((await db.query("SELECT amount FROM expenses WHERE id = 'EDITME1'")).rows[0].amount), 350, "a draft writes nothing");
+  for (const [input, msg] of [[{ expenseId: "BANKEXP_T1", amount: 5 }, /Bank account page/], [{ expenseId: "SUPPLIERX", amount: 5 }, /supplier cost/], [{ expenseId: "NOPE", amount: 5 }, /No expense/], [{ expenseId: "EDITME1" }, /what should change/], [{ expenseId: "EDITME1", amount: 350 }, /already how/], [{ expenseId: "EDITME1", date: "2999-01-01" }, /future/]]) {
+    assert.match((await runTool("draft_expense_update", input, o)).content, msg, JSON.stringify(input));
+  }
+
+  // Saving: owner only, once, and the cash row follows the new amount.
+  const body = { id: draft.id, updatedAt: draft.updatedAt, amount: 340, date: draft.date, category: "Parts", vendor: "Ainsley", notes: "screen (cheaper)" };
+  assert.equal((await call(orinApi, { action: "saveExpenseUpdate", draft: body }, staffCredential)).status, 403);
+  // Someone else changes it first → refused (nothing is silently overwritten).
+  await call(intake, { action: "updateExpense", id: "EDITME1", notes: "changed elsewhere", ownerPin: "9876" }, ownerCredential);
+  assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: body, ownerPin: "9876" }, ownerCredential)).payload.error, /changed after Sorin prepared/);
+  // Prepared again on the fresh version, it saves.
+  const fresh = JSON.parse((await runTool("draft_expense_update", { expenseId: "EDITME1", amount: 340 }, o)).content).expenseDraft;
+  const ok = await call(orinApi, { action: "saveExpenseUpdate", draft: { ...body, id: fresh.id, updatedAt: fresh.updatedAt, notes: fresh.notes }, ownerPin: "9876" }, ownerCredential);
+  assert.equal(ok.payload.ok, true, ok.payload.error);
+  assert.equal(Number(ok.payload.expense.amount), 340);
+  assert.equal(Number((await db.query("SELECT amount FROM bank_transactions WHERE id = 'CASHEXP_EDITME1'")).rows[0].amount), 340, "Cash on hand follows");
+  // Linked kinds are refused at save time too.
+  assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: { id: "SUPPLIERX", updatedAt: "x", amount: 5, date: draft.date, category: "Parts" }, ownerPin: "9876" }, ownerCredential)).payload.error, /supplier cost/);
+  await call(orinApi, { action: "saveSettings", settings: { allowExpenses: false }, ownerPin: "9876" }, ownerCredential);
+  assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: body, ownerPin: "9876" }, ownerCredential)).payload.error, /switched off/);
+  await call(orinApi, { action: "saveSettings", settings: { allowExpenses: true }, ownerPin: "9876" }, ownerCredential);
+  await db.query("UPDATE tickets SET parts_check_expense_id = $1 WHERE id = $2", [originalLink, r1.id]);
+  await wipeTestExpenses();
 });
 
 // ---- The conversation loop ---------------------------------------------------

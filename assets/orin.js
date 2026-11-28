@@ -36,7 +36,7 @@
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
     data_quality: "Checking data quality",
-    list_repairs: "Listing repairs", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
+    list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_expense_update: "Preparing the change", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
   const MODEL_NAMES = { "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
   // "gemini-3.6-flash" → "Gemini 3.6 Flash"; "gemini-3.5-flash-lite" → "Gemini 3.5 Flash Lite".
@@ -1130,8 +1130,13 @@
     card.className = "orin-expense-card";
     card.dataset.draftId = d.id;
     const cats = d.categories || ["Parts", "Tools", "Rent", "Utilities", "Marketing", "Other"];
+    const isUpdate = d.kind === "update";
+    const label = { amount: "Amount", date: "Date", category: "Category", vendor: "Paid to", notes: "Notes" };
+    const fmt = (k, v) => (k === "amount" ? "TT$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2 }) : v || "—");
+    const changes = isUpdate ? (d.changed || []).map((k) => `<li><strong>${esc(label[k])}:</strong> <s>${esc(fmt(k, d.before[k]))}</s> → <strong>${esc(fmt(k, d[k]))}</strong></li>`).join("") : "";
     card.innerHTML = `
-      <p class="field-label">Expense — waiting for your confirmation</p>
+      <p class="field-label">${isUpdate ? "Change to an existing expense" : "Expense"} — waiting for your confirmation</p>
+      ${isUpdate ? `<p class="orin-fine">${esc(d.before.vendor || d.before.category)} · ${esc(d.before.date)} · currently ${esc(fmt("amount", d.before.amount))}</p><ul class="ci-list-plain">${changes}</ul>` : ""}
       <div class="orin-expense-grid">
         <label><span>Amount (TT$)</span><input class="text-input" type="number" min="0.01" step="0.01" data-x="amount" value="${esc(d.amount)}" /></label>
         <label><span>Date</span><input class="text-input" type="date" data-x="date" value="${esc(d.date)}" /></label>
@@ -1139,10 +1144,10 @@
         <label><span>Paid to</span><input class="text-input" data-x="vendor" maxlength="80" value="${esc(d.vendor)}" placeholder="Supplier or shop" /></label>
         <label class="orin-expense-wide"><span>Notes</span><input class="text-input" data-x="notes" maxlength="300" value="${esc(d.notes)}" /></label>
       </div>
-      <p class="orin-fine">Saving takes this out of Cash on hand, like any expense added in Accounting.</p>
+      <p class="orin-fine">${isUpdate ? "Saving updates this expense in Accounting and Cash on hand." : "Saving takes this out of Cash on hand, like any expense added in Accounting."}</p>
       <p class="orin-error" data-x-error hidden></p>
-      <div class="orin-note-actions"><button type="button" class="ghost-btn" data-x-cancel>Discard</button><button type="button" class="primary-btn" data-x-save>Save expense</button></div>`;
-    card.querySelector("[data-x-cancel]").onclick = () => { card.outerHTML = `<p class="orin-note">Expense discarded — nothing was saved.</p>`; };
+      <div class="orin-note-actions"><button type="button" class="ghost-btn" data-x-cancel>Discard</button><button type="button" class="primary-btn" data-x-save>${isUpdate ? "Save change" : "Save expense"}</button></div>`;
+    card.querySelector("[data-x-cancel]").onclick = () => { card.outerHTML = `<p class="orin-note">${isUpdate ? "Change discarded — the expense is unchanged." : "Expense discarded — nothing was saved."}</p>`; };
     card.querySelector("[data-x-save]").onclick = async () => {
       const err = card.querySelector("[data-x-error]");
       const btn = card.querySelector("[data-x-save]");
@@ -1151,14 +1156,14 @@
       btn.disabled = true;
       btn.textContent = "Saving…";
       try {
-        const r = await post({ action: "saveExpense", draft: { id: d.id, amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
-        card.outerHTML = `<p class="orin-note-saved">✓ Expense saved: TT$${esc(Number(r.expense.amount).toLocaleString("en-US", { minimumFractionDigits: 2 }))} · ${esc(r.expense.category)}${r.expense.vendor ? " · " + esc(r.expense.vendor) : ""} · ${esc(r.expense.date)}. It's in Accounting and has come off Cash on hand.</p>`;
+        const r = await post({ action: isUpdate ? "saveExpenseUpdate" : "saveExpense", draft: { id: d.id, ...(isUpdate ? { updatedAt: d.updatedAt } : {}), amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
+        card.outerHTML = `<p class="orin-note-saved">✓ ${isUpdate ? "Expense updated" : "Expense saved"}: TT$${esc(Number(r.expense.amount).toLocaleString("en-US", { minimumFractionDigits: 2 }))} · ${esc(r.expense.category)}${r.expense.vendor ? " · " + esc(r.expense.vendor) : ""} · ${esc(r.expense.date)}. ${isUpdate ? "Accounting and Cash on hand are updated." : "It's in Accounting and has come off Cash on hand."}</p>`;
         window.RPC_TOAST?.("Expense saved.");
       } catch (e) {
         err.textContent = e.message || "The expense couldn't be saved.";
         err.hidden = false;
         btn.disabled = false;
-        btn.textContent = "Save expense";
+        btn.textContent = isUpdate ? "Save change" : "Save expense";
       }
     };
     return card;
@@ -1166,7 +1171,7 @@
 
   // In voice mode the card goes into the chat thread behind the voice screen; Sorin says it's waiting.
   function showLiveExpenseDraft(d) {
-    const el = addMessage("assistant", `<div class="orin-body"><p>I've prepared an expense for TT$${esc(Number(d.amount).toLocaleString("en-US"))} — check it in the chat and tap <strong>Save expense</strong> when you're ready.</p></div>`);
+    const el = addMessage("assistant", `<div class="orin-body"><p>I've prepared ${d.kind === "update" ? "a change to an expense" : "an expense"} for TT$${esc(Number(d.amount).toLocaleString("en-US"))} — check it in the chat and tap <strong>${d.kind === "update" ? "Save change" : "Save expense"}</strong> when you're ready.</p></div>`);
     el.appendChild(expenseCard(d));
     window.RPC_TOAST?.("An expense is waiting for your confirmation in the Sorin chat.");
   }
@@ -1372,7 +1377,7 @@
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetNotes" ${s.allowNotes ? "checked" : ""} /><span><strong>Sorin may add notes</strong><small>When asked, Sorin adds internal notes to repairs and leads, starting "Sorin:". It can't edit or delete notes or change anything else.</small></span></label>
-            <label class="reclaim-toggle"><input type="checkbox" id="orinSetExpenses" ${s.allowExpenses ? "checked" : ""} /><span><strong>Sorin may prepare expenses</strong><small>The owner asks; Sorin fills in an expense card. Nothing is saved until you tap Save expense.</small></span></label>
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetExpenses" ${s.allowExpenses ? "checked" : ""} /><span><strong>Sorin may prepare and change expenses</strong><small>You ask; Sorin fills in an expense card, or a change to an existing expense, showing old and new values. Nothing is saved until you tap Save.</small></span></label>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
             <p class="orin-fine">Models: ${esc((s.provider === "gemini" ? s.geminiModels.fast : [s.models.fast]).map(modelName).join(" → "))} (Fast) · ${esc((s.provider === "gemini" ? s.geminiModels.advanced : [s.models.advanced]).map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
