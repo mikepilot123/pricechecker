@@ -17,6 +17,7 @@ import { listConversations, getMessages, ownsConversation, deleteConversation, p
 import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../lib/orin/speech.js";
 import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
+import { saveNoteFromChat } from "../lib/orin/notes.js";
 
 export const maxDuration = 60;
 
@@ -88,6 +89,7 @@ export default async function handler(req, res) {
         ownerPinSet: managed,
         defaultMode: settings.defaultMode,
         advancedAvailable: (role === "owner" || settings.employeeAdvanced) && budget.advancedAllowed,
+        allowNotes: settings.allowNotes,
         // Staff see the budget's state, not its figures.
         budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
         models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] },
@@ -123,6 +125,12 @@ export default async function handler(req, res) {
         if (!(err instanceof LiveError)) throw err;
         return res.status(200).json({ ok: false, error: err.message, code: err.code });
       }
+    }
+    if (action === "saveNote") {
+      if (!settings.allowNotes) return res.status(200).json({ ok: false, error: "Saving notes from Sorin is switched off in Sorin settings." });
+      const result = await saveNoteFromChat({ repair: body.repair, note: body.note });
+      if (result.error) return res.status(200).json({ ok: false, error: result.error });
+      return res.status(200).json({ ok: true, ...result });
     }
     if (action === "liveTool") {
       const results = await runLiveTools({ calls: body.calls, heard: body.heard, lastAnswer: body.lastAnswer, ctx, settings });

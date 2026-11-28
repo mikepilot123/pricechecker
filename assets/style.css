@@ -9539,3 +9539,15 @@ body.orin-vm-open { overflow: hidden; }
 .orin-fab:active { transform: scale(0.95); }
 .orin-fab:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 3px; }
 @media print { .orin-fab { display: none !important; } }
+
+/* Sorin: save an answer as a repair note */
+.orin-note-editor { display: grid; gap: 6px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--card); }
+.orin-note-editor textarea { resize: vertical; min-height: 90px; line-height: 1.4; }
+.orin-note-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.orin-note-choices { display: grid; gap: 6px; }
+.orin-note-choices[hidden], .orin-note-editor .orin-error[hidden] { display: none; }
+.orin-note-choice { justify-content: flex-start; text-align: left; }
+.orin-note-choice small { color: var(--text-dim); margin-left: 6px; }
+.orin-note-saved { margin: 8px 0 0; font-size: 0.88rem; color: var(--success, #15803d); }
+.orin-msg-foot { flex-wrap: wrap; row-gap: 4px; }
+.orin-msg-foot .orin-copy { white-space: nowrap; }

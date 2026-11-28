@@ -257,6 +257,7 @@
       <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}</span>
       <button type="button" class="orin-copy" data-copy>Copy</button>
       ${synth ? `<button type="button" class="orin-copy" data-speak>Listen</button>` : ""}
+      ${status?.allowNotes !== false ? `<button type="button" class="orin-copy" data-save-note>Save as note</button>` : ""}
     </div>`;
   }
 
@@ -370,6 +371,14 @@
       navigator.clipboard?.writeText(raw).then(() => { copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1500); }).catch(() => {});
       return;
     }
+    const saveNote = e.target.closest("[data-save-note]");
+    if (saveNote) { openNoteEditor(saveNote.closest(".orin-msg")); return; }
+    const pick = e.target.closest("[data-note-pick]");
+    if (pick) { const editor = pick.closest(".orin-note-editor"); editor.querySelector("[data-note-repair]").value = pick.dataset.notePick; submitNote(editor); return; }
+    const noteSubmit = e.target.closest("[data-note-save]");
+    if (noteSubmit) { submitNote(noteSubmit.closest(".orin-note-editor")); return; }
+    const noteCancel = e.target.closest("[data-note-cancel]");
+    if (noteCancel) { noteCancel.closest(".orin-note-editor")?.remove(); return; }
     const listen = e.target.closest("[data-speak]");
     if (listen) {
       const wasThis = speakingButton === listen;
@@ -1110,6 +1119,83 @@
   // Leaving the page or the app stops the mic and the voice.
   document.addEventListener("visibilitychange", () => { if (document.hidden) { stopListening(); stopSpeaking(); } });
   window.addEventListener("rpc-view-change", (e) => { if (e.detail !== "orin") { stopListening(); stopSpeaking(); } });
+
+  // ---- Save an answer as a repair note -------------------------------------------
+  // Markdown → plain text that reads well in the repair's notes.
+  function plainNote(md) {
+    return String(md || "")
+      .replace(/```[\s\S]*?```/g, "")
+      .replace(/^\s*\|?\s*:?-{3,}.*$/gm, "")
+      .replace(/^\s*\|(.*)\|\s*$/gm, (_, row) => row.split("|").map((c) => c.trim()).filter(Boolean).join(" — "))
+      .replace(/^#+\s*/gm, "")
+      .replace(/^\s*[-*]\s+/gm, "• ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\*\*|__|`/g, "")
+      .replace(/(^|\s)_([^_]+)_(?=\s|$)/g, "$1$2")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  function openNoteEditor(msgEl) {
+    if (!msgEl) return;
+    if (msgEl.querySelector(".orin-note-editor")) { msgEl.querySelector(".orin-note-editor textarea")?.focus(); return; }
+    // Repairs this answer mentions, plus the repair Sorin was opened from.
+    const ids = [...new Set([pageContext?.repairId, ...[...msgEl.querySelectorAll(".orin-repair-link")].map((a) => a.dataset.repair)].filter(Boolean))];
+    const editor = document.createElement("div");
+    editor.className = "orin-note-editor";
+    editor.innerHTML = `
+      <label class="field-label">Save to repair</label>
+      ${ids.length > 1
+        ? `<div class="select-wrap"><select class="text-input select-input" data-note-repair>${ids.map((id) => `<option value="${esc(id)}">Repair #${esc(id)}</option>`).join("")}</select></div>`
+        : `<input class="text-input" data-note-repair value="${esc(ids[0] || "")}" placeholder="Repair number, or customer and device (e.g. Tina iPhone)" />`}
+      <label class="field-label">Note</label>
+      <textarea class="text-input" rows="4" maxlength="2000" data-note-text>${esc(plainNote(msgEl.dataset.raw || ""))}</textarea>
+      <p class="orin-fine">Saved as an internal note on the repair (never on the invoice), starting “Sorin:”.</p>
+      <div class="orin-note-choices" data-note-choices hidden></div>
+      <p class="orin-error" data-note-error hidden></p>
+      <div class="orin-note-actions">
+        <button type="button" class="ghost-btn" data-note-cancel>Cancel</button>
+        <button type="button" class="primary-btn" data-note-save>Save note</button>
+      </div>`;
+    msgEl.appendChild(editor);
+    const field = editor.querySelector("[data-note-repair]");
+    (field.value ? editor.querySelector("textarea") : field).focus();
+  }
+
+  async function submitNote(editor) {
+    if (!editor || editor.dataset.busy) return;
+    const repair = editor.querySelector("[data-note-repair]").value.trim();
+    const note = editor.querySelector("[data-note-text]").value.trim();
+    const errEl = editor.querySelector("[data-note-error]");
+    const choices = editor.querySelector("[data-note-choices]");
+    const showError = (text) => { errEl.textContent = text; errEl.hidden = !text; };
+    if (!repair) { showError("Which repair should this go on?"); return; }
+    if (!note) { showError("Write the note first."); return; }
+    showError("");
+    editor.dataset.busy = "1";
+    const btn = editor.querySelector("[data-note-save]");
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+    try {
+      const result = await post({ action: "saveNote", repair, note });
+      if (result.choices) {
+        choices.hidden = false;
+        choices.innerHTML = `<p class="orin-fine">Several repairs match — which one?</p>` + result.choices.map((c) =>
+          `<button type="button" class="ghost-btn orin-note-choice" data-note-pick="${esc(c.id)}">${esc(c.customer || "Repair")} · ${esc(c.device || "")} <small>${esc(c.status || "")}</small></button>`).join("");
+        return;
+      }
+      const msgEl = editor.closest(".orin-msg");
+      editor.outerHTML = `<p class="orin-note-saved">✓ Note saved to <a href="#" class="orin-repair-link" data-repair="${esc(result.repair.id)}">${esc(result.repair.customer || "repair")}'s ${esc(result.repair.device || "repair")}</a>.</p>`;
+      const saveBtn = msgEl?.querySelector("[data-save-note]");
+      if (saveBtn) saveBtn.textContent = "Save another note";
+      window.RPC_TOAST?.("Note saved to the repair.");
+    } catch (err) {
+      showError(err.message || "The note couldn't be saved.");
+    } finally {
+      delete editor.dataset.busy;
+      if (btn.isConnected) { btn.disabled = false; btn.textContent = "Save note"; }
+    }
+  }
 
   // ---- Conversations --------------------------------------------------------------
   async function loadConversations() {

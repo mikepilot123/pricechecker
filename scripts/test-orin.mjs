@@ -724,4 +724,25 @@ await test("live voice: tool calls run with chat's permissions and note rules; t
   assert.notEqual(other.payload.conversationId, id, "another device can't write into this conversation");
 });
 
+await test("save as note: by repair number or customer + device; asks which when several match", async () => {
+  const { listTicketNotes } = await import("../lib/tickets.js");
+  const byId = await call(orinApi, { action: "saveNote", repair: "#" + r1.id, note: "**Screen** ordered from Ainsley." }, staffCredential);
+  assert.equal(byId.payload.ok, true, byId.payload.error);
+  assert.equal(byId.payload.repair.id, r1.id);
+  assert.equal((await listTicketNotes(r1.id))[0].note, "Sorin: **Screen** ordered from Ainsley.");
+  const byWords = await call(orinApi, { action: "saveNote", repair: "profit iphone", note: "Customer confirmed colour." }, staffCredential);
+  assert.equal(byWords.payload.repair.id, r1.id);
+  const several = await call(orinApi, { action: "saveNote", repair: "iphone", note: "Which one?" }, staffCredential);
+  assert.deepEqual(several.payload.choices.map((c) => c.id).sort(), [r1.id, r3.id].sort());
+  assert.ok(!JSON.stringify(several.payload).includes("8680003"), "no phone numbers in the choices");
+  const none = await call(orinApi, { action: "saveNote", repair: "nokia brick", note: "x" }, staffCredential);
+  assert.match(none.payload.error, /No repair matches/);
+  const empty = await call(orinApi, { action: "saveNote", repair: r1.id, note: "  " }, staffCredential);
+  assert.match(empty.payload.error, /Write the note/);
+  await config.saveOrinSettings({ allowNotes: false });
+  assert.equal((await call(orinApi, { action: "status" }, staffCredential)).payload.allowNotes, false);
+  assert.match((await call(orinApi, { action: "saveNote", repair: r1.id, note: "x" }, staffCredential)).payload.error, /switched off/);
+  await config.saveOrinSettings({ allowNotes: true });
+});
+
 console.log(`All ${passed} Sorin tests passed`);

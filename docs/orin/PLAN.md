@@ -406,3 +406,11 @@ How it works:
 - **Fallback:** if live voice can't connect (or is switched off in Settings, "Real-time voice"), voice mode falls back to the standard turn-by-turn voice.
 - **Cost:** the free tier is free of charge for the Live models. On a paid key, live audio is billed per minute and is **not** counted in Sorin's budget tracker.
 - **Not verified against Google:** the build environment had no Gemini key, so this was tested against a simulated Live server built from Google's API reference.
+
+## Save as note
+
+- Every Sorin answer has a **Save as note** button. It opens an editor with the answer as plain text.
+  - The repair is picked from the repairs the answer mentions, or the one Sorin was opened from. Otherwise the person types a repair number, or a customer and device ("Tina iPhone"); if several repairs match, they pick one.
+  - The note saves as an internal repair note starting "Sorin:" (`action: "saveNote"`, `lib/orin/notes.js`).
+- The button follows the owner's "Sorin may add notes" switch.
+- Asking Sorin by text or voice also accepts "save/record/log that (to the repair)" and "add this to the … repair", as well as "note"/"jot"/"write down".
