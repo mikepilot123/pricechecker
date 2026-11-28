@@ -339,3 +339,25 @@ estimates from reported tokens.
 **Next (Phase 2)**: deterministic insight detectors for section 19 #1–#5, #14,
 #16, #17 with an insights table, Sorin Pulse, the daily briefing (Haiku, cached),
 and the data-quality view.
+
+---
+
+## Provider change — Google Gemini (free tier) by default
+
+Sorin now runs on **Google Gemini** by default, using the app's existing
+`GEMINI_API_KEY` (already set for reading parts-order PDFs), so no new key or
+spend is needed. Claude stays available: Sorin settings → AI service.
+
+- `lib/orin/providers/gemini.js` — Gemini API streaming + function calling;
+  key sent in a header; thought signatures replayed unchanged.
+- `lib/orin/providers/anthropic.js` — the Claude code path, unchanged in
+  behaviour.
+- Models tried in order (each tier has a backup if the first is busy, over its
+  free limit or retired): Fast `gemini-3.5-flash-lite` → `gemini-3.6-flash`;
+  Advanced `gemini-3.8-flash` → `gemini-3.6-flash`. Editable in settings.
+- Free tier: US$0 per request (the budget still records requests), limited
+  requests per minute/day — Sorin says so plainly when the limit is hit.
+- Privacy: on Gemini's free tier Google may use inputs to improve its
+  products. Sorin's tools never send phone numbers or emails; repair details,
+  customer names and business figures are still sent when a question needs
+  them. A paid Gemini key (or Claude) avoids this — no code change needed.

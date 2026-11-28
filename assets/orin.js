@@ -37,6 +37,9 @@
     data_quality: "Checking data quality",
   };
   const MODEL_NAMES = { "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
+  // "gemini-3.6-flash" → "Gemini 3.6 Flash"; "gemini-3.5-flash-lite" → "Gemini 3.5 Flash Lite".
+  const modelName = (id) => MODEL_NAMES[id] || String(id || "").replace(/^models\//, "").split("-")
+    .map((w) => (/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
   const SUGGESTIONS = {
     employee: ["What's waiting on parts right now?", "Which repairs are ready but not collected?", "What appointments do we have this week?", "Which leads need a follow-up?"],
     owner: ["How is this month going compared with last month?", "Where am I leaving money on the table?", "Which repairs are most profitable for us?", "Who owes us money, and how much?", "What important things might I be overlooking?"],
@@ -126,8 +129,8 @@
             <div class="orin-controls">
               <div class="orin-modes" role="radiogroup" aria-label="Model">
                 <button type="button" role="radio" data-mode="auto" title="Chooses Fast or Advanced for each question">Auto</button>
-                <button type="button" role="radio" data-mode="fast" title="Claude Haiku — quick everyday answers">Fast</button>
-                <button type="button" role="radio" data-mode="advanced" title="Claude Sonnet — deeper analysis">Advanced</button>
+                <button type="button" role="radio" data-mode="fast" title="Quick everyday answers">Fast</button>
+                <button type="button" role="radio" data-mode="advanced" title="Deeper analysis">Advanced</button>
               </div>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
@@ -193,7 +196,7 @@
     const adv = document.querySelector('#view-orin [data-mode="advanced"]');
     if (adv) {
       adv.disabled = status ? !status.advancedAvailable : false;
-      adv.title = adv.disabled ? "Advanced isn't available on this device right now" : "Claude Sonnet — deeper analysis";
+      adv.title = adv.disabled ? "Advanced isn't available on this device right now" : "Deeper analysis";
       if (adv.disabled && mode === "advanced") setMode("auto");
     }
   }
@@ -202,7 +205,7 @@
     const banner = $("orinBanner");
     const msgs = [];
     if (status && !status.enabled) msgs.push("Sorin is switched off. " + (status.role === "owner" ? "Turn it on in Sorin settings." : "The owner can turn it on."));
-    else if (status && !status.connected) msgs.push("Sorin isn't connected yet — the owner needs to add the ANTHROPIC_API_KEY setting on the server (Vercel → Settings → Environment Variables).");
+    else if (status && !status.connected) msgs.push(`Sorin isn't connected yet — the owner needs to add the ${status.keyName || "API key"} setting on the server (Vercel → Settings → Environment Variables).`);
     if (status?.budget?.message) {
       const b = status.budget;
       msgs.push(b.message + (b.limitUsd != null ? ` (US$${b.usedUsd.toFixed(2)} of US$${b.limitUsd.toFixed(2)})` : "") + (b.exhausted ? ` Resets ${b.resetsOn}.` : ""));
@@ -237,8 +240,9 @@
   }
 
   function footerHtml({ model, tier, reason, costUsd }) {
-    const name = MODEL_NAMES[model] || model || "";
-    const cost = status?.role === "owner" && Number.isFinite(costUsd) ? ` · US$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(3)}` : "";
+    const name = modelName(model);
+    const cost = status?.role !== "owner" || !Number.isFinite(costUsd) ? ""
+      : costUsd === 0 ? " · free" : ` · US$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(3)}`;
     return `<div class="orin-msg-foot">
       <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}</span>
       <button type="button" class="orin-copy" data-copy>Copy</button>
@@ -417,7 +421,7 @@
     const s = data.settings;
     const b = data.budget;
     const pctUsed = Math.min(100, Math.round(b.fraction * 100));
-    const rows = (list) => list.length ? list.map((g) => `<tr><td>${esc(MODEL_NAMES[g.key] || g.key)}</td><td>${g.requests}</td><td>US$${g.costUsd.toFixed(3)}</td></tr>`).join("") : `<tr><td colspan="3">No requests yet this month.</td></tr>`;
+    const rows = (list) => list.length ? list.map((g) => `<tr><td>${esc(modelName(g.key))}</td><td>${g.requests}</td><td>US$${g.costUsd.toFixed(3)}</td></tr>`).join("") : `<tr><td colspan="3">No requests yet this month.</td></tr>`;
     let modal = $("orinSettingsModal");
     if (!modal) {
       modal = document.createElement("div");
@@ -437,18 +441,28 @@
             <p class="orin-budget-line"><strong>US$${b.usedUsd.toFixed(2)}</strong> of US$${b.limitUsd.toFixed(2)} used · US$${b.remainingUsd.toFixed(2)} left · resets ${esc(b.resetsOn)}</p>
             <p class="orin-budget-line">Average US$${b.averageDailyUsd.toFixed(3)}/day → about <strong>US$${b.projectedMonthUsd.toFixed(2)}</strong> this month${b.projectedToExceed ? ` — on course to run out${b.projectedExhaustionDate ? " around " + esc(b.projectedExhaustionDate) : ""}` : ""}.</p>
             <table class="orin-table orin-usage-table"><thead><tr><th>Model</th><th>Requests</th><th>Cost</th></tr></thead><tbody>${rows(data.usage.byModel)}</tbody></table>
-            <p class="orin-fine">Costs are Sorin's own estimates from the tokens Anthropic reports — not the Anthropic invoice. Also set a spend limit in the Anthropic Console.</p>
+            <p class="orin-fine">${s.provider === "gemini"
+              ? "On Gemini's free tier every request is US$0 — the budget only matters if you switch to a paid key or to Claude."
+              : "Costs are Sorin's own estimates from the tokens Anthropic reports — not the Anthropic invoice. Also set a spend limit in the Anthropic Console."}</p>
           </section>
           <section class="orin-settings-form">
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEnabled" ${s.enabled ? "checked" : ""} /><span><strong>Sorin is on</strong><small>Switch off to stop all AI requests at once. Nothing else in the app changes.</small></span></label>
+            <label class="field-label" for="orinSetProvider">AI service</label>
+            <div class="select-wrap"><select id="orinSetProvider" class="text-input select-input">
+              <option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — free tier (uses GEMINI_API_KEY)</option>
+              <option value="anthropic" ${s.provider === "anthropic" ? "selected" : ""}>Anthropic Claude — paid (uses ANTHROPIC_API_KEY)</option>
+            </select></div>
+            <p class="orin-fine">${s.provider === "gemini"
+              ? "Free: no charge, but a limited number of questions per minute and per day. On Gemini's free tier Google may use what's sent to improve its products, so Sorin never sends phone numbers or emails."
+              : "Paid per use, counted against the monthly budget below."}</p>
             <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
             <input id="orinSetBudget" class="text-input" type="number" min="0" max="1000" step="1" value="${s.monthlyBudgetUsd}" />
             <label class="field-label" for="orinSetMode">Default model</label>
             <div class="select-wrap"><select id="orinSetMode" class="text-input select-input">
-              ${["auto", "fast", "advanced"].map((m) => `<option value="${m}" ${s.defaultMode === m ? "selected" : ""}>${m === "auto" ? "Auto (recommended)" : m === "fast" ? "Fast — Haiku" : "Advanced — Sonnet"}</option>`).join("")}
+              ${["auto", "fast", "advanced"].map((m) => `<option value="${m}" ${s.defaultMode === m ? "selected" : ""}>${m === "auto" ? "Auto (recommended)" : m === "fast" ? "Fast" : "Advanced"}</option>`).join("")}
             </select></div>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
-            <p class="orin-fine">Models: ${esc(s.models.fast)} (Fast) · ${esc(s.models.advanced)} (Advanced). ${data.connected ? "Connected." : "Not connected — ANTHROPIC_API_KEY isn't set on the server."}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
+            <p class="orin-fine">Models: ${esc((s.provider === "gemini" ? s.geminiModels.fast : [s.models.fast]).map(modelName).join(" → "))} (Fast) · ${esc((s.provider === "gemini" ? s.geminiModels.advanced : [s.models.advanced]).map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
           <p class="field-error" id="orinSettingsError" hidden></p>
         </div>
@@ -464,7 +478,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.");
         refreshStatus();

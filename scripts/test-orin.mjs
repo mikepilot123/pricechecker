@@ -36,7 +36,11 @@ const { default: intake } = await import("../api/intake.js");
 
 let passed = 0;
 async function test(name, fn) { await fn(); passed++; console.log("  ok  " + name); }
-const reset = async () => db.exec("DELETE FROM orin_usage; DELETE FROM orin_messages; DELETE FROM orin_conversations; DELETE FROM app_settings WHERE key = 'orin_settings';");
+// Most scenarios run on Claude with a fake client; the Gemini scenarios at the end switch provider.
+const reset = async () => {
+  await db.exec("DELETE FROM orin_usage; DELETE FROM orin_messages; DELETE FROM orin_conversations; DELETE FROM app_settings WHERE key = 'orin_settings';");
+  await config.saveOrinSettings({ provider: "anthropic" });
+};
 
 // ---- Fake model client ---------------------------------------------------------
 // Each scripted turn: { text } or { tools: [{ name, input }] } or { throws }.
@@ -106,6 +110,7 @@ await call(intake, { action: "setMasterDevice", id: ownerDevice, master: true, o
 await call(intake, { action: "recordPartsCheck", id: r1.id, choice: "expense", amount: "300", vendor: "Ainsley", ownerPin: "9876" }, ownerCredential);
 await call(intake, { action: "recordPartsCheck", id: r2.id, choice: "none", ownerPin: "9876" }, ownerCredential);
 
+await config.saveOrinSettings({ provider: "anthropic" });
 const ownerCtx = { role: "owner", hidden: [], deviceId: ownerDevice, canSeeMoney: true };
 const staffCtx = { role: "employee", hidden: ["dashboard", "targets", "accounting", "partsOrders"], deviceId: staffDevice, canSeeMoney: true };
 
@@ -116,7 +121,7 @@ await test("the month is counted in Port of Spain time", async () => {
 });
 
 await test("cost is calculated from reported tokens and the configured prices", async () => {
-  const s = config.normalizeOrinSettings({});
+  const s = config.normalizeOrinSettings({ provider: "anthropic" });
   assert.equal(budget.costOf(s, "claude-haiku-5-5", { input_tokens: 1_000_000, output_tokens: 1_000_000 }), 0.6);
   assert.equal(budget.costOf(s, "claude-sonnet-5-5", { input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 10000 }), 0.013);
   // An unknown model is costed at the most expensive listed rate, never as free.
@@ -155,7 +160,7 @@ await test("thresholds at 50/80/90/100% — Advanced pauses at 90%, everything s
 
 // ---- Routing -----------------------------------------------------------------
 await test("routing: Auto keeps everyday questions on Haiku and sends analysis to Sonnet only when allowed", async () => {
-  const s = config.normalizeOrinSettings({});
+  const s = config.normalizeOrinSettings({ provider: "anthropic" });
   const ok = { advancedAllowed: true };
   assert.equal(chooseModel({ question: "What's the status of repair 123?", role: "owner", settings: s, budget: ok }).model, "claude-haiku-5-5");
   assert.equal(chooseModel({ question: "Why is profit down this month?", role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5");
@@ -324,6 +329,113 @@ await test("endpoint: refuses on preview deployments", async () => {
   const r = await call(orinApi, { action: "status" }, staffCredential);
   delete process.env.VERCEL_ENV;
   assert.equal(r.status, 403);
+});
+
+
+// ---- Gemini (free tier) -------------------------------------------------------
+const gemini = await import("../lib/orin/providers/gemini.js");
+process.env.GEMINI_API_KEY = "gemini-test-key";
+const geminiCalls = [];
+let geminiScript = [];
+function sse(chunks) {
+  const text = chunks.map((c) => `data: ${JSON.stringify(c)}\r\n\r\n`).join("");
+  const bytes = new TextEncoder().encode(text);
+  let sent = false;
+  return { ok: true, status: 200, body: { getReader: () => ({ read: async () => (sent ? { done: true } : (sent = true, { done: false, value: bytes })) }) } };
+}
+gemini.setGeminiFetch(async (url, init) => {
+  geminiCalls.push({ url, init, body: JSON.parse(init.body) });
+  const step = geminiScript.shift();
+  if (step.status) return { ok: false, status: step.status, text: async () => step.detail || "" };
+  return sse(step.chunks);
+});
+const usageMeta = { promptTokenCount: 3000, candidatesTokenCount: 200, thoughtsTokenCount: 100 };
+
+await test("Gemini is the default provider and uses the existing GEMINI_API_KEY", async () => {
+  await reset();
+  await db.exec("DELETE FROM app_settings WHERE key = 'orin_settings'");
+  const s = await config.getOrinSettings();
+  assert.equal(s.provider, "gemini");
+  assert.equal(agent.hasApiKey(s), true);
+  assert.equal(agent.apiKeyName(s), "GEMINI_API_KEY");
+  assert.deepEqual(config.modelChain(s, "fast"), ["gemini-3.5-flash-lite", "gemini-3.6-flash"]);
+});
+
+await test("Gemini: tool call, signature passed back, answer streamed, free (US$0)", async () => {
+  geminiCalls.length = 0;
+  geminiScript = [
+    { chunks: [{ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "work_in_progress", args: {} }, thoughtSignature: "sig-123" }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
+    { chunks: [
+      { candidates: [{ content: { role: "model", parts: [{ text: "One repair is " }] } }] },
+      { candidates: [{ content: { role: "model", parts: [{ text: "waiting for parts." }] }, finishReason: "STOP" }], usageMetadata: usageMeta },
+    ] },
+  ];
+  const events = [];
+  const result = await agent.askOrin({ question: "What's in the shop?", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(result.answer, "One repair is waiting for parts.");
+  assert.equal(result.model, "gemini-3.5-flash-lite");
+  assert.equal(result.costUsd, 0);
+  assert.equal(events.filter((e) => e.type === "text").length, 2, "streamed");
+  const [first, second] = geminiCalls;
+  assert.match(first.url, /gemini-3\.5-flash-lite:streamGenerateContent\?alt=sse$/);
+  assert.ok(!first.url.includes("gemini-test-key"), "key not in the URL");
+  assert.equal(first.init.headers["x-goog-api-key"], "gemini-test-key");
+  assert.match(first.body.systemInstruction.parts[0].text, /You are Sorin/);
+  const decls = first.body.tools[0].functionDeclarations;
+  assert.ok(!decls.some((d) => d.name === "business_summary"), "staff: no owner tools");
+  assert.equal(decls.find((d) => d.name === "work_in_progress").parameters, undefined, "no-input tools have no parameters");
+  assert.equal(decls.find((d) => d.name === "search_repairs").parameters.type, "OBJECT");
+  assert.ok(!JSON.stringify(decls).includes("additionalProperties"));
+  const replayed = second.body.contents.at(-2);
+  assert.equal(replayed.role, "model");
+  assert.equal(replayed.parts[0].thoughtSignature, "sig-123", "thought signature replayed unchanged");
+  const response = second.body.contents.at(-1).parts[0].functionResponse;
+  assert.equal(response.name, "work_in_progress");
+  assert.equal(response.response.totals.inProgress, 1);
+  const rows = (await db.query("SELECT model, status, cost_usd, input_tokens, output_tokens FROM orin_usage ORDER BY created_at")).rows;
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.status === "settled" && Number(r.cost_usd) === 0));
+  assert.equal(rows[0].input_tokens, 3000);
+  assert.equal(rows[0].output_tokens, 300, "answer + thinking tokens");
+});
+
+await test("Gemini: a busy or over-limit model falls back to the next one", async () => {
+  geminiCalls.length = 0;
+  geminiScript = [
+    { status: 429, detail: "RESOURCE_EXHAUSTED" },
+    { chunks: [{ candidates: [{ content: { parts: [{ text: "Answered by the backup." }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
+  ];
+  const events = [];
+  const result = await agent.askOrin({ question: "hello", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(result.model, "gemini-3.6-flash");
+  assert.match(geminiCalls[1].url, /gemini-3\.6-flash:/);
+  assert.ok(events.some((e) => e.type === "meta" && /backup model/.test(e.reason)));
+  const statuses = (await db.query("SELECT status FROM orin_usage ORDER BY created_at DESC LIMIT 2")).rows.map((r) => r.status).sort();
+  assert.deepEqual(statuses, ["released", "settled"], "the failed attempt's reservation was released");
+});
+
+await test("Gemini: when every model is over the free limit, a clear message", async () => {
+  geminiScript = [{ status: 429 }, { status: 429 }];
+  await assert.rejects(agent.askOrin({ question: "hello", ctx: staffCtx }), /free AI service is busy or its limit/);
+});
+
+await test("Gemini: phone numbers are never sent to the AI service", async () => {
+  geminiCalls.length = 0;
+  geminiScript = [
+    { chunks: [{ candidates: [{ content: { parts: [{ functionCall: { name: "get_repair", args: { id: r1.id } } }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
+    { chunks: [{ candidates: [{ content: { parts: [{ text: "Done." }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
+  ];
+  await agent.askOrin({ question: "Tell me about repair " + r1.id, ctx: ownerCtx, mode: "fast" });
+  const sent = JSON.stringify(geminiCalls[1].body);
+  assert.ok(sent.includes(r1.id));
+  assert.ok(!/8680003\d{3}/.test(sent), "no phone number in what was sent");
+});
+
+await test("endpoint: status reports the provider and its key", async () => {
+  const st = await call(orinApi, { action: "status" }, staffCredential);
+  assert.equal(st.payload.provider, "gemini");
+  assert.equal(st.payload.keyName, "GEMINI_API_KEY");
+  assert.equal(st.payload.connected, true);
 });
 
 console.log(`All ${passed} Sorin tests passed`);
