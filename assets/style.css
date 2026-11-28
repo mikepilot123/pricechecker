@@ -9554,6 +9554,8 @@ body.orin-vm-open { overflow: hidden; }
 
 /* ---- Customer Intelligence (assets/intel.js) ------------------------------ */
 .ci-page { display: grid; gap: 14px; }
+.ci-page[hidden] { display: none; }
+#ciAccess .ghost-btn { margin-top: 8px; }
 .ci-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ci-brand { display: flex; align-items: center; gap: 12px; }
 .ci-brand h2 { margin: 0; }

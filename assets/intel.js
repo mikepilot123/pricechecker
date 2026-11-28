@@ -36,9 +36,12 @@
     });
     let data = {};
     try { data = await res.json(); } catch (_) { /* not JSON */ }
-    if (data.ownerPinRejected) { setOwnerPin(""); throw new Error("The owner PIN was rejected."); }
-    if (owner && pin && res.ok) setOwnerPin(pin);
+    if (data.ownerPinRejected) {
+      if (pin === ownerPin()) setOwnerPin("");
+      throw new Error("The owner PIN was rejected.");
+    }
     if (!res.ok || data.ok === false) { const e = new Error(data.error || `HTTP ${res.status}`); e.data = data; throw e; }
+    if (owner && pin && (payload.action !== "status" || data.isOwner === true)) setOwnerPin(pin);
     return data;
   }
 
@@ -64,19 +67,38 @@
   };
 
   let status = null;
+  let accessError = "";
+  let accessCheck = 0;
   let filters = { from: "", to: "", channel: "", priority: "", search: "", tab: "followup" };
   let lastStatusCheck = 0;
 
   // ---- Access: the nav button shows only where allowed -----------------------
-  async function refreshAccess(force = false) {
-    if (!store.get(LS_PIN)) return;
+  async function refreshAccess(force = false, { owner = false } = {}) {
     if (!force && Date.now() - lastStatusCheck < 60000) return;
+    const check = ++accessCheck;
     lastStatusCheck = Date.now();
-    try {
-      status = await post({ action: "status" });
-    } catch (_) { status = null; }
+    let nextStatus = null;
+    let error = "";
+    if (store.get(LS_PIN)) {
+      try {
+        nextStatus = await post({ action: "status" }, { owner });
+        if (typeof nextStatus.allowed !== "boolean") throw new Error("Invalid access response");
+      } catch (err) {
+        nextStatus = null;
+        error = ["The owner PIN was rejected.", "Owner PIN required."].includes(err.message) ? err.message : "Couldn't check Customer Intelligence access. Try again.";
+      }
+    } else {
+      error = "Sign in on this device to use Customer Intelligence.";
+    }
+    if (check !== accessCheck) return;
+    status = nextStatus;
+    accessError = error;
+    syncAccessNav();
+  }
+
+  function syncAccessNav() {
     const btn = document.querySelector('.nav-btn[data-target="intel"]');
-    if (btn) btn.hidden = !status?.allowed;
+    if (btn) btn.hidden = !status?.allowed && $("view-intel").hidden;
   }
 
   // ---- Dashboard ---------------------------------------------------------------
@@ -85,7 +107,12 @@
     if (!view || view.dataset.built) return;
     view.dataset.built = "1";
     view.innerHTML = `
-      <section class="ci-page" aria-labelledby="ciTitle">
+      <div class="orin-banner is-blocking" id="ciAccess" hidden>
+        <p id="ciAccessMessage" role="status"></p>
+        <button type="button" class="ghost-btn" id="ciUnlock">Unlock with Owner PIN</button>
+        <button type="button" class="ghost-btn" id="ciRetryAccess">Try again</button>
+      </div>
+      <section class="ci-page" id="ciDashboard" aria-labelledby="ciTitle" hidden>
         <header class="ci-head">
           <div class="ci-brand">
             <span class="orin-mark" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
@@ -123,6 +150,8 @@
           <section class="ci-card ci-span-2"><div class="ci-card-head"><h3>Recent conversations</h3><button type="button" class="ghost-btn" id="ciWeeklyBtn">Weekly report</button></div><div id="ciWeekly"></div><div id="ciRecent"></div></section>
         </div>
       </section>`;
+    $("ciUnlock").addEventListener("click", () => openIntel({ owner: true }));
+    $("ciRetryAccess").addEventListener("click", () => openIntel());
     $("ciFilters").addEventListener("change", onFilter);
     let t;
     $("ciFilters").addEventListener("input", (e) => { if (e.target.name === "search") { clearTimeout(t); t = setTimeout(() => onFilter(), 300); } });
@@ -617,18 +646,35 @@
   };
 
   // ---- Entry ----------------------------------------------------------------------
-  window.addEventListener("rpc-enter-intel", async () => {
+  async function openIntel({ owner = false } = {}) {
     shell();
-    await refreshAccess(true);
-    if (!status?.allowed) {
-      $("view-intel").querySelector(".ci-page").innerHTML = `<div class="orin-banner is-blocking"><p>Customer Intelligence isn't enabled for this device. The owner can allow it in Customer Intelligence settings, or turn on owner mode in Sorin.</p></div>`;
+    $("ciUnlock").disabled = true;
+    $("ciRetryAccess").disabled = true;
+    await refreshAccess(true, { owner });
+    const allowed = !!status?.allowed;
+    $("ciAccess").hidden = allowed;
+    $("ciDashboard").hidden = !allowed;
+    $("ciUnlock").disabled = false;
+    $("ciRetryAccess").disabled = false;
+    if (!allowed) {
+      $("ciAccessMessage").textContent = accessError || (status?.ownerPinSet === false
+        ? "Set up an Owner PIN in Settings → Devices to unlock Customer Intelligence."
+        : "This device needs permission. Enter your Owner PIN or ask the owner to allow this device.");
+      $("ciUnlock").hidden = !store.get(LS_PIN) || status?.ownerPinSet === false;
       return;
     }
     $("ciSettingsBtn").hidden = !(status.isOwner || status.ownerPinSet);
-    load();
+    await load();
+  }
+  window.addEventListener("rpc-enter-intel", () => openIntel());
+  window.addEventListener("rpc-view-change", (event) => {
+    syncAccessNav();
+    if (event.detail !== "intel") refreshAccess();
   });
-  window.addEventListener("rpc-view-change", () => refreshAccess());
-  window.addEventListener("rpc-owner-mode-change", () => refreshAccess(true));
+  window.addEventListener("rpc-owner-mode-change", () => {
+    if ($("view-intel").hidden) refreshAccess(true);
+    else openIntel();
+  });
   window.RPC_OPEN_CONVERSATION = openConversation;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => refreshAccess(true));
   else refreshAccess(true);
