@@ -452,6 +452,15 @@ await test("expenses: changes to a withdrawal's expense or a repair's supplier c
   await wipeTestExpenses();
 });
 
+await test("expenses: Sorin is told why it can't prepare expenses, and acts when it can", async () => {
+  assert.match(agent.preamble(staffCtx, null), /tap Owner mode/);
+  assert.match(agent.preamble({ ...ownerCtx, hidden: [], allowExpenses: false }, null), /switched off in Sorin settings/);
+  assert.match(agent.preamble({ ...ownerCtx, hidden: ["accounting"] }, null), /Accounting is hidden/);
+  assert.doesNotMatch(agent.preamble({ ...ownerCtx, hidden: [], allowExpenses: true }, null), /Owner mode|switched off|hidden/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /IS the owner/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /call find_expenses yourself first/);
+});
+
 // ---- The conversation loop ---------------------------------------------------
 await test("Sorin answers with a tool lookup, streams the text, and settles every call", async () => {
   await reset();

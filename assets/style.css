@@ -9540,6 +9540,39 @@ body.orin-vm-open { overflow: hidden; }
 .orin-fab:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 3px; }
 @media print { .orin-fab { display: none !important; } }
 
+/* ---- Sorin floating chat panel (opened from the shortcut) ------------------ */
+.orin-dock {
+  position: fixed; z-index: 95;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(var(--bottom-nav-space, env(safe-area-inset-bottom, 0px)) + 16px);
+  width: min(440px, calc(100vw - 32px)); height: min(680px, calc(100vh - 120px));
+  display: flex; flex-direction: column; border-radius: var(--radius-md, 14px);
+  background: var(--card); border: 1px solid var(--border);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28), 0 4px 10px rgba(15, 23, 42, 0.12);
+  overflow: hidden; animation: orin-dock-in 0.16s ease-out;
+}
+.orin-dock[hidden] { display: none; }
+@keyframes orin-dock-in { from { opacity: 0; transform: translateY(12px) scale(0.98); } to { opacity: 1; transform: none; } }
+.orin-dock-bar { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--bg-soft); }
+.orin-dock-full { font-size: 0.85rem; padding: 6px 10px; }
+.orin-dock-body { flex: 1; min-height: 0; display: flex; }
+.orin-dock .orin-page { flex: 1; min-height: 0; grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 0; position: relative; }
+.orin-dock .orin-sidebar { display: none; }
+.orin-dock .orin-sidebar.is-open { display: flex; position: absolute; inset: 0 0 auto 0; z-index: 2; max-height: 70%; padding: 10px; background: var(--card); border-bottom: 1px solid var(--border); box-shadow: 0 8px 18px rgba(15, 23, 42, 0.15); }
+.orin-dock .orin-history-toggle { display: inline-flex; }
+.orin-dock .orin-main { grid-row: 2; border: 0; border-radius: 0; min-height: 0; }
+.orin-dock .orin-head { padding: 8px 12px; gap: 8px; }
+.orin-dock .orin-brand p { display: none; }
+.orin-dock .orin-brand h2 { font-size: 1.05rem; }
+.orin-dock .orin-thread { flex: 1; min-height: 0; max-height: none; overflow-y: auto; padding: 12px; }
+.orin-dock .orin-composer { padding: 8px 12px 10px; }
+.orin-dock .orin-msg { max-width: 100%; }
+@media (max-width: 599.98px) {
+  .orin-dock { inset: 0 0 var(--bottom-nav-space, 0px) 0; width: auto; height: auto; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top, 0px); }
+  body.orin-docked { overflow: hidden; }
+}
+@media print { .orin-dock { display: none !important; } }
+
 /* Sorin: save an answer as a repair note */
 .orin-note-editor { display: grid; gap: 6px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--card); }
 .orin-note-editor textarea { resize: vertical; min-height: 90px; line-height: 1.4; }

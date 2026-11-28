@@ -385,7 +385,8 @@ spend is needed. Claude stays available: Sorin settings → AI service.
 
 ## Shortcut
 
-- A floating button at the bottom right of every page (above the phone tab bar) opens Sorin in voice mode in the same tap. Browsers without voice input get the Sorin chat instead.
+- A floating chat button at the bottom right of every page (above the phone tab bar) opens the Sorin chat in a panel over the current page — the same conversation, tools and expense/note cards as the Sorin page, so tasks are done without leaving the page. On phones the panel fills the screen above the tab bar. "Full page" moves the chat to the Sorin page; ✕ or Escape closes it. Voice mode is the mic button in the chat.
+- In an owner session Sorin acts on expense requests straight away (it searches with find_expenses itself and prepares one card per change). When it can't, it says why: Owner mode is off, the expense switch is off in Sorin settings, or Accounting is hidden on the device.
 - It's hidden on the Sorin page, while voice mode is open, and on devices where Sorin is hidden.
 
 ## Live voice (Gemini Live)

@@ -188,7 +188,7 @@
   function setMode(next) {
     mode = next;
     store.set(LS_MODE, mode);
-    document.querySelectorAll("#view-orin [data-mode]").forEach((b) => {
+    document.querySelectorAll(".orin-page [data-mode]").forEach((b) => {
       const on = b.dataset.mode === mode;
       b.classList.toggle("active", on);
       b.setAttribute("aria-checked", on ? "true" : "false");
@@ -203,7 +203,7 @@
     $("orinOwner").classList.toggle("is-on", isOwner);
     $("orinOwner").title = isOwner ? "Owner mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
     $("orinSettingsBtn").hidden = !isOwner;
-    const adv = document.querySelector('#view-orin [data-mode="advanced"]');
+    const adv = document.querySelector('.orin-page [data-mode="advanced"]');
     if (adv) {
       adv.disabled = status ? !status.advancedAvailable : false;
       adv.title = adv.disabled ? "Advanced isn't available on this device right now" : "Deeper analysis";
@@ -1159,7 +1159,7 @@
       try {
         const r = await post({ action: isUpdate ? "saveExpenseUpdate" : "saveExpense", draft: { id: d.id, ...(isUpdate ? { updatedAt: d.updatedAt } : {}), amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
         card.outerHTML = `<p class="orin-note-saved">✓ ${isUpdate ? "Expense updated" : "Expense saved"}: TT$${esc(Number(r.expense.amount).toLocaleString("en-US", { minimumFractionDigits: 2 }))} · ${esc(r.expense.category)}${r.expense.vendor ? " · " + esc(r.expense.vendor) : ""} · ${esc(r.expense.date)}. ${isUpdate ? "Accounting and Cash on hand are updated." : "It's in Accounting and has come off Cash on hand."}</p>`;
-        window.RPC_TOAST?.("Expense saved.");
+        window.RPC_TOAST?.(isUpdate ? "Expense updated." : "Expense saved.", { tone: "success" });
       } catch (e) {
         err.textContent = e.message || "The expense couldn't be saved.";
         err.hidden = false;
@@ -1245,7 +1245,7 @@
       editor.outerHTML = `<p class="orin-note-saved">✓ Note saved to <a href="#" class="orin-repair-link" data-repair="${esc(result.repair.id)}">${esc(result.repair.customer || "repair")}'s ${esc(result.repair.device || "repair")}</a>.</p>`;
       const saveBtn = msgEl?.querySelector("[data-save-note]");
       if (saveBtn) saveBtn.textContent = "Save another note";
-      window.RPC_TOAST?.("Note saved to the repair.");
+      window.RPC_TOAST?.("Note saved to the repair.", { tone: "success" });
     } catch (err) {
       showError(err.message || "The note couldn't be saved.");
     } finally {
@@ -1417,7 +1417,7 @@
       try {
         await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, allowNotes: $("orinSetNotes").checked, allowExpenses: $("orinSetExpenses").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
-        window.RPC_TOAST?.("Sorin settings saved.");
+        window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();
       } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }
     };
@@ -1440,9 +1440,13 @@
   }
 
   // ---- Entry --------------------------------------------------------------------
-  window.addEventListener("rpc-enter-orin", async (e) => {
+  window.addEventListener("rpc-enter-orin", (e) => {
+    // Opening the full Sorin page brings the chat back from the floating panel.
+    closeDock();
+    enterOrin(e.detail || window.RPC_ORIN_CONTEXT || null);
+  });
+  async function enterOrin(raw) {
     shell();
-    const raw = e.detail || window.RPC_ORIN_CONTEXT || null;
     window.RPC_ORIN_CONTEXT = null;
     const ctx = raw ? { view: raw.view, repairId: raw.repairId } : null;
     pageContext = ctx && (ctx.repairId || (ctx.view && ctx.view !== "orin")) ? ctx : null;
@@ -1452,12 +1456,61 @@
     await refreshStatus();
     if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
     loadConversations();
-    if (!voiceMode && window.matchMedia("(min-width: 900px)").matches) $("orinInput").focus();
-  });
+    if (!voiceMode && (isDocked() || window.matchMedia("(min-width: 900px)").matches)) $("orinInput").focus();
+  }
+
+  // ---- Floating chat panel ---------------------------------------------------------
+  // The same Sorin chat (same conversation, tools and expense/note cards), moved
+  // into a panel over whatever page is open, so tasks can be done without leaving it.
+  function isDocked() { return !!$("orinDock") && !$("orinDock").hidden; }
+  function ensureDock() {
+    let dock = $("orinDock");
+    if (dock) return dock;
+    dock = document.createElement("div");
+    dock.id = "orinDock";
+    dock.className = "orin-dock";
+    dock.setAttribute("role", "dialog");
+    dock.setAttribute("aria-label", "Sorin chat");
+    dock.hidden = true;
+    dock.innerHTML = `
+      <div class="orin-dock-bar">
+        <button type="button" class="ghost-btn orin-dock-full" data-dock-full title="Open Sorin full page">Full page</button>
+        <button type="button" class="ghost-btn orin-icon-btn" data-dock-close title="Close" aria-label="Close Sorin chat"><svg class="icon"><use href="#i-xmark"></use></svg></button>
+      </div>
+      <div class="orin-dock-body"></div>`;
+    dock.querySelector("[data-dock-close]").addEventListener("click", closeDock);
+    dock.querySelector("[data-dock-full]").addEventListener("click", () => {
+      closeDock();
+      if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");
+    });
+    dock.addEventListener("keydown", (e) => { if (e.key === "Escape" && !voiceMode && !document.querySelector(".modal-backdrop:not([hidden])")) closeDock(); });
+    document.body.appendChild(dock);
+    return dock;
+  }
+  function openDock() {
+    shell();
+    const dock = ensureDock();
+    const page = document.querySelector(".orin-page");
+    if (!page) return;
+    dock.querySelector(".orin-dock-body").appendChild(page);
+    dock.hidden = false;
+    document.body.classList.add("orin-docked");
+    syncShortcut();
+    enterOrin({ view: window.RPC_CURRENT_VIEW || "" });
+  }
+  function closeDock() {
+    const dock = $("orinDock");
+    if (!dock || dock.hidden) return;
+    const page = dock.querySelector(".orin-page");
+    if (page) $("view-orin")?.appendChild(page);
+    dock.hidden = true;
+    document.body.classList.remove("orin-docked");
+    syncShortcut();
+  }
 
   // ---- Shortcut: a floating Sorin button, bottom right, on every page ---------
-  // Tap: open Sorin in voice mode (in the same tap, so phones allow the mic).
-  // Browsers without voice input open the Sorin chat instead.
+  // Tap: opens the Sorin chat in a panel over the current page (voice is the
+  // mic button in the chat).
   function installShortcut() {
     if ($("orinFab") || !document.body) return;
     const fab = document.createElement("button");
@@ -1465,15 +1518,13 @@
     fab.id = "orinFab";
     fab.className = "orin-fab";
     fab.hidden = true;
-    const label = voiceCapable() ? "Talk to Sorin" : "Ask Sorin";
+    const label = "Chat with Sorin";
     fab.title = label;
     fab.setAttribute("aria-label", label);
-    fab.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-${voiceCapable() ? "mic" : "orin"}"></use></svg>`;
+    fab.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>`;
     fab.addEventListener("click", () => {
       unlockSpeech();
-      window.RPC_ORIN_CONTEXT = { view: window.RPC_CURRENT_VIEW || "" };
-      if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");
-      if (voiceCapable() && $("orinMic")) openVoiceMode();
+      openDock();
     });
     document.body.appendChild(fab);
     const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
@@ -1485,7 +1536,8 @@
     if (!fab) return;
     const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
     const allowed = !!credential() && !!navBtn && !navBtn.hidden;
-    fab.hidden = !allowed || window.RPC_CURRENT_VIEW === "orin" || !!voiceMode;
+    if (!allowed) closeDock();
+    fab.hidden = !allowed || window.RPC_CURRENT_VIEW === "orin" || !!voiceMode || isDocked();
   }
   window.addEventListener("rpc-view-change", syncShortcut);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installShortcut);
