@@ -306,6 +306,56 @@ await test("notes: lead search and lead notes; no phone numbers or emails", asyn
   assert.match(bad.error, /No lead/);
 });
 
+await test("expenses: Sorin only drafts; the owner's confirmation saves once and takes cash out", async () => {
+  await reset();
+  const ownerWithAccounting = { ...ownerCtx, hidden: [] };
+  // The tool prepares a draft and writes nothing.
+  const before = (await db.query("SELECT COUNT(*)::int AS n FROM expenses")).rows[0].n;
+  const out = JSON.parse((await runTool("draft_expense", { amount: 350, vendor: "Ainsley", category: "Parts", notes: "iPhone screen" }, ownerWithAccounting)).content);
+  assert.match(out.status, /not saved/);
+  assert.ok(/^ESRN[A-Z0-9]{20}$/.test(out.expenseDraft.id));
+  assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM expenses")).rows[0].n, before, "a draft saves nothing");
+  // Not for staff, nor where Accounting is hidden, nor when switched off.
+  assert.match((await runTool("draft_expense", { amount: 10 }, staffCtx)).content, /Not permitted/);
+  assert.match((await runTool("draft_expense", { amount: 10 }, { ...ownerCtx, hidden: ["accounting"] })).content, /Not permitted/);
+  assert.match((await runTool("draft_expense", { amount: 10 }, { ...ownerCtx, allowExpenses: false })).content, /Not permitted/);
+  // Bad input is refused rather than guessed.
+  for (const bad of [{ amount: 0 }, { amount: 5000000 }, { amount: 20, date: "2999-01-01" }, { amount: 20, date: "2020-01-01" }]) {
+    const r = await runTool("draft_expense", bad, ownerWithAccounting);
+    assert.ok(r.isError || JSON.parse(r.content).error, JSON.stringify(bad));
+  }
+  // The agent streams the draft to the page as its own event.
+  script = [{ tools: [{ name: "draft_expense", input: { amount: 120, vendor: "Digicel", category: "Utilities" } }] }, { text: "I've prepared it — please confirm." }];
+  const events = [];
+  await agent.askOrin({ question: "I paid Digicel 120 for the phone bill", ctx: ownerWithAccounting, emit: (e) => events.push(e) });
+  const ev = events.find((e) => e.type === "expenseDraft");
+  assert.equal(ev.draft.amount, 120);
+  assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM expenses")).rows[0].n, before, "still nothing saved");
+
+  // Saving is the owner's action: owner PIN, Accounting visible, setting on.
+  const draft = { id: out.expenseDraft.id, amount: 350, date: out.expenseDraft.date, category: "Parts", vendor: "Ainsley", notes: "iPhone screen" };
+  assert.equal((await call(orinApi, { action: "saveExpense", draft }, staffCredential)).status, 403, "staff can't");
+  const saved = await call(orinApi, { action: "saveExpense", draft, ownerPin: "9876" }, ownerCredential);
+  assert.equal(saved.payload.ok, true, saved.payload.error);
+  assert.equal(saved.payload.expense.amount, 350);
+  const row = (await db.query("SELECT * FROM expenses WHERE id = $1", [draft.id])).rows[0];
+  assert.equal(row.vendor, "Ainsley");
+  assert.match(row.notes, /iPhone screen — Added via Sorin/);
+  const cash = (await db.query("SELECT * FROM bank_transactions WHERE id = $1", ["CASHEXP_" + draft.id])).rows[0];
+  assert.equal(Number(cash.amount), 350, "taken off Cash on hand");
+  assert.equal(cash.account_type, "cash");
+  // Tapping Save twice (or a retry) records it once.
+  await call(orinApi, { action: "saveExpense", draft, ownerPin: "9876" }, ownerCredential);
+  assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM expenses WHERE id = $1", [draft.id])).rows[0].n, 1);
+  // A made-up id or invalid values are refused; the setting can switch it off.
+  assert.match((await call(orinApi, { action: "saveExpense", draft: { ...draft, id: "E123" }, ownerPin: "9876" }, ownerCredential)).payload.error, /isn't valid/);
+  assert.match((await call(orinApi, { action: "saveExpense", draft: { ...draft, id: "ESRN" + "A".repeat(20), amount: -5 }, ownerPin: "9876" }, ownerCredential)).payload.error, /more than zero/);
+  await call(orinApi, { action: "saveSettings", settings: { allowExpenses: false }, ownerPin: "9876" }, ownerCredential);
+  assert.match((await call(orinApi, { action: "saveExpense", draft: { ...draft, id: "ESRN" + "B".repeat(20) }, ownerPin: "9876" }, ownerCredential)).payload.error, /switched off/);
+  assert.ok(!toolsFor({ ...ownerCtx, allowExpenses: false }).some((t) => t.name === "draft_expense"));
+  await call(orinApi, { action: "saveSettings", settings: { allowExpenses: true }, ownerPin: "9876" }, ownerCredential);
+});
+
 // ---- The conversation loop ---------------------------------------------------
 await test("Sorin answers with a tool lookup, streams the text, and settles every call", async () => {
   await reset();
