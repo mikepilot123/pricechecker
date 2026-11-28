@@ -89,7 +89,7 @@ function vercelResponse(res) {
       return shim;
     },
     end(body) { if (!res.headersSent) res.writeHead(shim.statusCode); res.end(body); return shim; },
-    // Streaming responses (Orin's server-sent events).
+    // Streaming responses (Sorin's server-sent events).
     write(chunk) { if (!res.headersSent) res.writeHead(shim.statusCode); return res.write(chunk); },
     flushHeaders() { if (!res.headersSent) res.writeHead(shim.statusCode); },
     get headersSent() { return res.headersSent; },

@@ -1,4 +1,4 @@
-// Orin (lib/orin/, api/orin.js) against PGlite and a fake model client — no
+// Sorin (lib/orin/, api/orin.js) against PGlite and a fake model client — no
 // real API calls, no spend. Covers budget enforcement, routing, metrics,
 // permissions (incl. an employee probing for supplier costs), the tool loop,
 // conversation isolation, outages and the HTTP endpoint.
@@ -211,7 +211,7 @@ await test("a tool the model wasn't given is refused when called; inputs are val
 });
 
 // ---- The conversation loop ---------------------------------------------------
-await test("Orin answers with a tool lookup, streams the text, and settles every call", async () => {
+await test("Sorin answers with a tool lookup, streams the text, and settles every call", async () => {
   await reset();
   script = [{ tools: [{ name: "work_in_progress" }] }, { text: "One repair is in progress: repair #" + r4.id + ", waiting for parts." }];
   seen.length = 0;
@@ -271,7 +271,7 @@ await test("if Anthropic can't be reached, the reservation is released and nothi
   assert.equal(list.payload.ok, true, "the rest of the app still works");
 });
 
-await test("a spent budget stops Orin before any model call", async () => {
+await test("a spent budget stops Sorin before any model call", async () => {
   await reset();
   await config.saveOrinSettings({ monthlyBudgetUsd: 1 });
   await db.query("INSERT INTO orin_usage (id, period, status, cost_usd) VALUES ('X', $1, 'settled', 1)", [budget.periodFor()]);
@@ -296,7 +296,7 @@ await test("endpoint: needs a signed-in device; owner data needs the owner PIN",
 });
 
 await test("endpoint: streams an answer; conversations are private to device and role", async () => {
-  script = [{ text: "Hello from Orin." }];
+  script = [{ text: "Hello from Sorin." }];
   const asked = await call(orinApi, { action: "ask", question: "hi", ownerPin: "9876" }, ownerCredential);
   const done = asked.events.find((e) => e.type === "done");
   assert.ok(done, JSON.stringify(asked.events));
@@ -308,7 +308,7 @@ await test("endpoint: streams an answer; conversations are private to device and
   assert.equal((await call(orinApi, { action: "conversations" }, staffCredential)).payload.conversations.length >= 0, true);
 });
 
-await test("endpoint: owner can switch Orin off; it stays off for everyone until switched on", async () => {
+await test("endpoint: owner can switch Sorin off; it stays off for everyone until switched on", async () => {
   await call(orinApi, { action: "saveSettings", settings: { enabled: false, monthlyBudgetUsd: 25 }, ownerPin: "9876" }, ownerCredential);
   const st = await call(orinApi, { action: "status" }, staffCredential);
   assert.equal(st.payload.enabled, false);
@@ -326,4 +326,4 @@ await test("endpoint: refuses on preview deployments", async () => {
   assert.equal(r.status, 403);
 });
 
-console.log(`All ${passed} Orin tests passed`);
+console.log(`All ${passed} Sorin tests passed`);

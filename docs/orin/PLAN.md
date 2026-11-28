@@ -1,4 +1,4 @@
-# Orin — Phase 0 audit and implementation plan
+# Sorin — Phase 0 audit and implementation plan
 
 Status: Phase 0 complete; Phase 1 (secure foundation) implemented on branch
 `ccr-d1668e25-j04g74` (see "Phase 1 report" at the end).
@@ -7,7 +7,7 @@ All figures are TTD and times America/Port_of_Spain unless stated.
 
 ---
 
-## 1. The existing application (what Orin builds on)
+## 1. The existing application (what Sorin builds on)
 
 - **Front end:** a static single-page app (`index.html` + vanilla JS modules in
   `assets/`), served from GitHub Pages / Vercel, installable as a PWA (`sw.js`).
@@ -51,9 +51,9 @@ All figures are TTD and times America/Port_of_Spain unless stated.
   `lib/reminders.js`, `lib/inventory.js` (`listInventory`), `lib/prices.js`
   (`listPriceModels`, `searchDemand`), `lib/parts-orders.js`.
 - `mcp/tools.js` already implements read tools (repairs, customers, inventory,
-  orders, supplier prices, margin calculations) — Orin's tools follow the same
+  orders, supplier prices, margin calculations) — Sorin's tools follow the same
   shapes but run in-process with device/owner permission checks, and **only
-  read** (the MCP write tools are not exposed to Orin).
+  read** (the MCP write tools are not exposed to Sorin).
 - Security helpers: `checkPin`, `checkOwnerPin`, `deviceIdForCredential`,
   `effectiveHidden`, `isMasterDevice`.
 
@@ -107,7 +107,7 @@ lead→ticket link), profit per technician hour (needs labour time).
 ## 8. Architecture
 
 ```
-assets/orin.js  ── UI: Ask Orin, (later) Pulse/Insights/Reports/Settings
+assets/orin.js  ── UI: Ask Sorin, (later) Pulse/Insights/Reports/Settings
        │ SSE
 api/orin.js     ── auth (team credential + optional owner PIN), preview guard,
        │           emergency switch, actions
@@ -123,8 +123,8 @@ lib/orin/
 
 Later phases add `insights.js` (deterministic detectors + Sonnet discovery),
 `forecast.js`, `scenarios.js`, `journal.js`, `knowledge.js` on the same layers.
-Normal app features never call Orin; if Anthropic is down or the budget is
-spent, only Orin stops.
+Normal app features never call Sorin; if Anthropic is down or the budget is
+spent, only Sorin stops.
 
 ## 9. Analytical tools (Phase 1)
 
@@ -172,7 +172,7 @@ Every tool returns its data period and record counts; no tool accepts SQL.
   role (owner conversations are invisible to employee sessions).
 - Settings live in the existing `app_settings` table (key `orin_settings`).
 
-Nothing existing is altered or dropped. Preview deployments never write (Orin
+Nothing existing is altered or dropped. Preview deployments never write (Sorin
 refuses there).
 
 ## 12. Dependencies and environment
@@ -240,7 +240,7 @@ invoice — also set a provider-level spend limit in the Anthropic Console.
 
 ## 17. Rollback
 
-Orin is isolated: remove the nav entry or set `enabled: false` / `ORIN_DISABLED`
+Sorin is isolated: remove the nav entry or set `enabled: false` / `ORIN_DISABLED`
 and nothing else changes. The new tables can stay (unused) or be dropped;
 no existing table is modified. Each phase is its own PR.
 
@@ -290,10 +290,10 @@ questions that need reasoning.
 ## Phase 1 report — secure foundation
 
 **Implemented**
-- Ask Orin: chat page (sidebar entry "Orin"), streamed answers, Auto / Fast /
+- Ask Sorin: chat page (sidebar entry "Sorin"), streamed answers, Auto / Fast /
   Advanced, the model shown on every answer (and its cost, to the owner),
   stop, copy, suggested questions, conversation history + search + delete,
-  repair links that open the repair, "Ask Orin" on the repair window
+  repair links that open the repair, "Ask Sorin" on the repair window
   (context-aware), phone/tablet/desktop layouts.
 - Owner mode (owner PIN, remembered 12 h — the same unlock as Pending
   expenses) unlocks financial tools; staff get operational tools only.
@@ -308,11 +308,11 @@ questions that need reasoning.
   on/off setting; per-device+role conversation isolation; tool permission
   re-checked at execution; untrusted-data instruction; friendly errors and
   released reservations on API failure; the rest of the app never depends on
-  Orin.
+  Sorin.
 
 **Files**: `api/orin.js`, `lib/orin/{config,budget,metrics,tools,router,agent,store}.js`,
 `assets/orin.js`, `migrations/057_create_orin.sql`, `lib/db.js` (ensureSchema),
-`index.html`, `assets/intake.js` (navigation + Ask Orin), `assets/style.css`,
+`index.html`, `assets/intake.js` (navigation + Ask Sorin), `assets/style.css`,
 `sw.js`, `scripts/dev-server.mjs` (streaming), `scripts/test-orin.mjs`,
 `package.json` (+ `@anthropic-ai/sdk`).
 
@@ -337,5 +337,5 @@ confirmed costs; lead conversion can't be linked to repairs; costs are
 estimates from reported tokens.
 
 **Next (Phase 2)**: deterministic insight detectors for section 19 #1–#5, #14,
-#16, #17 with an insights table, Orin Pulse, the daily briefing (Haiku, cached),
+#16, #17 with an insights table, Sorin Pulse, the daily briefing (Haiku, cached),
 and the data-quality view.

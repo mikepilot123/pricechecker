@@ -1,4 +1,4 @@
-// Orin — "Your intelligent business assistant." (server: api/orin.js, lib/orin/)
+// Sorin — "Your intelligent business assistant." (server: api/orin.js, lib/orin/)
 // Chat with streamed answers, Auto / Fast / Advanced, conversations, owner
 // mode (owner PIN, shared with Pending expenses), and owner settings + usage.
 // Nothing else in the app depends on this file.
@@ -121,7 +121,7 @@
           <header class="orin-head">
             <div class="orin-brand">
               <span class="orin-mark" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
-              <div><h2 id="orinTitle">Orin</h2><p>Your intelligent business assistant</p></div>
+              <div><h2 id="orinTitle">Sorin</h2><p>Your intelligent business assistant</p></div>
             </div>
             <div class="orin-controls">
               <div class="orin-modes" role="radiogroup" aria-label="Model">
@@ -130,7 +130,7 @@
                 <button type="button" role="radio" data-mode="advanced" title="Claude Sonnet — deeper analysis">Advanced</button>
               </div>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
-              <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Orin settings" aria-label="Orin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
+              <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-history-toggle" id="orinHistoryToggle" title="Conversations" aria-label="Conversations"><svg class="icon"><use href="#i-clock"></use></svg></button>
             </div>
           </header>
@@ -139,11 +139,11 @@
           <form class="orin-composer" id="orinForm" autocomplete="off">
             <div class="orin-context" id="orinContext" hidden></div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Orin anything about the shop…"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything about the shop…"></textarea>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
-            <p class="orin-fine">Orin reads the shop's records and can be wrong — check figures before acting. It can't change anything.</p>
+            <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. It can't change anything.</p>
           </form>
         </div>
       </section>`;
@@ -201,8 +201,8 @@
   function renderBanner() {
     const banner = $("orinBanner");
     const msgs = [];
-    if (status && !status.enabled) msgs.push("Orin is switched off. " + (status.role === "owner" ? "Turn it on in Orin settings." : "The owner can turn it on."));
-    else if (status && !status.connected) msgs.push("Orin isn't connected yet — the owner needs to add the ANTHROPIC_API_KEY setting on the server (Vercel → Settings → Environment Variables).");
+    if (status && !status.enabled) msgs.push("Sorin is switched off. " + (status.role === "owner" ? "Turn it on in Sorin settings." : "The owner can turn it on."));
+    else if (status && !status.connected) msgs.push("Sorin isn't connected yet — the owner needs to add the ANTHROPIC_API_KEY setting on the server (Vercel → Settings → Environment Variables).");
     if (status?.budget?.message) {
       const b = status.budget;
       msgs.push(b.message + (b.limitUsd != null ? ` (US$${b.usedUsd.toFixed(2)} of US$${b.limitUsd.toFixed(2)})` : "") + (b.exhausted ? ` Resets ${b.resetsOn}.` : ""));
@@ -217,7 +217,7 @@
     $("orinThread").innerHTML = `
       <div class="orin-empty">
         <span class="orin-mark orin-mark-lg" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
-        <h3>Hi, I'm Orin.</h3>
+        <h3>Hi, I'm Sorin.</h3>
         <p>${role === "owner"
           ? "Ask about performance, profit, cash, customers, stock or what to do next. I'll show my working and the period I looked at."
           : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on owner mode."}</p>
@@ -328,7 +328,7 @@
         answerEl.insertAdjacentHTML("beforeend", `<p class="orin-note">Stopped.</p>`);
       } else {
         if (raw) paint();
-        answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">${esc(err.message || "Orin couldn't answer.")}</p>`);
+        answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">${esc(err.message || "Sorin couldn't answer.")}</p>`);
       }
       if (/owner PIN/i.test(err.message || "")) refreshStatus();
     } finally {
@@ -413,7 +413,7 @@
     try {
       const [s, u] = await Promise.all([post({ action: "getSettings" }), post({ action: "usage" })]);
       data = { ...s, ...u };
-    } catch (err) { window.RPC_TOAST?.("Couldn't load Orin settings: " + err.message); return; }
+    } catch (err) { window.RPC_TOAST?.("Couldn't load Sorin settings: " + err.message); return; }
     const s = data.settings;
     const b = data.budget;
     const pctUsed = Math.min(100, Math.round(b.fraction * 100));
@@ -428,7 +428,7 @@
     }
     modal.innerHTML = `
       <div class="modal-panel orin-settings-panel" role="dialog" aria-modal="true" aria-labelledby="orinSettingsTitle">
-        <div class="modal-header"><div><p class="modal-eyebrow">Orin</p><h3 id="orinSettingsTitle">Settings &amp; usage</h3></div>
+        <div class="modal-header"><div><p class="modal-eyebrow">Sorin</p><h3 id="orinSettingsTitle">Settings &amp; usage</h3></div>
           <button type="button" class="modal-close" data-orin-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button></div>
         <div class="modal-body orin-settings-body">
           <section>
@@ -437,10 +437,10 @@
             <p class="orin-budget-line"><strong>US$${b.usedUsd.toFixed(2)}</strong> of US$${b.limitUsd.toFixed(2)} used · US$${b.remainingUsd.toFixed(2)} left · resets ${esc(b.resetsOn)}</p>
             <p class="orin-budget-line">Average US$${b.averageDailyUsd.toFixed(3)}/day → about <strong>US$${b.projectedMonthUsd.toFixed(2)}</strong> this month${b.projectedToExceed ? ` — on course to run out${b.projectedExhaustionDate ? " around " + esc(b.projectedExhaustionDate) : ""}` : ""}.</p>
             <table class="orin-table orin-usage-table"><thead><tr><th>Model</th><th>Requests</th><th>Cost</th></tr></thead><tbody>${rows(data.usage.byModel)}</tbody></table>
-            <p class="orin-fine">Costs are Orin's own estimates from the tokens Anthropic reports — not the Anthropic invoice. Also set a spend limit in the Anthropic Console.</p>
+            <p class="orin-fine">Costs are Sorin's own estimates from the tokens Anthropic reports — not the Anthropic invoice. Also set a spend limit in the Anthropic Console.</p>
           </section>
           <section class="orin-settings-form">
-            <label class="reclaim-toggle"><input type="checkbox" id="orinSetEnabled" ${s.enabled ? "checked" : ""} /><span><strong>Orin is on</strong><small>Switch off to stop all AI requests at once. Nothing else in the app changes.</small></span></label>
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetEnabled" ${s.enabled ? "checked" : ""} /><span><strong>Sorin is on</strong><small>Switch off to stop all AI requests at once. Nothing else in the app changes.</small></span></label>
             <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
             <input id="orinSetBudget" class="text-input" type="number" min="0" max="1000" step="1" value="${s.monthlyBudgetUsd}" />
             <label class="field-label" for="orinSetMode">Default model</label>
@@ -466,7 +466,7 @@
       try {
         await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked } });
         modal.hidden = true;
-        window.RPC_TOAST?.("Orin settings saved.");
+        window.RPC_TOAST?.("Sorin settings saved.");
         refreshStatus();
       } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }
     };
@@ -492,7 +492,7 @@
     const ctx = e.detail || window.RPC_ORIN_CONTEXT || null;
     window.RPC_ORIN_CONTEXT = null;
     pageContext = ctx && (ctx.repairId || (ctx.view && ctx.view !== "orin")) ? ctx : null;
-    // Opened about a specific record ("Ask Orin" on a repair): a fresh conversation.
+    // Opened about a specific record ("Ask Sorin" on a repair): a fresh conversation.
     if (pageContext?.repairId && !busy) { conversationId = ""; $("orinThread").innerHTML = ""; }
     renderContext();
     await refreshStatus();
@@ -501,7 +501,7 @@
     if (window.matchMedia("(min-width: 900px)").matches) $("orinInput").focus();
   });
 
-  // "Ask Orin" from elsewhere (e.g. the repair window): open Orin about that record.
+  // "Ask Sorin" from elsewhere (e.g. the repair window): open Sorin about that record.
   window.RPC_ASK_ORIN = (context) => {
     window.RPC_ORIN_CONTEXT = context || null;
     if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");

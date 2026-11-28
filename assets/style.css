@@ -9338,7 +9338,7 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .acct-pill-expense { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
 .acct-row-note { color: var(--text-dim); font-size: 0.75rem; }
 
-/* ---- Orin ----------------------------------------------------------------- */
+/* ---- Sorin ----------------------------------------------------------------- */
 :root { --orin: #5b4bd6; --orin-soft: #efedfd; --orin-ink: #3b2fa6; }
 .nav-btn-orin .icon { color: var(--orin); }
 .view-orin { max-width: 1180px; }

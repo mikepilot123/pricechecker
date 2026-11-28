@@ -1,4 +1,4 @@
--- Orin, the business assistant (lib/orin/). Additive only: nothing existing
+-- Sorin, the business assistant (lib/orin/). Additive only: nothing existing
 -- changes. Settings live in app_settings (key 'orin_settings').
 
 -- One row per paid model call. A call reserves its worst-case cost first

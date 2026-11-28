@@ -1,6 +1,6 @@
-// Orin — the business assistant (lib/orin/). Separate from api/intake.js so
+// Sorin — the business assistant (lib/orin/). Separate from api/intake.js so
 // nothing in the rest of the app depends on it: if Anthropic is down, the
-// budget is spent or Orin is switched off, only this endpoint says so.
+// budget is spent or Sorin is switched off, only this endpoint says so.
 //
 // Auth: the same signed browser credential as the rest of the app (team PIN),
 // plus the owner PIN for owner intelligence. Permissions are enforced here
@@ -29,14 +29,14 @@ export default async function handler(req, res) {
   applyCors(req, res);
   if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "POST only" });
-  // Previews never reach production data through Orin.
-  if (isReadOnlyDeployment()) return res.status(403).json({ ok: false, error: "Orin is off on preview deployments." });
+  // Previews never reach production data through Sorin.
+  if (isReadOnlyDeployment()) return res.status(403).json({ ok: false, error: "Sorin is off on preview deployments." });
 
   const body = readBody(req);
   const denied = checkPin(req, body.pin);
   if (denied) return res.status(denied.status).json({ ok: false, error: denied.error });
   const deviceId = deviceIdForCredential(body.pin);
-  if (!deviceId) return res.status(403).json({ ok: false, error: "Sign in on this device to use Orin." });
+  if (!deviceId) return res.status(403).json({ ok: false, error: "Sign in on this device to use Sorin." });
 
   try {
     await ensureSchema();
@@ -55,7 +55,7 @@ export default async function handler(req, res) {
     const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures") };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
 
-    // Settings and usage stay reachable when Orin is switched off, so the owner can turn it back on.
+    // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
       if (ownerOnly()) return;
       return res.status(200).json({ ok: true, settings, connected: hasApiKey(), environmentDisabled: orinDisabledByEnvironment() });
@@ -88,7 +88,7 @@ export default async function handler(req, res) {
         models: settings.models,
       });
     }
-    if (switchedOff) return res.status(200).json({ ok: false, error: "Orin is switched off. The owner can turn it on in Orin Settings.", disabled: true });
+    if (switchedOff) return res.status(200).json({ ok: false, error: "Sorin is switched off. The owner can turn it on in Sorin Settings.", disabled: true });
 
     if (action === "conversations") {
       return res.status(200).json({ ok: true, conversations: await listConversations({ deviceId, role, query: body.query }) });
@@ -103,8 +103,8 @@ export default async function handler(req, res) {
     if (action === "ask") return streamAnswer(req, res, body, ctx);
     return res.status(400).json({ ok: false, error: "Unknown action" });
   } catch (err) {
-    console.error("Orin error:", err?.message || err);
-    if (!res.headersSent) return res.status(500).json({ ok: false, error: "Orin hit an error. The rest of the app is unaffected." });
+    console.error("Sorin error:", err?.message || err);
+    if (!res.headersSent) return res.status(500).json({ ok: false, error: "Sorin hit an error. The rest of the app is unaffected." });
   }
 }
 
