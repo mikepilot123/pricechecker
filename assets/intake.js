@@ -248,6 +248,7 @@
     diagnostics: $("view-diagnostics"),
     pendingExpenses: $("view-pendingExpenses"),
     orin: $("view-orin"),
+    intel: $("view-intel"),
   };
   function setActiveNav(target) {
     navBtns.forEach((b) => {
@@ -302,6 +303,7 @@
     if (target === "reminders") window.dispatchEvent(new Event("rpc-enter-reminders"));
     if (target === "diagnostics") window.dispatchEvent(new Event("rpc-enter-diagnostics"));
     if (target === "pendingExpenses") window.dispatchEvent(new Event("rpc-enter-pending-expenses"));
+    if (target === "intel") window.dispatchEvent(new Event("rpc-enter-intel"));
     if (target === "orin") window.dispatchEvent(new CustomEvent("rpc-enter-orin", { detail: window.RPC_ORIN_CONTEXT || { view: previousView } }));
     window.RPC_CURRENT_VIEW = target;
     window.dispatchEvent(new CustomEvent("rpc-view-change", { detail: target }));
@@ -1896,6 +1898,7 @@
       <section class="ticket-detail-section"><p class="field-label">Diagnostics</p>
         <div id="ticketDiagnostics" data-ticket-id="${esc(ticket.id || "")}"><p class="ops-empty">Loading…</p></div>
       </section>
+      <section class="ticket-detail-section" id="ticketIntelSection" hidden></section>
       <section class="ticket-detail-section"><p class="field-label">Photos & videos</p>
         <div class="ticket-media-gallery" id="ticketMediaGallery"><p class="ops-empty ticket-media-loading">Loading…</p></div>
         <label class="ghost-btn ticket-media-add-btn" id="ticketMediaAddBtn">
@@ -1930,6 +1933,8 @@
     if (typeof window.RPC_RENDER_TICKET_DIAGNOSTICS === "function") {
       window.RPC_RENDER_TICKET_DIAGNOSTICS($("ticketDiagnostics"), ticket, { onOpen: closeTicketModal });
     }
+    // Customer messages for this repair, when this device may see them (assets/intel.js).
+    if (typeof window.RPC_RENDER_TICKET_INTEL === "function") window.RPC_RENDER_TICKET_INTEL($("ticketIntelSection"), ticket);
     $("ticketModal").hidden = false;
     $("closeTicketModal").focus();
   }

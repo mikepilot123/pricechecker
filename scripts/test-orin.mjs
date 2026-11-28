@@ -111,7 +111,7 @@ await call(intake, { action: "recordPartsCheck", id: r1.id, choice: "expense", a
 await call(intake, { action: "recordPartsCheck", id: r2.id, choice: "none", ownerPin: "9876" }, ownerCredential);
 
 await config.saveOrinSettings({ provider: "anthropic" });
-const ownerCtx = { role: "owner", hidden: [], deviceId: ownerDevice, canSeeMoney: true };
+const ownerCtx = { role: "owner", hidden: [], deviceId: ownerDevice, canSeeMoney: true, ciAllowed: true };
 const staffCtx = { role: "employee", hidden: ["dashboard", "targets", "accounting", "partsOrders"], deviceId: staffDevice, canSeeMoney: true };
 
 // ---- Budget ------------------------------------------------------------------
@@ -645,7 +645,7 @@ let liveScript = [];
 live.setLiveFetch(async (url, init) => {
   liveCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
   const step = liveScript.shift() || { status: 200 };
-  if (step.status !== 200) return { ok: false, status: step.status, json: async () => ({ error: { message: "nope" } }) };
+  if (step.status !== 200) return { ok: false, status: step.status, json: async () => ({ error: { message: "nope", ...(step.reason ? { details: [{ reason: step.reason }] } : {}) } }) };
   return { ok: true, status: 200, json: async () => ({ name: "auth_tokens/test-token" }) };
 });
 
@@ -679,13 +679,16 @@ await test("live voice: a short-lived token with Sorin's setup and the caller's 
   assert.ok(liveCalls[0].body.bidiGenerateContentSetup.tools[0].functionDeclarations.some((f) => f.name === "repair_profitability"));
 });
 
-await test("live voice: falls back to the guide's request shape, then the next model; clear limit message", async () => {
+await test("live voice: an unavailable model falls back to the next; a rejected key and the limit say so clearly", async () => {
   liveCalls.length = 0;
-  liveScript = [{ status: 400 }, { status: 404 }, { status: 200 }];
+  liveScript = [{ status: 404 }, { status: 200 }];
   const r = await call(orinApi, { action: "liveToken" }, staffCredential);
   assert.equal(r.payload.ok, true);
   assert.equal(r.payload.model, "gemini-3.1-flash-live-preview");
-  assert.ok(liveCalls[1].body.liveConnectConstraints.config.speechConfig, "second shape tried after a 400");
+  assert.ok(liveCalls.every((c) => c.body.bidiGenerateContentSetup), "always the validated request shape");
+  liveScript = [{ status: 400, reason: "API_KEY_INVALID" }];
+  const badKey = await call(orinApi, { action: "liveToken" }, staffCredential);
+  assert.equal(badKey.payload.code, "auth");
   liveScript = [{ status: 429 }];
   const limited = await call(orinApi, { action: "liveToken" }, staffCredential);
   assert.equal(limited.payload.ok, false);

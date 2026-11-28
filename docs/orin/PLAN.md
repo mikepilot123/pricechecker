@@ -405,7 +405,7 @@ How it works:
 - **History:** each finished exchange (input/output transcription) is saved with `action: "liveSave"`, so it appears in the chat and in conversation history.
 - **Fallback:** if live voice can't connect (or is switched off in Settings, "Real-time voice"), voice mode falls back to the standard turn-by-turn voice.
 - **Cost:** the free tier is free of charge for the Live models. On a paid key, live audio is billed per minute and is **not** counted in Sorin's budget tracker.
-- **Not verified against Google:** the build environment had no Gemini key, so this was tested against a simulated Live server built from Google's API reference.
+- **Partly verified against Google:** the token request was sent to Google's real endpoint with a dummy key. Google accepted its format (field names and nesting) and rejected only the key. The live audio session itself was tested against a simulated Live server built from Google's API reference, because the build environment had no Gemini key.
 
 ## Save as note
 

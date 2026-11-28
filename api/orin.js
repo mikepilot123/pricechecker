@@ -18,6 +18,7 @@ import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../
 import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 import { saveNoteFromChat } from "../lib/orin/notes.js";
+import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
 
 export const maxDuration = 60;
 
@@ -56,7 +57,8 @@ export default async function handler(req, res) {
       if (ownerDenied) return res.status(ownerDenied.status).json({ ok: false, error: ownerDenied.error, ownerPinRejected: true });
       role = "owner";
     }
-    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes };
+    const ciSettings = await getCiSettings();
+    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
 
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
