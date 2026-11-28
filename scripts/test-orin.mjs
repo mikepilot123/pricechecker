@@ -215,6 +215,43 @@ await test("a tool the model wasn't given is refused when called; inputs are val
   assert.equal(JSON.parse(ok.content).repair.partsCheck, undefined, "staff don't see the parts check / supplier cost");
 });
 
+await test("records can be found without numbers: repairs by device/status, model counts, invoices", async () => {
+  const { createInvoice } = await import("../lib/invoices.js");
+  await createInvoice({
+    billTo: { name: "Invoice Fake (test)", phone: "8680009911", email: "fake@example.test" },
+    items: [{ description: "iPhone 14 Pro Max", detail: "Screen replacement", qty: 1, rate: 1500 }, { description: "Galaxy S23", detail: "Battery", qty: 1, rate: 600 }],
+    paymentMade: 1000, ticketIds: [r1.id],
+  });
+  const staff = toolsFor(staffCtx).map((t) => t.name);
+  for (const t of ["list_repairs", "device_mix", "search_invoices", "get_invoice"]) assert.ok(staff.includes(t), t);
+
+  const iphones = JSON.parse((await runTool("list_repairs", { device: "iphone" }, staffCtx)).content);
+  assert.deepEqual(iphones.repairs.map((r) => r.device).sort(), ["iPhone 12", "iPhone 13"]);
+  const waiting = JSON.parse((await runTool("list_repairs", { status: "Waiting for Parts" }, staffCtx)).content);
+  assert.deepEqual(waiting.repairs.map((r) => r.id), [r4.id]);
+
+  const mix = JSON.parse((await runTool("device_mix", {}, staffCtx)).content);
+  assert.equal(mix.totalRepairs, 4);
+  assert.equal(mix.byBrand.find((b) => b.brand === "iPhone").repairs, 2);
+
+  const found = (await runTool("search_invoices", { query: "s23" }, staffCtx)).content;
+  const inv = JSON.parse(found).invoices[0];
+  assert.equal(inv.customer, "Invoice Fake (test)");
+  assert.deepEqual(inv.lines.map((l) => l.description), ["iPhone 14 Pro Max", "Galaxy S23"]);
+  assert.equal(inv.total, 2100);
+  assert.equal(inv.balanceDue, 1100);
+  assert.ok(!found.includes("8680009911") && !found.includes("fake@example.test"), "no phone or email sent to the model");
+
+  const hidden = JSON.parse((await runTool("search_invoices", { query: "invoice fake" }, { ...staffCtx, canSeeMoney: false })).content).invoices[0];
+  assert.equal(hidden.total, undefined);
+  assert.equal(hidden.lines[0].amount, undefined, "no amounts without invoice figures");
+  assert.equal(hidden.lines[0].detail, "Screen replacement");
+
+  const one = JSON.parse((await runTool("get_invoice", { number: inv.number }, staffCtx)).content);
+  assert.equal(one.invoice.lines.length, 2);
+  assert.match(JSON.parse((await runTool("get_invoice", { number: "INV-999999" }, staffCtx)).content).error, /No invoice/);
+});
+
 // ---- The conversation loop ---------------------------------------------------
 await test("Sorin answers with a tool lookup, streams the text, and settles every call", async () => {
   await reset();
