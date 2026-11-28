@@ -588,7 +588,7 @@ await test("voice: status says Gemini voice; speak returns a playable WAV in the
   speech.resetSpeechCooldowns();
   ttsCalls.length = 0;
   const st = await call(orinApi, { action: "status" }, staffCredential);
-  assert.deepEqual(st.payload.voice, { engine: "gemini", name: "Kore" });
+  assert.deepEqual(st.payload.voice, { engine: "gemini", name: "Kore", live: true });
   const r = await call(orinApi, { action: "speak", text: "Two repairs are waiting for parts." }, staffCredential);
   assert.equal(r.payload.ok, true, r.payload.error);
   assert.equal(r.payload.mimeType, "audio/wav");
@@ -636,6 +636,92 @@ await test("voice: only the owner can sample other voices; the owner's choice is
   assert.equal((await config.getOrinSettings()).voice.engine, "gemini", "unknown engine ignored");
   await call(orinApi, { action: "saveSettings", settings: { voice: { engine: "device" } }, ownerPin: "9876" }, ownerCredential);
   assert.equal((await call(orinApi, { action: "status" }, staffCredential)).payload.voice.engine, "device");
+});
+
+// ---- Live voice (Gemini Live) ---------------------------------------------------
+const live = await import("../lib/orin/live.js");
+const liveCalls = [];
+let liveScript = [];
+live.setLiveFetch(async (url, init) => {
+  liveCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+  const step = liveScript.shift() || { status: 200 };
+  if (step.status !== 200) return { ok: false, status: step.status, json: async () => ({ error: { message: "nope" } }) };
+  return { ok: true, status: 200, json: async () => ({ name: "auth_tokens/test-token" }) };
+});
+
+await test("live voice: a short-lived token with Sorin's setup and the caller's tools locked in", async () => {
+  await config.saveOrinSettings({ provider: "gemini", voice: { engine: "gemini", name: "Puck" } });
+  liveCalls.length = 0;
+  const r = await call(orinApi, { action: "liveToken", page: { view: "intake" } }, staffCredential);
+  assert.equal(r.payload.ok, true, r.payload.error);
+  assert.equal(r.payload.token, "auth_tokens/test-token");
+  assert.equal(r.payload.model, "gemini-3.8-live");
+  assert.match(r.payload.wsUrl, /BidiGenerateContentConstrained$/);
+  const sent = liveCalls[0];
+  assert.equal(sent.url, "https://generativelanguage.googleapis.com/v1beta/auth_tokens");
+  assert.equal(sent.headers["x-goog-api-key"], "gemini-test-key");
+  assert.equal(sent.body.uses, 1);
+  const setup = sent.body.bidiGenerateContentSetup;
+  assert.equal(setup.model, "models/gemini-3.8-live");
+  assert.deepEqual(setup.generationConfig.responseModalities, ["AUDIO"]);
+  assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Puck");
+  const system = setup.systemInstruction.parts[0].text;
+  assert.match(system, /live, spoken conversation/);
+  assert.match(system, /a staff member/);
+  assert.match(system, /looking at: intake/);
+  const names = setup.tools[0].functionDeclarations.map((f) => f.name);
+  assert.ok(names.includes("search_repairs") && names.includes("add_repair_note"));
+  assert.ok(!names.includes("repair_profitability"), "staff don't get owner tools");
+  assert.ok(setup.inputAudioTranscription && setup.outputAudioTranscription);
+  // Owner session: owner tools included.
+  liveCalls.length = 0;
+  await call(orinApi, { action: "liveToken", ownerPin: "9876" }, ownerCredential);
+  assert.ok(liveCalls[0].body.bidiGenerateContentSetup.tools[0].functionDeclarations.some((f) => f.name === "repair_profitability"));
+});
+
+await test("live voice: falls back to the guide's request shape, then the next model; clear limit message", async () => {
+  liveCalls.length = 0;
+  liveScript = [{ status: 400 }, { status: 404 }, { status: 200 }];
+  const r = await call(orinApi, { action: "liveToken" }, staffCredential);
+  assert.equal(r.payload.ok, true);
+  assert.equal(r.payload.model, "gemini-3.1-flash-live-preview");
+  assert.ok(liveCalls[1].body.liveConnectConstraints.config.speechConfig, "second shape tried after a 400");
+  liveScript = [{ status: 429 }];
+  const limited = await call(orinApi, { action: "liveToken" }, staffCredential);
+  assert.equal(limited.payload.ok, false);
+  assert.equal(limited.payload.code, "limit");
+  await config.saveOrinSettings({ voice: { realtime: false } });
+  assert.equal((await call(orinApi, { action: "status" }, staffCredential)).payload.voice.live, false);
+  assert.equal((await call(orinApi, { action: "liveToken" }, staffCredential)).payload.code, "off");
+  await config.saveOrinSettings({ voice: { realtime: true } });
+});
+
+await test("live voice: tool calls run with chat's permissions and note rules; turns are saved", async () => {
+  const { listTicketNotes } = await import("../lib/tickets.js");
+  const before = (await listTicketNotes(r2.id)).length;
+  const r = await call(orinApi, { action: "liveTool", heard: "what's going on with the samsung", calls: [
+    { id: "c1", name: "get_repair", args: { id: r2.id } },
+    { id: "c2", name: "repair_profitability", args: {} },
+    { id: "c3", name: "add_repair_note", args: { repairId: r2.id, note: "Injected" } },
+  ] }, staffCredential);
+  const [repair, profit, note] = r.payload.results;
+  assert.equal(repair.id, "c1");
+  assert.equal(repair.response.repair.device, "Samsung A54");
+  assert.match(profit.response.error, /Not permitted/);
+  assert.match(note.response.error, /Only add a note when the person asks/);
+  assert.equal((await listTicketNotes(r2.id)).length, before, "nothing written without being asked");
+  const asked = await call(orinApi, { action: "liveTool", heard: "add a note to the samsung that the screen arrived", calls: [{ id: "c4", name: "add_repair_note", args: { repairId: r2.id, note: "Screen arrived." } }] }, staffCredential);
+  assert.equal(asked.payload.results[0].response.added, true);
+  assert.equal((await listTicketNotes(r2.id))[0].note, "Sorin: Screen arrived.");
+
+  const saved = await call(orinApi, { action: "liveSave", user: "Hey Sorin, what's waiting on parts at the moment?", assistant: "Just the Pixel 7.", model: "gemini-3.8-live" }, staffCredential);
+  const id = saved.payload.conversationId;
+  assert.ok(id);
+  await call(orinApi, { action: "liveSave", conversationId: id, user: "Thanks", assistant: "Any time." }, staffCredential);
+  const conv = await call(orinApi, { action: "conversation", id }, staffCredential);
+  assert.deepEqual(conv.payload.messages.map((m) => m.content), ["Hey Sorin, what's waiting on parts at the moment?", "Just the Pixel 7.", "Thanks", "Any time."]);
+  const other = await call(orinApi, { action: "liveSave", conversationId: id, user: "x", assistant: "y" }, ownerCredential);
+  assert.notEqual(other.payload.conversationId, id, "another device can't write into this conversation");
 });
 
 console.log(`All ${passed} Sorin tests passed`);

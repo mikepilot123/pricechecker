@@ -9485,6 +9485,9 @@ body.orin-vm-open { overflow: hidden; }
   animation: orin-vm-spin 1.6s linear infinite; transform: scale(0.82);
 }
 .orin-vm[data-state="speaking"] .orin-vm-core { animation: orin-vm-talk 0.9s ease-in-out infinite; }
+.orin-vm[data-state="connecting"] .orin-vm-core { animation: orin-vm-breathe 1.2s ease-in-out infinite; filter: saturate(0.7); }
+/* Live voice: the orb swells with your voice while listening. */
+.orin-vm[data-state="listening"] .orin-vm-orb { transform: scale(calc(1 + var(--level, 0) * 0.12)); transition: transform 0.08s linear; }
 .orin-vm[data-state="idle"] .orin-vm-core, .orin-vm[data-state="muted"] .orin-vm-core, .orin-vm[data-state="error"] .orin-vm-core { filter: saturate(0.5) brightness(0.7); transform: scale(0.88); }
 @keyframes orin-vm-breathe { 0%, 100% { transform: scale(0.94); } 50% { transform: scale(1); } }
 @keyframes orin-vm-ripple { 0% { transform: scale(1); opacity: 0.7; } 100% { transform: scale(1.45); opacity: 0; } }

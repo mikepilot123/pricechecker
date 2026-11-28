@@ -164,7 +164,7 @@
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
     $("orinMic").addEventListener("click", openVoiceMode);
     $("orinSpeakBtn").addEventListener("click", () => { unlockSpeech(); setSpeakAll(!speakAll); });
-    $("orinMic").hidden = !Recognition;
+    $("orinMic").hidden = !voiceCapable();
     $("orinSpeakBtn").hidden = !synth;
     setSpeakAll(speakAll);
     $("orinNew").addEventListener("click", () => { stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
@@ -431,6 +431,256 @@
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); } catch (_) { /* ignore */ }
   }
 
+  // ---- Live voice: Gemini Live, speech in and out over one connection ----------
+  // The server hands over a short-lived token with Sorin's instructions and
+  // tools locked in; the page streams the mic to Google and plays Gemini's
+  // voice as it arrives. Tool calls come back here and run on the server with
+  // the usual permission checks. Gemini decides when you've finished talking,
+  // and you can talk over it to interrupt.
+  const LIVE_IN_RATE = 16000;
+  const LIVE_OUT_RATE = 24000;
+  const voiceCapable = () => !!Recognition || liveSupported();
+  function liveSupported() {
+    return typeof WebSocket === "function" && !!navigator.mediaDevices?.getUserMedia && !!(window.AudioContext || window.webkitAudioContext);
+  }
+
+  function liveSend(vm, message) {
+    const ws = vm?.live?.ws;
+    if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(message)); } catch (_) { /* closed */ } }
+  }
+
+  function b64FromInt16(int16) {
+    const bytes = new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
+  // Mic audio (the device's rate) → 16 kHz 16-bit PCM.
+  function toPcm16k(input, rate) {
+    const ratio = rate / LIVE_IN_RATE;
+    const length = Math.floor(input.length / ratio);
+    const out = new Int16Array(length);
+    for (let i = 0; i < length; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += input[j];
+      const v = end > start ? sum / (end - start) : input[start] || 0;
+      out[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32767)));
+    }
+    return out;
+  }
+
+  async function startLive(vm) {
+    setVoiceState("connecting");
+    $("orinVmYou").textContent = "";
+    $("orinVmSorin").innerHTML = "";
+    let token;
+    try {
+      token = await post({ action: "liveToken", page: pageContext });
+    } catch (err) {
+      return { ok: false, reason: /limit/i.test(err.message) ? "Live voice has reached its free limit for now." : "Live voice isn't available right now." };
+    }
+    if (!vm.active) return { ok: true };
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (err) {
+      return { ok: false, fatal: voiceError(err && err.name === "NotFoundError" ? "audio-capture" : "not-allowed") };
+    }
+    if (!vm.active) { stream.getTracks().forEach((t) => t.stop()); return { ok: true }; }
+    const ctx = vm.audioCtx;
+    const live = vm.live = {
+      ws: null, stream, model: token.model, sources: new Set(), playHead: 0, muteOutput: false,
+      heard: "", said: "", lastHeard: "", lastSaid: "", chain: Promise.resolve(), nodes: [],
+    };
+    const ws = new WebSocket(`${token.wsUrl}?access_token=${encodeURIComponent(token.token)}`);
+    live.ws = ws;
+    const parse = async (data) => { try { return JSON.parse(typeof data === "string" ? data : await data.text()); } catch (_) { return null; } };
+    const ready = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 10000);
+      ws.onopen = () => { try { ws.send(JSON.stringify({ setup: { model: "models/" + token.model } })); } catch (_) { /* closed */ } };
+      ws.onmessage = (ev) => {
+        live.chain = live.chain.then(async () => {
+          const msg = await parse(ev.data);
+          if (!msg) return;
+          if (msg.setupComplete) { clearTimeout(timer); resolve(true); return; }
+          handleLiveMessage(vm, msg);
+        });
+      };
+      ws.onerror = () => { clearTimeout(timer); resolve(false); };
+      ws.onclose = () => { clearTimeout(timer); resolve(false); };
+    });
+    if (!vm.active) { stopLive(vm); return { ok: true }; }
+    if (!ready) { stopLive(vm); return { ok: false, reason: "Live voice couldn't connect." }; }
+    ws.onerror = () => {};
+    ws.onclose = () => liveClosed(vm, live);
+
+    // Microphone → Gemini, in ~40 ms pieces.
+    try { await ctx.resume?.(); } catch (_) { /* ignore */ }
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(2048, 1, 1);
+    const silent = ctx.createGain();
+    silent.gain.value = 0;
+    processor.onaudioprocess = (e) => {
+      if (!vm.active || vm.muted || ws.readyState !== 1) return;
+      const input = e.inputBuffer.getChannelData(0);
+      let peak = 0;
+      for (let i = 0; i < input.length; i += 16) peak = Math.max(peak, Math.abs(input[i]));
+      $("orinVoiceMode")?.style.setProperty("--level", Math.min(1, peak * 3).toFixed(2));
+      liveSend(vm, { realtimeInput: { audio: { data: b64FromInt16(toPcm16k(input, ctx.sampleRate)), mimeType: `audio/pcm;rate=${LIVE_IN_RATE}` } } });
+    };
+    source.connect(processor);
+    processor.connect(silent);
+    silent.connect(ctx.destination);
+    live.nodes = [source, processor, silent];
+    setVoiceState(vm.muted ? "muted" : "listening");
+    return { ok: true };
+  }
+
+  function stopLive(vm) {
+    const live = vm?.live;
+    if (!live) return;
+    vm.live = null;
+    stopLivePlayback(live);
+    for (const node of live.nodes) { try { node.disconnect(); } catch (_) { /* ignore */ } }
+    if (live.nodes[1]) live.nodes[1].onaudioprocess = null;
+    try { live.stream.getTracks().forEach((t) => t.stop()); } catch (_) { /* ignore */ }
+    try { live.ws.onclose = null; live.ws.close(); } catch (_) { /* ignore */ }
+  }
+
+  function liveClosed(vm, live) {
+    if (vm.live !== live) return;
+    saveLiveTurn(vm, live);
+    stopLive(vm);
+    if (!vm.active) return;
+    vm.idle = true;
+    setVoiceState("idle", "The voice session ended. Tap the circle to start again.");
+  }
+
+  function liveOrbTap(vm) {
+    if (!vm.live) { vm.idle = false; vm.muted = false; syncMuteButton(); startVoice(vm); return; }
+    if (vm.live.sources.size) {
+      // Interrupt: stop Sorin's voice now and skip the rest of this answer.
+      stopLivePlayback(vm.live);
+      vm.live.muteOutput = true;
+      setVoiceState("listening");
+      return;
+    }
+    if (vm.muted) { toggleVoiceMute(); return; }
+    // Done talking: tell Gemini to answer now rather than wait for silence.
+    liveSend(vm, { realtimeInput: { audioStreamEnd: true } });
+  }
+
+  function playLiveAudio(vm, b64) {
+    const live = vm.live;
+    const ctx = vm.audioCtx;
+    if (!live || !ctx || live.muteOutput) return;
+    let samples;
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      samples = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    } catch (_) { return; }
+    if (!samples.length) return;
+    const buffer = ctx.createBuffer(1, samples.length, LIVE_OUT_RATE);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    const startAt = Math.max(ctx.currentTime + 0.02, live.playHead);
+    src.start(startAt);
+    live.playHead = startAt + buffer.duration;
+    live.sources.add(src);
+    src.onended = () => {
+      live.sources.delete(src);
+      if (!live.sources.size && vm.live === live && vm.active && vm.state === "speaking") setVoiceState(vm.muted ? "muted" : "listening");
+    };
+    if (vm.state !== "speaking") setVoiceState("speaking");
+  }
+
+  function stopLivePlayback(live) {
+    for (const src of live.sources) { try { src.onended = null; src.stop(); } catch (_) { /* ignore */ } }
+    live.sources.clear();
+    live.playHead = 0;
+  }
+
+  function handleLiveMessage(vm, msg) {
+    const live = vm.live;
+    if (!live || !vm.active) return;
+    if (msg.toolCall?.functionCalls?.length) { runLiveTools(vm, live, msg.toolCall.functionCalls); return; }
+    const sc = msg.serverContent;
+    if (!sc) return;
+    if (sc.interrupted) {
+      // You started talking over Sorin: stop its voice straight away.
+      stopLivePlayback(live);
+      setVoiceState(vm.muted ? "muted" : "listening");
+    }
+    const heardBit = sc.inputTranscription?.text;
+    if (heardBit) {
+      live.heard += heardBit;
+      const you = $("orinVmYou");
+      if (you) you.textContent = live.heard.trim();
+      if (vm.state === "speaking" && !live.sources.size) setVoiceState("listening");
+    }
+    for (const part of sc.modelTurn?.parts || []) {
+      if (part.inlineData?.data && /audio/i.test(part.inlineData.mimeType || "audio")) playLiveAudio(vm, part.inlineData.data);
+    }
+    const saidBit = sc.outputTranscription?.text;
+    if (saidBit && !live.muteOutput) {
+      live.said += saidBit;
+      const caption = $("orinVmSorin");
+      if (caption) caption.innerHTML = renderMarkdown(live.said.trim());
+    }
+    if (sc.turnComplete) {
+      saveLiveTurn(vm, live);
+      live.muteOutput = false;
+      if (!live.sources.size && vm.state !== "muted") setVoiceState(vm.muted ? "muted" : "listening");
+    }
+  }
+
+  async function runLiveTools(vm, live, calls) {
+    setVoiceState("thinking", (TOOL_LABELS[calls[0]?.name] || "Looking things up") + "…");
+    let results;
+    try {
+      ({ results } = await post({
+        action: "liveTool",
+        calls: calls.map((c) => ({ id: c.id, name: c.name, args: c.args || {} })),
+        heard: (live.heard || live.lastHeard).trim(),
+        lastAnswer: live.lastSaid,
+      }));
+    } catch (err) {
+      results = calls.map((c) => ({ id: c.id, name: c.name, response: { error: err.message || "The lookup failed." } }));
+    }
+    if (vm.live !== live) return;
+    liveSend(vm, { toolResponse: { functionResponses: results } });
+    if (vm.state === "thinking") setVoiceState("thinking");
+  }
+
+  // Each finished exchange goes into the chat thread and conversation history.
+  function saveLiveTurn(vm, live) {
+    const user = live.heard.trim();
+    const assistant = live.said.trim();
+    live.heard = "";
+    live.said = "";
+    if (!user && !assistant) return;
+    if (user) live.lastHeard = user;
+    if (assistant) live.lastSaid = assistant;
+    if ($("orinThread")?.querySelector(".orin-empty")) $("orinThread").innerHTML = "";
+    if (user) addMessage("user", `<p>${esc(user)}</p>`);
+    if (assistant) {
+      const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(assistant)}</div>`);
+      el.insertAdjacentHTML("beforeend", footerHtml({ model: live.model, tier: "", reason: "Live voice", costUsd: 0 }));
+      el.dataset.raw = assistant;
+    }
+    post({ action: "liveSave", conversationId, user, assistant, model: live.model })
+      .then((r) => { if (r.conversationId) conversationId = r.conversationId; loadConversations(); })
+      .catch(() => {});
+  }
+
   // ---- Voice mode: a spoken back-and-forth -------------------------------------
   // Tap the mic: Sorin listens, answers out loud, then listens again — until
   // you end it. Tap the circle to interrupt Sorin or to finish speaking early.
@@ -438,7 +688,7 @@
   const END_OF_TURN_MS = 900;
 
   function openVoiceMode() {
-    if (!Recognition || voiceMode) return;
+    if (!voiceCapable() || voiceMode) return;
     unlockSpeech();
     stopSpeaking();
     voiceMode = { active: true, muted: false, idle: false, misses: 0, turns: 0, state: "", listener: null, resume: null, wakeLock: null };
@@ -472,7 +722,32 @@
     overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") closeVoiceMode(); });
     $("orinVmEnd").focus();
     try { navigator.wakeLock?.request("screen").then((lock) => { if (voiceMode) voiceMode.wakeLock = lock; else lock.release(); }).catch(() => {}); } catch (_) { /* no wake lock */ }
-    voiceLoop(voiceMode);
+    // Audio has to be started inside the tap on phones, so prime it now.
+    if (liveSupported()) {
+      try {
+        voiceMode.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        voiceMode.audioCtx.resume?.();
+      } catch (_) { voiceMode.audioCtx = null; }
+    }
+    startVoice(voiceMode);
+  }
+
+  // Live voice (Gemini Live) when it's on and the browser can do it;
+  // otherwise — or if it can't connect — the standard turn-by-turn voice.
+  async function startVoice(vm) {
+    if (!status) await refreshStatus();
+    if (!vm.active) return;
+    if (status?.voice?.live && vm.audioCtx) {
+      vm.liveMode = true;
+      const started = await startLive(vm);
+      if (!vm.active || started.ok) return;
+      vm.liveMode = false;
+      if (started.fatal) { vm.idle = true; setVoiceState("error", started.fatal); return; }
+      if (!Recognition) { vm.idle = true; setVoiceState("error", started.reason || "Live voice couldn't connect. Tap End and try again."); return; }
+      $("orinVmHint").textContent = (started.reason ? started.reason + " " : "") + "Using standard voice.";
+    }
+    if (!Recognition) { setVoiceState("error", "Voice input isn't supported in this browser. Try Chrome, Edge or Safari."); return; }
+    voiceLoop(vm);
   }
 
   function closeVoiceMode() {
@@ -482,6 +757,8 @@
     voiceMode = null;
     try { vm.listener?.abort(); } catch (_) { /* ignore */ }
     stopSpeaking();
+    stopLive(vm);
+    try { vm.audioCtx?.close(); } catch (_) { /* ignore */ }
     vm.resume?.();
     try { vm.wakeLock?.release(); } catch (_) { /* ignore */ }
     $("orinVoiceMode")?.remove();
@@ -498,11 +775,11 @@
     const overlay = $("orinVoiceMode");
     if (!overlay) return;
     overlay.dataset.state = state;
-    const labels = { listening: "Listening…", thinking: "Thinking…", speaking: "Speaking", idle: "Tap the circle to talk", muted: "Microphone muted", error: "Voice paused" };
+    const labels = { connecting: "Connecting…", listening: "Listening…", thinking: "Thinking…", speaking: "Speaking", idle: "Tap the circle to talk", muted: "Microphone muted", error: "Voice paused" };
     $("orinVmState").textContent = labels[state] || "";
     $("orinVmHint").textContent = hint || {
       listening: "Ask anything about the shop. Sorin answers when you pause.",
-      speaking: "Tap the circle to interrupt.",
+      speaking: voiceMode.liveMode ? "Just start talking to interrupt." : "Tap the circle to interrupt.",
     }[state] || "";
     $("orinVmOrb").setAttribute("aria-label", { listening: "Finish speaking", speaking: "Interrupt Sorin", thinking: "Sorin is thinking" }[state] || "Talk");
   }
@@ -511,6 +788,7 @@
     const vm = voiceMode;
     if (!vm) return;
     unlockSpeech();
+    if (vm.liveMode) { liveOrbTap(vm); return; }
     if (vm.state === "listening") { try { vm.listener?.stop(); } catch (_) { /* ignore */ } return; }
     if (vm.state === "speaking") { stopSpeaking(); return; }
     if (vm.state === "thinking") return;
@@ -526,6 +804,12 @@
     if (!vm) return;
     vm.muted = !vm.muted;
     syncMuteButton();
+    if (vm.liveMode) {
+      if (vm.muted) { liveSend(vm, { realtimeInput: { audioStreamEnd: true } }); setVoiceState("muted"); }
+      else if (vm.live) setVoiceState(vm.live.sources.size ? "speaking" : "listening");
+      else startVoice(vm);
+      return;
+    }
     if (vm.muted) {
       try { vm.listener?.abort(); } catch (_) { /* ignore */ }
     } else {
@@ -939,6 +1223,7 @@
               </select></div>
               <button type="button" class="ghost-btn" id="orinVoiceSample"><svg class="icon"><use href="#i-speaker"></use></svg>Play sample</button>
             </div>
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetLive" ${s.voice.realtime ? "checked" : ""} /><span><strong>Real-time voice (Gemini Live)</strong><small>Voice mode talks with Gemini's live voice model: answers start almost instantly and you can interrupt by talking. Off uses the standard voice (slower, turn by turn).</small></span></label>
             <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
@@ -979,7 +1264,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, allowNotes: $("orinSetNotes").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, allowNotes: $("orinSetNotes").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.");
         refreshStatus();
@@ -1029,15 +1314,15 @@
     fab.id = "orinFab";
     fab.className = "orin-fab";
     fab.hidden = true;
-    const label = Recognition ? "Talk to Sorin" : "Ask Sorin";
+    const label = voiceCapable() ? "Talk to Sorin" : "Ask Sorin";
     fab.title = label;
     fab.setAttribute("aria-label", label);
-    fab.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-${Recognition ? "mic" : "orin"}"></use></svg>`;
+    fab.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-${voiceCapable() ? "mic" : "orin"}"></use></svg>`;
     fab.addEventListener("click", () => {
       unlockSpeech();
       window.RPC_ORIN_CONTEXT = { view: window.RPC_CURRENT_VIEW || "" };
       if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");
-      if (Recognition && $("orinMic")) openVoiceMode();
+      if (voiceCapable() && $("orinMic")) openVoiceMode();
     });
     document.body.appendChild(fab);
     const navBtn = document.querySelector('.nav-btn[data-target="orin"]');

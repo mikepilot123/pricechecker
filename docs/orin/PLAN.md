@@ -387,3 +387,22 @@ spend is needed. Claude stays available: Sorin settings → AI service.
 
 - A floating button at the bottom right of every page (above the phone tab bar) opens Sorin in voice mode in the same tap. Browsers without voice input get the Sorin chat instead.
 - It's hidden on the Sorin page, while voice mode is open, and on devices where Sorin is hidden.
+
+## Live voice (Gemini Live)
+
+Voice mode uses **Gemini Live** (`gemini-3.8-live`, falling back to `gemini-3.1-flash-live-preview`). It's a speech-to-speech model over one WebSocket: answers start in about a second, and you can interrupt by talking.
+
+How it works:
+- **Token** (`action: "liveToken"`, `lib/orin/live.js`): the server mints a single-use ephemeral token (`POST /v1beta/auth_tokens`). It can start a session for 1 minute and is valid for 30.
+  - Sorin's system prompt plus a live-voice addendum, the date/role/page preamble, the voice and the caller's permitted tools are locked into it (`bidiGenerateContentSetup`). The page can't change them.
+  - The API key never reaches the browser.
+- **Connection:** the browser connects to `…BidiGenerateContentConstrained?access_token=…`.
+  - It streams the mic as 16 kHz 16-bit PCM and plays Gemini's 24 kHz PCM back to back.
+  - Gemini's server-side detection ends your turn after about 0.5 s of silence.
+  - `interrupted` stops playback immediately. Tapping the orb sends `audioStreamEnd`, meaning "answer now".
+- **Tool calls** come back to the page and run on the server (`action: "liveTool"`) with chat's permission checks.
+  - A note needs Gemini's transcript of what the person said to ask for it (or a "yes" to an offer).
+- **History:** each finished exchange (input/output transcription) is saved with `action: "liveSave"`, so it appears in the chat and in conversation history.
+- **Fallback:** if live voice can't connect (or is switched off in Settings, "Real-time voice"), voice mode falls back to the standard turn-by-turn voice.
+- **Cost:** the free tier is free of charge for the Live models. On a paid key, live audio is billed per minute and is **not** counted in Sorin's budget tracker.
+- **Not verified against Google:** the build environment had no Gemini key, so this was tested against a simulated Live server built from Google's API reference.

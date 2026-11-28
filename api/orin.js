@@ -16,6 +16,7 @@ import { askOrin, hasApiKey, apiKeyName } from "../lib/orin/agent.js";
 import { listConversations, getMessages, ownsConversation, deleteConversation, purgeOldConversations } from "../lib/orin/store.js";
 import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../lib/orin/speech.js";
 import { geminiConfigured } from "../lib/orin/providers/gemini.js";
+import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 
 export const maxDuration = 60;
 
@@ -90,7 +91,11 @@ export default async function handler(req, res) {
         // Staff see the budget's state, not its figures.
         budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
         models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] },
-        voice: { engine: settings.voice.engine === "gemini" && geminiConfigured() ? "gemini" : "device", name: settings.voice.name },
+        voice: {
+          engine: settings.voice.engine === "gemini" && geminiConfigured() ? "gemini" : "device",
+          name: settings.voice.name,
+          live: settings.voice.realtime && geminiConfigured(),
+        },
       });
     }
     if (switchedOff) return res.status(200).json({ ok: false, error: "Sorin is switched off. The owner can turn it on in Sorin Settings.", disabled: true });
@@ -106,6 +111,27 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: await deleteConversation(body.id, { deviceId, role }) });
     }
     if (action === "ask") return streamAnswer(req, res, body, ctx);
+    // ---- Live voice: token, tool calls, transcript --------------------------
+    if (action === "liveToken") {
+      if (!settings.voice.realtime) return res.status(200).json({ ok: false, error: "Live voice is switched off in Sorin settings.", code: "off" });
+      const page = body.page && typeof body.page === "object"
+        ? { view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined }
+        : null;
+      try {
+        return res.status(200).json({ ok: true, ...(await createLiveToken({ settings, ctx, page })) });
+      } catch (err) {
+        if (!(err instanceof LiveError)) throw err;
+        return res.status(200).json({ ok: false, error: err.message, code: err.code });
+      }
+    }
+    if (action === "liveTool") {
+      const results = await runLiveTools({ calls: body.calls, heard: body.heard, lastAnswer: body.lastAnswer, ctx, settings });
+      return res.status(200).json({ ok: true, results });
+    }
+    if (action === "liveSave") {
+      const id = await saveLiveTurn({ conversationId: body.conversationId, user: body.user, assistant: body.assistant, model: body.model, ctx });
+      return res.status(200).json({ ok: true, conversationId: id });
+    }
     if (action === "speak") {
       // A sample in another voice is for the owner's settings preview only.
       const voice = role === "owner" && isGeminiVoice(body.voice) ? body.voice : settings.voice.name;
