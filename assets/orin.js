@@ -1,0 +1,509 @@
+// Orin — "Your intelligent business assistant." (server: api/orin.js, lib/orin/)
+// Chat with streamed answers, Auto / Fast / Advanced, conversations, owner
+// mode (owner PIN, shared with Pending expenses), and owner settings + usage.
+// Nothing else in the app depends on this file.
+(function () {
+  "use strict";
+  const ORIN_URL = "https://pricechecker-cyan.vercel.app/api/orin";
+  const LS_PIN = "rpc_intake_pin";
+  // The same remembered owner PIN as Pending expenses (assets/intake.js): one unlock serves both.
+  const LS_OWNER_PIN = "rpc_parts_owner_pin";
+  const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
+  const LS_MODE = "rpc_orin_mode";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const store = {
+    get(key) { try { return localStorage.getItem(key); } catch (_) { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch (_) { /* private mode */ } },
+    remove(key) { try { localStorage.removeItem(key); } catch (_) { /* private mode */ } },
+  };
+  const credential = () => store.get(LS_PIN) || "";
+  function ownerPin() {
+    try {
+      const saved = JSON.parse(store.get(LS_OWNER_PIN) || "null");
+      if (saved && saved.pin && Date.now() - Number(saved.at) < OWNER_PIN_TTL_MS) return String(saved.pin);
+    } catch (_) { /* ignore */ }
+    return "";
+  }
+  const setOwnerPin = (pin) => (pin ? store.set(LS_OWNER_PIN, JSON.stringify({ pin, at: Date.now() })) : store.remove(LS_OWNER_PIN));
+
+  const TOOL_LABELS = {
+    search_repairs: "Searching repairs", get_repair: "Reading the repair", work_in_progress: "Checking work in progress",
+    customer_history: "Looking up the customer", price_lookup: "Checking prices", inventory_lookup: "Checking stock",
+    upcoming_appointments: "Checking appointments", open_reminders: "Checking reminders", leads_overview: "Reviewing leads",
+    business_summary: "Calculating the period's figures", outstanding_balances: "Totalling balances owed",
+    expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
+    technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
+    data_quality: "Checking data quality",
+  };
+  const MODEL_NAMES = { "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
+  const SUGGESTIONS = {
+    employee: ["What's waiting on parts right now?", "Which repairs are ready but not collected?", "What appointments do we have this week?", "Which leads need a follow-up?"],
+    owner: ["How is this month going compared with last month?", "Where am I leaving money on the table?", "Which repairs are most profitable for us?", "Who owes us money, and how much?", "What important things might I be overlooking?"],
+  };
+
+  let status = null;
+  let conversationId = "";
+  let busy = null; // AbortController while answering
+  let mode = ["auto", "fast", "advanced"].includes(store.get(LS_MODE)) ? store.get(LS_MODE) : "auto";
+  let pageContext = null;
+
+  async function post(payload) {
+    const res = await fetch(ORIN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(Object.assign({ pin: credential(), ownerPin: ownerPin() || undefined }, payload)),
+    });
+    let data = {};
+    try { data = await res.json(); } catch (_) { /* not JSON */ }
+    if (data.ownerPinRejected) { setOwnerPin(""); throw new Error("The owner PIN was rejected — owner mode is off."); }
+    if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  // ---- Rendering answers (escaped first, then a small safe markdown subset) ----
+  function inline(text) {
+    return text
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+      .replace(/\b([Rr]epair) #([A-Z0-9]{6,20})\b/g, '<a href="#" class="orin-repair-link" data-repair="$2">$1 #$2</a>');
+  }
+  function renderMarkdown(src) {
+    const lines = esc(src).split("\n");
+    const out = [];
+    let list = null;
+    let table = null;
+    const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+    const closeTable = () => {
+      if (!table) return;
+      const [head, ...body] = table.filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r));
+      const cells = (r) => r.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => inline(c.trim()));
+      out.push(`<div class="orin-table-wrap"><table class="orin-table"><thead><tr>${cells(head).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      table = null;
+    };
+    for (const line of lines) {
+      if (/^\s*\|.*\|\s*$/.test(line)) { closeList(); (table ||= []).push(line); continue; }
+      closeTable();
+      const bullet = line.match(/^\s*[-•*]\s+(.*)$/);
+      const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      const heading = line.match(/^\s*#{1,4}\s+(.*)$/);
+      if (bullet || numbered) {
+        const kind = bullet ? "ul" : "ol";
+        if (list !== kind) { closeList(); out.push(`<${kind}>`); list = kind; }
+        out.push(`<li>${inline((bullet || numbered)[1])}</li>`);
+      } else if (heading) {
+        closeList(); out.push(`<p class="orin-heading">${inline(heading[1])}</p>`);
+      } else if (!line.trim()) {
+        closeList();
+      } else {
+        closeList(); out.push(`<p>${inline(line)}</p>`);
+      }
+    }
+    closeList(); closeTable();
+    return out.join("");
+  }
+
+  // ---- Page --------------------------------------------------------------------
+  function shell() {
+    const view = $("view-orin");
+    if (!view || view.dataset.built) return;
+    view.dataset.built = "1";
+    view.innerHTML = `
+      <section class="orin-page" aria-labelledby="orinTitle">
+        <aside class="orin-sidebar" id="orinSidebar">
+          <button type="button" class="primary-btn orin-new" id="orinNew"><svg class="icon"><use href="#i-plus"></use></svg>New conversation</button>
+          <input type="search" class="text-input orin-search" id="orinSearch" placeholder="Search conversations" aria-label="Search conversations" />
+          <div class="orin-conversations" id="orinConversations"></div>
+        </aside>
+        <div class="orin-main">
+          <header class="orin-head">
+            <div class="orin-brand">
+              <span class="orin-mark" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
+              <div><h2 id="orinTitle">Orin</h2><p>Your intelligent business assistant</p></div>
+            </div>
+            <div class="orin-controls">
+              <div class="orin-modes" role="radiogroup" aria-label="Model">
+                <button type="button" role="radio" data-mode="auto" title="Chooses Fast or Advanced for each question">Auto</button>
+                <button type="button" role="radio" data-mode="fast" title="Claude Haiku — quick everyday answers">Fast</button>
+                <button type="button" role="radio" data-mode="advanced" title="Claude Sonnet — deeper analysis">Advanced</button>
+              </div>
+              <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
+              <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Orin settings" aria-label="Orin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
+              <button type="button" class="ghost-btn orin-icon-btn orin-history-toggle" id="orinHistoryToggle" title="Conversations" aria-label="Conversations"><svg class="icon"><use href="#i-clock"></use></svg></button>
+            </div>
+          </header>
+          <div class="orin-banner" id="orinBanner" hidden></div>
+          <div class="orin-thread" id="orinThread" aria-live="polite"></div>
+          <form class="orin-composer" id="orinForm" autocomplete="off">
+            <div class="orin-context" id="orinContext" hidden></div>
+            <div class="orin-input-row">
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Orin anything about the shop…"></textarea>
+              <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
+              <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
+            </div>
+            <p class="orin-fine">Orin reads the shop's records and can be wrong — check figures before acting. It can't change anything.</p>
+          </form>
+        </div>
+      </section>`;
+    view.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+    $("orinInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    });
+    $("orinInput").addEventListener("input", autosize);
+    $("orinStop").addEventListener("click", () => busy?.abort());
+    $("orinNew").addEventListener("click", () => { conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
+    $("orinOwner").addEventListener("click", toggleOwner);
+    $("orinSettingsBtn").addEventListener("click", openSettings);
+    $("orinHistoryToggle").addEventListener("click", () => $("orinSidebar").classList.toggle("is-open"));
+    let searchTimer;
+    $("orinSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadConversations, 250); });
+    $("orinConversations").addEventListener("click", onConversationClick);
+    $("orinThread").addEventListener("click", onThreadClick);
+    setMode(mode);
+  }
+
+  function autosize() {
+    const el = $("orinInput");
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }
+  function closeHistoryOnPhone() { $("orinSidebar")?.classList.remove("is-open"); }
+
+  function setMode(next) {
+    mode = next;
+    store.set(LS_MODE, mode);
+    document.querySelectorAll("#view-orin [data-mode]").forEach((b) => {
+      const on = b.dataset.mode === mode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  }
+
+  function renderOwnerButton() {
+    const isOwner = status?.role === "owner";
+    $("orinOwner").innerHTML = isOwner
+      ? `<svg class="icon"><use href="#i-check"></use></svg>Owner mode`
+      : `<svg class="icon"><use href="#i-lock"></use></svg>Owner mode`;
+    $("orinOwner").classList.toggle("is-on", isOwner);
+    $("orinOwner").title = isOwner ? "Owner mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
+    $("orinSettingsBtn").hidden = !isOwner;
+    const adv = document.querySelector('#view-orin [data-mode="advanced"]');
+    if (adv) {
+      adv.disabled = status ? !status.advancedAvailable : false;
+      adv.title = adv.disabled ? "Advanced isn't available on this device right now" : "Claude Sonnet — deeper analysis";
+      if (adv.disabled && mode === "advanced") setMode("auto");
+    }
+  }
+
+  function renderBanner() {
+    const banner = $("orinBanner");
+    const msgs = [];
+    if (status && !status.enabled) msgs.push("Orin is switched off. " + (status.role === "owner" ? "Turn it on in Orin settings." : "The owner can turn it on."));
+    else if (status && !status.connected) msgs.push("Orin isn't connected yet — the owner needs to add the ANTHROPIC_API_KEY setting on the server (Vercel → Settings → Environment Variables).");
+    if (status?.budget?.message) {
+      const b = status.budget;
+      msgs.push(b.message + (b.limitUsd != null ? ` (US$${b.usedUsd.toFixed(2)} of US$${b.limitUsd.toFixed(2)})` : "") + (b.exhausted ? ` Resets ${b.resetsOn}.` : ""));
+    }
+    banner.hidden = !msgs.length;
+    banner.className = "orin-banner" + (status?.budget?.exhausted || (status && !status.enabled) ? " is-blocking" : "");
+    banner.innerHTML = msgs.map((m) => `<p>${esc(m)}</p>`).join("");
+  }
+
+  function renderEmpty() {
+    const role = status?.role === "owner" ? "owner" : "employee";
+    $("orinThread").innerHTML = `
+      <div class="orin-empty">
+        <span class="orin-mark orin-mark-lg" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
+        <h3>Hi, I'm Orin.</h3>
+        <p>${role === "owner"
+          ? "Ask about performance, profit, cash, customers, stock or what to do next. I'll show my working and the period I looked at."
+          : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on owner mode."}</p>
+        <div class="orin-suggestions">${SUGGESTIONS[role].map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
+      </div>`;
+  }
+
+  function addMessage(role, html, extraClass = "") {
+    const thread = $("orinThread");
+    thread.querySelector(".orin-empty")?.remove();
+    const el = document.createElement("div");
+    el.className = `orin-msg orin-msg-${role} ${extraClass}`.trim();
+    el.innerHTML = html;
+    thread.appendChild(el);
+    thread.scrollTop = thread.scrollHeight;
+    return el;
+  }
+
+  function footerHtml({ model, tier, reason, costUsd }) {
+    const name = MODEL_NAMES[model] || model || "";
+    const cost = status?.role === "owner" && Number.isFinite(costUsd) ? ` · US$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(3)}` : "";
+    return `<div class="orin-msg-foot">
+      <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}</span>
+      <button type="button" class="orin-copy" data-copy>Copy</button>
+    </div>`;
+  }
+
+  function friendlyContext() {
+    if (!pageContext) return "";
+    if (pageContext.repairId) return `About repair #${pageContext.repairId}`;
+    const names = { intake: "Repairs", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
+    return names[pageContext.view] ? `From ${names[pageContext.view]}` : "";
+  }
+  function renderContext() {
+    const label = friendlyContext();
+    const el = $("orinContext");
+    el.hidden = !label;
+    el.innerHTML = label ? `<span>${esc(label)}</span><button type="button" aria-label="Clear context" id="orinClearContext">×</button>` : "";
+    if (label) $("orinClearContext").onclick = () => { pageContext = null; renderContext(); };
+  }
+
+  // ---- Asking -------------------------------------------------------------------
+  async function send(textArg) {
+    const input = $("orinInput");
+    const question = String(textArg ?? input.value).trim();
+    if (!question || busy) return;
+    input.value = "";
+    autosize();
+    addMessage("user", `<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
+    const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
+    const body = answerEl.querySelector(".orin-body");
+    const working = answerEl.querySelector(".orin-working-text");
+    let raw = "";
+    let meta = {};
+    busy = new AbortController();
+    $("orinSend").hidden = true;
+    $("orinStop").hidden = false;
+    let renderQueued = false;
+    const paint = () => {
+      renderQueued = false;
+      body.innerHTML = renderMarkdown(raw);
+      const thread = $("orinThread");
+      if (thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140) thread.scrollTop = thread.scrollHeight;
+    };
+    try {
+      const res = await fetch(ORIN_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, mode, page: pageContext }),
+        signal: busy.signal,
+      });
+      const type = res.headers.get("content-type") || "";
+      if (!type.includes("text/event-stream")) {
+        const data = await res.json().catch(() => ({}));
+        if (data.ownerPinRejected) setOwnerPin("");
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut;
+        while ((cut = buffer.indexOf("\n\n")) >= 0) {
+          const line = buffer.slice(0, cut).replace(/^data: /, "");
+          buffer = buffer.slice(cut + 2);
+          if (!line.trim()) continue;
+          const event = JSON.parse(line);
+          if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; }
+          else if (event.type === "text") { raw += event.delta; if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
+          else if (event.type === "tool") working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…";
+          else if (event.type === "done") meta = { ...meta, ...event };
+          else if (event.type === "error") throw new Error(event.message);
+        }
+      }
+      paint();
+      answerEl.querySelector(".orin-working")?.remove();
+      answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
+      answerEl.dataset.raw = raw;
+      if (meta.budget && status) { status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted }; renderBanner(); }
+      loadConversations();
+    } catch (err) {
+      answerEl.querySelector(".orin-working")?.remove();
+      if (err.name === "AbortError") {
+        paint();
+        answerEl.insertAdjacentHTML("beforeend", `<p class="orin-note">Stopped.</p>`);
+      } else {
+        if (raw) paint();
+        answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">${esc(err.message || "Orin couldn't answer.")}</p>`);
+      }
+      if (/owner PIN/i.test(err.message || "")) refreshStatus();
+    } finally {
+      answerEl.classList.remove("is-streaming");
+      busy = null;
+      $("orinSend").hidden = false;
+      $("orinStop").hidden = true;
+    }
+  }
+
+  function onThreadClick(e) {
+    const chip = e.target.closest("[data-suggest]");
+    if (chip) { send(chip.dataset.suggest); return; }
+    const copy = e.target.closest("[data-copy]");
+    if (copy) {
+      const raw = copy.closest(".orin-msg")?.dataset.raw || "";
+      navigator.clipboard?.writeText(raw).then(() => { copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1500); }).catch(() => {});
+      return;
+    }
+    const link = e.target.closest(".orin-repair-link");
+    if (link) {
+      e.preventDefault();
+      if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("intake");
+      setTimeout(() => window.RPC_OPEN_TICKET_BY_ID?.(link.dataset.repair), 50);
+    }
+  }
+
+  // ---- Conversations --------------------------------------------------------------
+  async function loadConversations() {
+    const list = $("orinConversations");
+    if (!list) return;
+    try {
+      const { conversations } = await post({ action: "conversations", query: $("orinSearch").value.trim() });
+      list.innerHTML = conversations.length
+        ? conversations.map((c) => `<div class="orin-conv${c.id === conversationId ? " is-active" : ""}" data-conv="${esc(c.id)}">
+            <button type="button" class="orin-conv-open" data-open="${esc(c.id)}">${esc(c.title || "Conversation")}</button>
+            <button type="button" class="orin-conv-del" data-del="${esc(c.id)}" aria-label="Delete conversation">×</button></div>`).join("")
+        : `<p class="orin-conv-empty">No conversations yet.</p>`;
+    } catch (_) { list.innerHTML = ""; }
+  }
+  async function onConversationClick(e) {
+    const del = e.target.closest("[data-del]");
+    if (del) {
+      if (!confirm("Delete this conversation?")) return;
+      await post({ action: "deleteConversation", id: del.dataset.del }).catch(() => {});
+      if (del.dataset.del === conversationId) { conversationId = ""; renderEmpty(); }
+      loadConversations();
+      return;
+    }
+    const open = e.target.closest("[data-open]");
+    if (!open || busy) return;
+    try {
+      const { messages } = await post({ action: "conversation", id: open.dataset.open });
+      conversationId = open.dataset.open;
+      $("orinThread").innerHTML = "";
+      for (const m of messages) {
+        if (m.role === "user") addMessage("user", `<p>${esc(m.content).replace(/\n/g, "<br>")}</p>`);
+        else {
+          const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(m.content)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, costUsd: m.costUsd })}`);
+          el.dataset.raw = m.content;
+        }
+      }
+      loadConversations();
+      closeHistoryOnPhone();
+    } catch (err) { window.RPC_TOAST?.("Couldn't open it: " + err.message); }
+  }
+
+  // ---- Owner mode & settings -------------------------------------------------------
+  async function toggleOwner() {
+    if (status?.role === "owner") { setOwnerPin(""); await refreshStatus(); renderEmpty(); return; }
+    if (status && !status.ownerPinSet) { alert("Create an owner PIN first in Settings → Devices."); return; }
+    const pin = prompt("Owner PIN — unlocks financial analysis on this device for 12 hours:");
+    if (!pin) return;
+    setOwnerPin(pin.trim());
+    await refreshStatus();
+    if (status?.role !== "owner") window.RPC_TOAST?.("Wrong owner PIN.");
+    else if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
+  }
+
+  async function openSettings() {
+    let data;
+    try {
+      const [s, u] = await Promise.all([post({ action: "getSettings" }), post({ action: "usage" })]);
+      data = { ...s, ...u };
+    } catch (err) { window.RPC_TOAST?.("Couldn't load Orin settings: " + err.message); return; }
+    const s = data.settings;
+    const b = data.budget;
+    const pctUsed = Math.min(100, Math.round(b.fraction * 100));
+    const rows = (list) => list.length ? list.map((g) => `<tr><td>${esc(MODEL_NAMES[g.key] || g.key)}</td><td>${g.requests}</td><td>US$${g.costUsd.toFixed(3)}</td></tr>`).join("") : `<tr><td colspan="3">No requests yet this month.</td></tr>`;
+    let modal = $("orinSettingsModal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "orinSettingsModal";
+      modal.className = "modal-backdrop";
+      document.body.appendChild(modal);
+      modal.addEventListener("click", (e) => { if (e.target === modal || e.target.closest("[data-orin-close]")) modal.hidden = true; });
+    }
+    modal.innerHTML = `
+      <div class="modal-panel orin-settings-panel" role="dialog" aria-modal="true" aria-labelledby="orinSettingsTitle">
+        <div class="modal-header"><div><p class="modal-eyebrow">Orin</p><h3 id="orinSettingsTitle">Settings &amp; usage</h3></div>
+          <button type="button" class="modal-close" data-orin-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button></div>
+        <div class="modal-body orin-settings-body">
+          <section>
+            <p class="field-label">This month (${esc(b.period)})</p>
+            <div class="orin-budget-bar" role="progressbar" aria-valuenow="${pctUsed}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pctUsed}%" class="${b.level !== "ok" ? "is-" + esc(b.level) : ""}"></span></div>
+            <p class="orin-budget-line"><strong>US$${b.usedUsd.toFixed(2)}</strong> of US$${b.limitUsd.toFixed(2)} used · US$${b.remainingUsd.toFixed(2)} left · resets ${esc(b.resetsOn)}</p>
+            <p class="orin-budget-line">Average US$${b.averageDailyUsd.toFixed(3)}/day → about <strong>US$${b.projectedMonthUsd.toFixed(2)}</strong> this month${b.projectedToExceed ? ` — on course to run out${b.projectedExhaustionDate ? " around " + esc(b.projectedExhaustionDate) : ""}` : ""}.</p>
+            <table class="orin-table orin-usage-table"><thead><tr><th>Model</th><th>Requests</th><th>Cost</th></tr></thead><tbody>${rows(data.usage.byModel)}</tbody></table>
+            <p class="orin-fine">Costs are Orin's own estimates from the tokens Anthropic reports — not the Anthropic invoice. Also set a spend limit in the Anthropic Console.</p>
+          </section>
+          <section class="orin-settings-form">
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetEnabled" ${s.enabled ? "checked" : ""} /><span><strong>Orin is on</strong><small>Switch off to stop all AI requests at once. Nothing else in the app changes.</small></span></label>
+            <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
+            <input id="orinSetBudget" class="text-input" type="number" min="0" max="1000" step="1" value="${s.monthlyBudgetUsd}" />
+            <label class="field-label" for="orinSetMode">Default model</label>
+            <div class="select-wrap"><select id="orinSetMode" class="text-input select-input">
+              ${["auto", "fast", "advanced"].map((m) => `<option value="${m}" ${s.defaultMode === m ? "selected" : ""}>${m === "auto" ? "Auto (recommended)" : m === "fast" ? "Fast — Haiku" : "Advanced — Sonnet"}</option>`).join("")}
+            </select></div>
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
+            <p class="orin-fine">Models: ${esc(s.models.fast)} (Fast) · ${esc(s.models.advanced)} (Advanced). ${data.connected ? "Connected." : "Not connected — ANTHROPIC_API_KEY isn't set on the server."}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
+          </section>
+          <p class="field-error" id="orinSettingsError" hidden></p>
+        </div>
+        <div class="modal-footer"><div class="form-actions">
+          <button type="button" class="ghost-btn" data-orin-close>Close</button>
+          <button type="button" class="primary-btn" id="orinSettingsSave">Save</button>
+        </div></div>
+      </div>`;
+    modal.hidden = false;
+    $("orinSettingsSave").onclick = async () => {
+      const budget = Number($("orinSetBudget").value);
+      const errEl = $("orinSettingsError");
+      if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
+      if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
+      try {
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked } });
+        modal.hidden = true;
+        window.RPC_TOAST?.("Orin settings saved.");
+        refreshStatus();
+      } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }
+    };
+  }
+
+  async function refreshStatus() {
+    try {
+      status = await post({ action: "status" });
+    } catch (err) {
+      status = null;
+      $("orinBanner").hidden = false;
+      $("orinBanner").className = "orin-banner is-blocking";
+      $("orinBanner").innerHTML = `<p>${esc(err.message)}</p>`;
+      return;
+    }
+    renderOwnerButton();
+    renderBanner();
+  }
+
+  // ---- Entry --------------------------------------------------------------------
+  window.addEventListener("rpc-enter-orin", async (e) => {
+    shell();
+    const ctx = e.detail || window.RPC_ORIN_CONTEXT || null;
+    window.RPC_ORIN_CONTEXT = null;
+    pageContext = ctx && (ctx.repairId || (ctx.view && ctx.view !== "orin")) ? ctx : null;
+    // Opened about a specific record ("Ask Orin" on a repair): a fresh conversation.
+    if (pageContext?.repairId && !busy) { conversationId = ""; $("orinThread").innerHTML = ""; }
+    renderContext();
+    await refreshStatus();
+    if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
+    loadConversations();
+    if (window.matchMedia("(min-width: 900px)").matches) $("orinInput").focus();
+  });
+
+  // "Ask Orin" from elsewhere (e.g. the repair window): open Orin about that record.
+  window.RPC_ASK_ORIN = (context) => {
+    window.RPC_ORIN_CONTEXT = context || null;
+    if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");
+  };
+})();

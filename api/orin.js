@@ -1,0 +1,133 @@
+// Orin — the business assistant (lib/orin/). Separate from api/intake.js so
+// nothing in the rest of the app depends on it: if Anthropic is down, the
+// budget is spent or Orin is switched off, only this endpoint says so.
+//
+// Auth: the same signed browser credential as the rest of the app (team PIN),
+// plus the owner PIN for owner intelligence. Permissions are enforced here
+// and in lib/orin/tools.js, never by the browser.
+import { applyCors, checkPin, checkOwnerPin, deviceIdForCredential } from "../lib/security.js";
+import { ensureSchema } from "../lib/db.js";
+import { isReadOnlyDeployment } from "../lib/deployment.js";
+import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
+import { effectiveHidden } from "../lib/devices.js";
+import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment } from "../lib/orin/config.js";
+import { budgetStatus, usageBreakdown, BudgetError } from "../lib/orin/budget.js";
+import { askOrin, hasApiKey } from "../lib/orin/agent.js";
+import { listConversations, getMessages, ownsConversation, deleteConversation, purgeOldConversations } from "../lib/orin/store.js";
+
+export const maxDuration = 60;
+
+function readBody(req) {
+  if (req.body == null) return {};
+  if (typeof req.body === "string") {
+    try { return JSON.parse(req.body); } catch { return {}; }
+  }
+  return req.body;
+}
+
+export default async function handler(req, res) {
+  applyCors(req, res);
+  if (req.method === "OPTIONS") return res.status(204).end();
+  if (req.method !== "POST") return res.status(405).json({ ok: false, error: "POST only" });
+  // Previews never reach production data through Orin.
+  if (isReadOnlyDeployment()) return res.status(403).json({ ok: false, error: "Orin is off on preview deployments." });
+
+  const body = readBody(req);
+  const denied = checkPin(req, body.pin);
+  if (denied) return res.status(denied.status).json({ ok: false, error: denied.error });
+  const deviceId = deviceIdForCredential(body.pin);
+  if (!deviceId) return res.status(403).json({ ok: false, error: "Sign in on this device to use Orin." });
+
+  try {
+    await ensureSchema();
+    const action = String(body.action || "status");
+    const settings = await getOrinSettings();
+    const managed = !!(await ownerPinSource());
+    const hidden = await effectiveHidden(deviceId, { managed, userAgent: req.headers["user-agent"] });
+
+    // Owner session: the owner PIN on this request. A master device alone grants nothing.
+    let role = "employee";
+    if (body.ownerPin) {
+      const ownerDenied = await checkOwnerPin(req, body.ownerPin, verifyOwnerPin);
+      if (ownerDenied) return res.status(ownerDenied.status).json({ ok: false, error: ownerDenied.error, ownerPinRejected: true });
+      role = "owner";
+    }
+    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures") };
+    const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
+
+    // Settings and usage stay reachable when Orin is switched off, so the owner can turn it back on.
+    if (action === "getSettings") {
+      if (ownerOnly()) return;
+      return res.status(200).json({ ok: true, settings, connected: hasApiKey(), environmentDisabled: orinDisabledByEnvironment() });
+    }
+    if (action === "saveSettings") {
+      if (ownerOnly()) return;
+      const allowed = ["enabled", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
+      return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
+    }
+    if (action === "usage") {
+      if (ownerOnly()) return;
+      return res.status(200).json({ ok: true, budget: await budgetStatus(settings), usage: await usageBreakdown() });
+    }
+
+    const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);
+    if (action === "status") {
+      const budget = await budgetStatus(settings);
+      purgeOldConversations(settings.retentionDays).catch(() => {});
+      return res.status(200).json({
+        ok: true,
+        enabled: !switchedOff,
+        connected: hasApiKey(),
+        role,
+        ownerPinSet: managed,
+        defaultMode: settings.defaultMode,
+        advancedAvailable: (role === "owner" || settings.employeeAdvanced) && budget.advancedAllowed,
+        // Staff see the budget's state, not its figures.
+        budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
+        models: settings.models,
+      });
+    }
+    if (switchedOff) return res.status(200).json({ ok: false, error: "Orin is switched off. The owner can turn it on in Orin Settings.", disabled: true });
+
+    if (action === "conversations") {
+      return res.status(200).json({ ok: true, conversations: await listConversations({ deviceId, role, query: body.query }) });
+    }
+    if (action === "conversation") {
+      if (!(await ownsConversation(body.id, { deviceId, role }))) return res.status(404).json({ ok: false, error: "Conversation not found." });
+      return res.status(200).json({ ok: true, messages: await getMessages(body.id) });
+    }
+    if (action === "deleteConversation") {
+      return res.status(200).json({ ok: await deleteConversation(body.id, { deviceId, role }) });
+    }
+    if (action === "ask") return streamAnswer(req, res, body, ctx);
+    return res.status(400).json({ ok: false, error: "Unknown action" });
+  } catch (err) {
+    console.error("Orin error:", err?.message || err);
+    if (!res.headersSent) return res.status(500).json({ ok: false, error: "Orin hit an error. The rest of the app is unaffected." });
+  }
+}
+
+// Server-sent events: meta → text deltas / tool notices → done (or error).
+async function streamAnswer(req, res, body, ctx) {
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.status(200);
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+  const send = (event) => { try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch { /* client gone */ } };
+  const controller = new AbortController();
+  req.on?.("close", () => { if (!res.writableEnded) controller.abort(); });
+  const page = body.page && typeof body.page === "object"
+    ? { view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined }
+    : null;
+  try {
+    await askOrin({
+      question: body.question, conversationId: body.conversationId || "", mode: body.mode,
+      ctx, page, emit: send, signal: controller.signal,
+    });
+  } catch (err) {
+    send({ type: "error", message: String(err?.message || err), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted, message: err.budget?.message } : undefined });
+  }
+  res.end();
+}

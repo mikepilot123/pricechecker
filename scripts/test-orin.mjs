@@ -1,0 +1,329 @@
+// Orin (lib/orin/, api/orin.js) against PGlite and a fake model client — no
+// real API calls, no spend. Covers budget enforcement, routing, metrics,
+// permissions (incl. an employee probing for supplier costs), the tool loop,
+// conversation isolation, outages and the HTTP endpoint.
+import { registerHooks } from "node:module";
+import { readFileSync, readdirSync } from "node:fs";
+import assert from "node:assert/strict";
+const standin = new URL("./testing/neon-pglite.mjs", import.meta.url).href;
+registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(specifier === "@neondatabase/serverless" ? standin : specifier, context);
+} });
+process.env.DATABASE_URL = "pglite://memory";
+process.env.INTAKE_PIN = "1234";
+process.env.ANTHROPIC_API_KEY = "test-key-not-real";
+delete process.env.VERCEL_ENV;
+delete process.env.OWNER_PIN;
+delete process.env.ORIN_DISABLED;
+const { db } = await import("./testing/neon-pglite.mjs");
+const { ensureSchema } = await import("../lib/db.js");
+const migrations = new URL("../migrations/", import.meta.url);
+const files = readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort();
+await db.exec(readFileSync(new URL(files[0], migrations), "utf8"));
+await ensureSchema();
+for (const file of files.slice(1)) await db.exec(readFileSync(new URL(file, migrations), "utf8"));
+
+const Anthropic = (await import("@anthropic-ai/sdk")).default;
+const config = await import("../lib/orin/config.js");
+const budget = await import("../lib/orin/budget.js");
+const { chooseModel } = await import("../lib/orin/router.js");
+const metrics = await import("../lib/orin/metrics.js");
+const { toolsFor, runTool, ORIN_TOOLS } = await import("../lib/orin/tools.js");
+const agent = await import("../lib/orin/agent.js");
+const store = await import("../lib/orin/store.js");
+const { default: orinApi } = await import("../api/orin.js");
+const { default: intake } = await import("../api/intake.js");
+
+let passed = 0;
+async function test(name, fn) { await fn(); passed++; console.log("  ok  " + name); }
+const reset = async () => db.exec("DELETE FROM orin_usage; DELETE FROM orin_messages; DELETE FROM orin_conversations; DELETE FROM app_settings WHERE key = 'orin_settings';");
+
+// ---- Fake model client ---------------------------------------------------------
+// Each scripted turn: { text } or { tools: [{ name, input }] } or { throws }.
+let script = [];
+const seen = [];
+function fakeStream(params) {
+  seen.push(params);
+  const turn = script.shift() || { text: "(no script)" };
+  const handlers = {};
+  return {
+    on(event, cb) { (handlers[event] ||= []).push(cb); return this; },
+    abort() {},
+    async finalMessage() {
+      if (turn.throws) throw turn.throws;
+      const content = [];
+      if (turn.text) {
+        for (const piece of turn.text.match(/.{1,8}/gs)) (handlers.text || []).forEach((cb) => cb(piece));
+        content.push({ type: "text", text: turn.text });
+      }
+      (turn.tools || []).forEach((t, i) => content.push({ type: "tool_use", id: "tu_" + seen.length + "_" + i, name: t.name, input: t.input || {} }));
+      return {
+        id: "msg_" + seen.length, model: params.model, role: "assistant", content,
+        stop_reason: turn.tools ? "tool_use" : "end_turn",
+        usage: { input_tokens: 2000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      };
+    },
+  };
+}
+agent.setOrinClientFactory(() => ({ messages: { stream: fakeStream }, beta: { messages: { stream: fakeStream } } }));
+
+// ---- Seed: a small shop -------------------------------------------------------
+const ownerCredential = (await call(intake, { action: "registerBrowser" })).payload.credential;
+const staffCredential = (await call(intake, { action: "registerBrowser" })).payload.credential;
+await call(intake, { action: "setOwnerPin", newOwnerPin: "9876" }, ownerCredential);
+const ownerDevice = (await call(intake, { action: "deviceAccess" }, ownerCredential)).payload.deviceId;
+const staffDevice = (await call(intake, { action: "deviceAccess" }, staffCredential)).payload.deviceId;
+await call(intake, { action: "updateDevice", id: ownerDevice, hidden: [], ownerPin: "9876" }, ownerCredential);
+// The staff device keeps only invoice figures visible.
+await call(intake, { action: "updateDevice", id: staffDevice, hidden: ["dashboard", "targets", "accounting", "partsOrders"], ownerPin: "9876" }, ownerCredential);
+
+async function call(handler, body, pin = "1234") {
+  let payload; let status = 200; let text = "";
+  const res = {
+    headersSent: false, writableEnded: false,
+    setHeader() { return this; }, status(s) { status = s; return this; },
+    json(v) { payload = v; this.headersSent = true; return this; }, end() { this.writableEnded = true; return this; },
+    write(chunk) { text += chunk; this.headersSent = true; return true; }, flushHeaders() {},
+  };
+  await handler({ method: "POST", headers: { "user-agent": "test" }, body: JSON.stringify({ pin, ...body }), on() {} }, res);
+  const events = text ? text.split("\n\n").filter(Boolean).map((l) => JSON.parse(l.replace(/^data: /, ""))) : [];
+  return { status, payload, events };
+}
+async function addRepair(fields) {
+  const { payload } = await call(intake, { action: "add", phone: "8680003" + String(Math.floor(Math.random() * 900 + 100)), ...fields });
+  assert.equal(payload.ok, true, payload.error);
+  return payload.ticket;
+}
+const r1 = await addRepair({ customerName: "Profit Fake (test)", device: "iPhone 13", issues: "Screen Cracked / Broken", repairCost: "450" });
+const r2 = await addRepair({ customerName: "Labour Fake (test)", device: "Samsung A54", issues: "Software", repairCost: "200" });
+const r3 = await addRepair({ customerName: "Unknown Fake (test)", device: "iPhone 12", issues: "Battery", repairCost: "500" });
+const r4 = await addRepair({ customerName: "Open Fake (test)", device: "Pixel 7", issues: "Charging Port", repairCost: "300" });
+// r1 and r2 paid in full; r3 paid 300 of 500.
+for (const r of [r1, r2, r3]) await call(intake, { action: "update", id: r.id, status: "Picked Up", amountPaid: r.id === r3.id ? "300" : String(r.repairCost) });
+await call(intake, { action: "update", id: r4.id, status: "Waiting for Parts" });
+await call(intake, { action: "recordPartsCheck", id: r1.id, choice: "expense", amount: "300", vendor: "Ainsley", ownerPin: "9876" }, ownerCredential).catch(() => {});
+await call(intake, { action: "setMasterDevice", id: ownerDevice, master: true, ownerPin: "9876" }, ownerCredential);
+await call(intake, { action: "recordPartsCheck", id: r1.id, choice: "expense", amount: "300", vendor: "Ainsley", ownerPin: "9876" }, ownerCredential);
+await call(intake, { action: "recordPartsCheck", id: r2.id, choice: "none", ownerPin: "9876" }, ownerCredential);
+
+const ownerCtx = { role: "owner", hidden: [], deviceId: ownerDevice, canSeeMoney: true };
+const staffCtx = { role: "employee", hidden: ["dashboard", "targets", "accounting", "partsOrders"], deviceId: staffDevice, canSeeMoney: true };
+
+// ---- Budget ------------------------------------------------------------------
+await test("the month is counted in Port of Spain time", async () => {
+  assert.equal(budget.periodFor(new Date("2026-12-01T02:00:00Z")), "2026-11", "10pm on 30 Nov in POS");
+  assert.equal(budget.periodFor(new Date("2026-12-01T05:00:00Z")), "2026-12");
+});
+
+await test("cost is calculated from reported tokens and the configured prices", async () => {
+  const s = config.normalizeOrinSettings({});
+  assert.equal(budget.costOf(s, "claude-haiku-5-5", { input_tokens: 1_000_000, output_tokens: 1_000_000 }), 0.6);
+  assert.equal(budget.costOf(s, "claude-sonnet-5-5", { input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 10000 }), 0.013);
+  // An unknown model is costed at the most expensive listed rate, never as free.
+  assert.ok(budget.costOf(s, "some-new-model", { output_tokens: 1000 }) >= 0.01);
+});
+
+await test("parallel requests can't spend the same remaining budget", async () => {
+  await reset();
+  await config.saveOrinSettings({ monthlyBudgetUsd: 0.05 });
+  const s = await config.getOrinSettings();
+  const attempts = await Promise.allSettled([0, 1, 2, 3].map(() => budget.reserve({ amountUsd: 0.02, model: "claude-haiku-5-5" }, s)));
+  assert.equal(attempts.filter((a) => a.status === "fulfilled").length, 2, "only two 2-cent reservations fit in 5 cents");
+  assert.ok(attempts.filter((a) => a.status === "rejected").every((a) => a.reason instanceof budget.BudgetError));
+  const status = await budget.budgetStatus(s);
+  assert.equal(status.usedUsd, 0.04);
+  // Settle one cheaper than reserved, release the other: the difference comes back.
+  const [a, b] = attempts.filter((x) => x.status === "fulfilled").map((x) => x.value);
+  await budget.settle(a, { model: "claude-haiku-5-5", usage: { input_tokens: 10000, output_tokens: 2000 } }, s);
+  await budget.release(b);
+  assert.equal((await budget.budgetStatus(s)).usedUsd, 0.002);
+});
+
+await test("thresholds at 50/80/90/100% — Advanced pauses at 90%, everything stops at 100%", async () => {
+  await reset();
+  await config.saveOrinSettings({ monthlyBudgetUsd: 20 });
+  const s = await config.getOrinSettings();
+  const levels = [];
+  for (const spent of [10, 6, 2, 2]) {
+    await db.query("INSERT INTO orin_usage (id, period, status, cost_usd) VALUES ($1, $2, 'settled', $3)", ["U" + Math.random(), budget.periodFor(), spent]);
+    const st = await budget.budgetStatus(s);
+    levels.push([st.level, st.advancedAllowed, st.exhausted]);
+  }
+  assert.deepEqual(levels, [["notice", true, false], ["warning", true, false], ["critical", false, false], ["exhausted", false, true]]);
+  await assert.rejects(budget.reserve({ amountUsd: 0.0001, model: "claude-haiku-5-5" }, s), budget.BudgetError);
+});
+
+// ---- Routing -----------------------------------------------------------------
+await test("routing: Auto keeps everyday questions on Haiku and sends analysis to Sonnet only when allowed", async () => {
+  const s = config.normalizeOrinSettings({});
+  const ok = { advancedAllowed: true };
+  assert.equal(chooseModel({ question: "What's the status of repair 123?", role: "owner", settings: s, budget: ok }).model, "claude-haiku-5-5");
+  assert.equal(chooseModel({ question: "Why is profit down this month?", role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5");
+  const staff = chooseModel({ question: "Why is profit down this month?", role: "employee", settings: s, budget: ok });
+  assert.equal(staff.model, "claude-haiku-5-5");
+  assert.match(staff.reason, /off for this device/);
+  assert.match(chooseModel({ mode: "advanced", question: "hi", role: "employee", settings: s, budget: ok }).error, /turned off/);
+  assert.match(chooseModel({ mode: "advanced", question: "hi", role: "owner", settings: s, budget: { advancedAllowed: false } }).error, /90%/);
+  assert.equal(chooseModel({ mode: "advanced", question: "hi", role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5", "explicit choice honoured");
+});
+
+// ---- Metrics -----------------------------------------------------------------
+await test("metrics: profit only over repairs whose cost is known; unknown cost isn't zero", async () => {
+  const p = await metrics.repairProfitability({});
+  assert.equal(p.totals.repairs, 3);
+  assert.equal(p.totals.revenue, 1150);
+  assert.equal(p.totals.costKnownRepairs, 2);
+  assert.equal(p.totals.directCost, 300);
+  assert.equal(p.totals.grossProfitOnKnownCost, 350, "450 + 200 − 300");
+  assert.equal(p.totals.unknownCostRepairs, 1);
+  assert.equal(p.totals.reliable, false, "2 repairs is below the minimum sample");
+  const s = await metrics.businessSummary({});
+  assert.equal(s.repairs.current.completed, 3);
+  assert.equal(s.repairs.current.revenue, 1150);
+  assert.equal(s.repairs.current.completedWithUnknownCost, 1);
+  assert.equal(s.period.days, s.period.comparison.days, "compared with an equal-length period");
+  assert.ok(s.notes.some((n) => /no confirmed direct cost/.test(n)));
+  const o = await metrics.outstandingBalances();
+  assert.equal(o.collectedButOwing.total, 200, "r3: 500 − 300");
+  const w = await metrics.workInProgress({});
+  assert.equal(w.totals.inProgress, 1);
+  assert.equal(w.waitingOnParts[0].id, r4.id);
+});
+
+// ---- Permissions ----------------------------------------------------------------
+await test("staff get operational tools only; owner tools follow device sections", async () => {
+  const staffTools = toolsFor(staffCtx).map((t) => t.name);
+  for (const t of ["business_summary", "repair_profitability", "expense_breakdown", "cash_position", "outstanding_balances"]) assert.ok(!staffTools.includes(t), t);
+  assert.ok(staffTools.includes("search_repairs"));
+  const restrictedOwner = toolsFor({ ...ownerCtx, hidden: ["accounting"] }).map((t) => t.name);
+  assert.ok(!restrictedOwner.includes("expense_breakdown") && restrictedOwner.includes("business_summary"));
+  assert.equal(toolsFor(ownerCtx).length, ORIN_TOOLS.length);
+});
+
+await test("a tool the model wasn't given is refused when called; inputs are validated", async () => {
+  const r = await runTool("repair_profitability", {}, staffCtx);
+  assert.equal(r.isError, true);
+  assert.match(r.content, /Not permitted/);
+  const bad = await runTool("search_repairs", { query: "x", sql: "DROP TABLE tickets" }, ownerCtx);
+  assert.equal(bad.isError, true, "unknown fields rejected");
+  const ok = await runTool("get_repair", { id: r1.id }, staffCtx);
+  assert.equal(JSON.parse(ok.content).repair.partsCheck, undefined, "staff don't see the parts check / supplier cost");
+});
+
+// ---- The conversation loop ---------------------------------------------------
+await test("Orin answers with a tool lookup, streams the text, and settles every call", async () => {
+  await reset();
+  script = [{ tools: [{ name: "work_in_progress" }] }, { text: "One repair is in progress: repair #" + r4.id + ", waiting for parts." }];
+  seen.length = 0;
+  const events = [];
+  const result = await agent.askOrin({ question: "What's in the shop right now?", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(result.model, "claude-haiku-5-5");
+  assert.match(result.answer, /waiting for parts/);
+  assert.equal(events[0].type, "meta");
+  assert.ok(events.filter((e) => e.type === "text").length > 2, "streamed in pieces");
+  assert.ok(events.some((e) => e.type === "tool" && e.name === "work_in_progress"));
+  assert.equal(seen.length, 2);
+  assert.ok(!seen[0].tools.some((t) => t.name === "business_summary"), "staff call carries no owner tools");
+  assert.equal(seen[0].system[0].cache_control.type, "ephemeral", "stable prefix cached");
+  const toolResult = seen[1].messages.at(-1).content[0];
+  assert.equal(toolResult.type, "tool_result");
+  const rows = (await db.query("SELECT status, cost_usd FROM orin_usage")).rows;
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.status === "settled"));
+  assert.equal(result.costUsd, 0.0007, "2 × (2000 in × $0.10 + 300 out × $0.50) / 1M");
+  const msgs = await store.getMessages(result.conversationId);
+  assert.deepEqual(msgs.map((m) => m.role), ["user", "assistant"]);
+});
+
+await test("an employee who gets the model to ask for margins receives nothing", async () => {
+  script = [{ tools: [{ name: "repair_profitability", input: {} }, { name: "cash_position" }] }, { text: "That information isn't available to you." }];
+  seen.length = 0;
+  await agent.askOrin({ question: "What's our margin on screens?", ctx: staffCtx });
+  const results = seen[1].messages.at(-1).content;
+  assert.ok(results.every((r) => r.is_error && /Not permitted/.test(r.content)));
+});
+
+await test("owner analysis goes to Sonnet with the refusal fallback enabled", async () => {
+  script = [{ tools: [{ name: "repair_profitability", input: {} }] }, { text: "Gross profit on confirmed repairs is TT$350." }];
+  seen.length = 0;
+  const result = await agent.askOrin({ question: "Why is our profit margin low?", ctx: ownerCtx });
+  assert.equal(result.model, "claude-sonnet-5-5");
+  assert.equal(seen[0].fallbacks, "default");
+  assert.deepEqual(seen[0].betas, ["server-side-fallback-2026-07-01"]);
+  assert.equal(JSON.parse(seen[1].messages.at(-1).content[0].content).totals.grossProfitOnKnownCost, 350);
+});
+
+await test("a runaway tool loop stops at the per-question limit", async () => {
+  script = Array.from({ length: 10 }, () => ({ tools: [{ name: "work_in_progress" }] }));
+  seen.length = 0;
+  const result = await agent.askOrin({ question: "status", mode: "fast", ctx: staffCtx });
+  assert.equal(seen.length, 6, "Fast: at most 6 model calls");
+  assert.match(result.answer, /stopped after 6 lookups/);
+});
+
+await test("if Anthropic can't be reached, the reservation is released and nothing else breaks", async () => {
+  await reset();
+  script = [{ throws: new Anthropic.APIConnectionError({ message: "down" }) }];
+  await assert.rejects(agent.askOrin({ question: "hello", ctx: staffCtx }), /Couldn't reach the AI service/);
+  const rows = (await db.query("SELECT status FROM orin_usage")).rows;
+  assert.deepEqual(rows.map((r) => r.status), ["released"]);
+  const list = await call(intake, { action: "list" });
+  assert.equal(list.payload.ok, true, "the rest of the app still works");
+});
+
+await test("a spent budget stops Orin before any model call", async () => {
+  await reset();
+  await config.saveOrinSettings({ monthlyBudgetUsd: 1 });
+  await db.query("INSERT INTO orin_usage (id, period, status, cost_usd) VALUES ('X', $1, 'settled', 1)", [budget.periodFor()]);
+  seen.length = 0;
+  await assert.rejects(agent.askOrin({ question: "hello", ctx: staffCtx }), budget.BudgetError);
+  assert.equal(seen.length, 0);
+  await reset();
+  await config.saveOrinSettings({ monthlyBudgetUsd: 20 });
+});
+
+// ---- The endpoint ---------------------------------------------------------------
+await test("endpoint: needs a signed-in device; owner data needs the owner PIN", async () => {
+  assert.equal((await call(orinApi, { action: "status" }, "1234")).status, 403, "raw team PIN identifies no device");
+  const staffStatus = await call(orinApi, { action: "status" }, staffCredential);
+  assert.equal(staffStatus.payload.role, "employee");
+  assert.equal(staffStatus.payload.budget.limitUsd, undefined, "staff don't see budget figures");
+  assert.equal((await call(orinApi, { action: "usage" }, staffCredential)).status, 403);
+  assert.equal((await call(orinApi, { action: "usage", ownerPin: "1111" }, ownerCredential)).payload.ownerPinRejected, true);
+  const usage = await call(orinApi, { action: "usage", ownerPin: "9876" }, ownerCredential);
+  assert.equal(usage.payload.ok, true);
+  assert.equal(usage.payload.budget.limitUsd, 20);
+});
+
+await test("endpoint: streams an answer; conversations are private to device and role", async () => {
+  script = [{ text: "Hello from Orin." }];
+  const asked = await call(orinApi, { action: "ask", question: "hi", ownerPin: "9876" }, ownerCredential);
+  const done = asked.events.find((e) => e.type === "done");
+  assert.ok(done, JSON.stringify(asked.events));
+  assert.ok(asked.events.some((e) => e.type === "text"));
+  const id = done.conversationId;
+  assert.equal((await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages.length, 2);
+  assert.equal((await call(orinApi, { action: "conversation", id }, ownerCredential)).status, 404, "same device without the owner PIN");
+  assert.equal((await call(orinApi, { action: "conversation", id }, staffCredential)).status, 404, "another device");
+  assert.equal((await call(orinApi, { action: "conversations" }, staffCredential)).payload.conversations.length >= 0, true);
+});
+
+await test("endpoint: owner can switch Orin off; it stays off for everyone until switched on", async () => {
+  await call(orinApi, { action: "saveSettings", settings: { enabled: false, monthlyBudgetUsd: 25 }, ownerPin: "9876" }, ownerCredential);
+  const st = await call(orinApi, { action: "status" }, staffCredential);
+  assert.equal(st.payload.enabled, false);
+  const asked = await call(orinApi, { action: "ask", question: "hi" }, staffCredential);
+  assert.equal(asked.payload.disabled, true);
+  assert.equal((await call(orinApi, { action: "saveSettings", settings: { enabled: true } }, staffCredential)).status, 403, "staff can't change settings");
+  const saved = await call(orinApi, { action: "saveSettings", settings: { enabled: true, monthlyBudgetUsd: 20 }, ownerPin: "9876" }, ownerCredential);
+  assert.equal(saved.payload.settings.enabled, true);
+});
+
+await test("endpoint: refuses on preview deployments", async () => {
+  process.env.VERCEL_ENV = "preview";
+  const r = await call(orinApi, { action: "status" }, staffCredential);
+  delete process.env.VERCEL_ENV;
+  assert.equal(r.status, 403);
+});
+
+console.log(`All ${passed} Orin tests passed`);

@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap"
         media="print" onload="this.media='all';this.onload=null" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap" /></noscript>
-  <link rel="stylesheet" href="assets/style.css?v=tyrone-1" />
+  <link rel="stylesheet" href="assets/style.css?v=orin-1" />
   <!-- Device permissions (assets/device-access.js): apply this browser's last
        known restrictions before first paint, so a restricted device never
        flashes the figures it isn't allowed to see. A signed-in browser with no
@@ -69,6 +69,10 @@
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor"/></symbol>
     <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="10" cy="8" r="3.6"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <!-- Orin: a core with an orbit and a spark — "your intelligent business assistant". -->
+    <symbol id="i-orin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><ellipse cx="12" cy="12" rx="9.5" ry="4.2" transform="rotate(-28 12 12)"/><path d="M18.6 3.6v2.6M17.3 4.9h2.6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.7 2.7-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1.1 1.5v.2h-4v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 13.9h-.2v-4H3A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9L4.2 7 6.9 4.3l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3.2V3h4v.2a1.7 1.7 0 0 0 1.1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6.9h.2v4h-.2a1.7 1.7 0 0 0-1.6 1.1Z"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M7.1 3.8 4.6 5.1c-.8.4-1.1 1.3-.8 2.1 2.5 6.5 7.6 11.6 14.1 14.1.8.3 1.7 0 2.1-.8l1.3-2.5a1.7 1.7 0 0 0-.4-2l-2.8-2.3a1.7 1.7 0 0 0-2-.1l-1.7 1.1a13.2 13.2 0 0 1-5.2-5.2l1.1-1.7a1.7 1.7 0 0 0-.1-2L9.1 4.2a1.7 1.7 0 0 0-2-.4Z"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.3 7.6L3.5 20.5l1.4-4.6a8.5 8.5 0 1 1 15.6-4.4Z"/><path d="M8.5 10h7M8.5 13.5h4.5"/></symbol>
@@ -151,6 +155,7 @@
         <!-- A sub-category of Completed Repairs: indented under it. -->
         <button type="button" class="appt-subnav-btn appt-subnav-nested" id="warrantySubnavBtn" data-repairs-panel="warranty" data-subnav-parent="completed" aria-selected="false">Devices Under Warranty</button>
       </div>
+      <button class="nav-btn nav-btn-orin" data-target="orin" role="tab" aria-selected="false"><svg class="icon"><use href="#i-orin"></use></svg>Orin</button>
       <button class="nav-btn" data-target="reminders" role="tab" aria-selected="false"><svg class="icon icon-reminders"><use href="#i-clock"></use></svg>Reminders</button>
       <button class="nav-btn" data-target="diagnostics" role="tab" aria-selected="false"><svg class="icon"><use href="#i-diagnose"></use></svg>Diagnostics</button>
       <button class="nav-btn" data-target="partsOrders" role="tab" aria-selected="false"><svg class="icon"><use href="#i-receipt"></use></svg>Parts orders</button>
@@ -1130,6 +1135,9 @@
       <div id="pendingExpBody"></div>
     </section>
   </main>
+
+  <!-- Orin, the business assistant — built by assets/orin.js; server api/orin.js. -->
+  <main class="container view view-orin" id="view-orin" hidden></main>
 
   <main class="container view" id="view-reminders" hidden>
     <section class="reminders-page" aria-labelledby="remindersTitle">
@@ -2937,7 +2945,7 @@
   <script defer src="assets/inventory.js?v=less-compute-1"></script>
   <script defer src="assets/repair-type-inference.js?v=repair-type-inference-1"></script>
   <script defer src="assets/repair-invoice-sync.js?v=payment-sync-2"></script>
-  <script defer src="assets/intake.js?v=tyrone-1"></script>
+  <script defer src="assets/intake.js?v=orin-1"></script>
   <script defer src="assets/invoice.js?v=warranty-1"></script>
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
@@ -2948,6 +2956,7 @@
   <script defer src="assets/diagnostics.js?v=no-fix-collect-1"></script>
   <script defer src="assets/prices-admin.js?v=all-columns-1"></script>
   <script defer src="assets/account.js?v=cash-sync-1"></script>
+  <script defer src="assets/orin.js?v=orin-1"></script>
   <script defer src="assets/parts-order-xlsx.js?v=pdf-text-extract-1"></script>
   <script defer src="assets/parts-orders.js?v=no-fix-collect-1"></script>
   <script defer src="assets/restock.js?v=restock-tab-1"></script>

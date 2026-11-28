@@ -247,6 +247,7 @@
     reminders: $("view-reminders"),
     diagnostics: $("view-diagnostics"),
     pendingExpenses: $("view-pendingExpenses"),
+    orin: $("view-orin"),
   };
   function setActiveNav(target) {
     navBtns.forEach((b) => {
@@ -272,6 +273,8 @@
   }
   const LS_LAST_VIEW = "rpc_last_view";
   function navigateTo(target) {
+    // Orin answers in the context of where you came from (assets/orin.js).
+    const previousView = window.RPC_CURRENT_VIEW || "";
     // A section the owner has hidden on this device (assets/device-access.js)
     // can't be opened from anywhere — a nav button, a link, the saved last view.
     if (window.RPC_DEVICE_ACCESS?.blocksView(target)) target = "prices";
@@ -299,6 +302,8 @@
     if (target === "reminders") window.dispatchEvent(new Event("rpc-enter-reminders"));
     if (target === "diagnostics") window.dispatchEvent(new Event("rpc-enter-diagnostics"));
     if (target === "pendingExpenses") window.dispatchEvent(new Event("rpc-enter-pending-expenses"));
+    if (target === "orin") window.dispatchEvent(new CustomEvent("rpc-enter-orin", { detail: window.RPC_ORIN_CONTEXT || { view: previousView } }));
+    window.RPC_CURRENT_VIEW = target;
   }
   window.RPC_SHOW_VIEW = navigateTo;
   navBtns.forEach((btn) => {
@@ -1906,11 +1911,13 @@
       ${ticket.status === "Repaired" ? `<button type="button" class="ghost-btn" id="ticketModalReadyEmail"><svg class="icon"><use href="#i-mail"></use></svg>Ready email</button>` : ""}
       <button type="button" class="ghost-btn" id="ticketModalAssign"><svg class="icon"><use href="#i-user"></use></svg>${ticket.technician ? "Reassign" : "Assign"}</button>
       <button type="button" class="ghost-btn" id="ticketModalInvoice"><svg class="icon"><use href="#i-receipt"></use></svg>Invoice</button>
+      ${typeof window.RPC_ASK_ORIN === "function" ? `<button type="button" class="ghost-btn orin-ask-btn" id="ticketModalOrin"><svg class="icon"><use href="#i-orin"></use></svg>Ask Orin</button>` : ""}
       <button type="button" class="ghost-btn" id="ticketModalEdit"><svg class="icon"><use href="#i-pencil"></use></svg>Edit</button>
       <button type="button" class="ghost-btn danger-btn" id="ticketModalDelete"><svg class="icon"><use href="#i-trash"></use></svg><span class="visually-hidden">Delete</span></button>`;
     bindActivityLogBtn($("ticketModalActivity"), ticket);
     $("ticketModalStatus").onclick = () => { closeTicketModal(); openStatusModalForTicket(ticket); };
     $("ticketModalAssign").onclick = () => { closeTicketModal(); openTechnicianModalForTicket(ticket); };
+    if ($("ticketModalOrin")) $("ticketModalOrin").onclick = () => { closeTicketModal(); window.RPC_ASK_ORIN({ view: "repair", repairId: ticket.id }); };
     $("ticketModalRefund").onclick = () => logTicketRefund();
     $("ticketModalEdit").onclick = () => { closeTicketModal(); openForm(ticket); };
     $("ticketModalInvoice").onclick = (e) => openInvoiceForTicket(ticket, e.currentTarget);
