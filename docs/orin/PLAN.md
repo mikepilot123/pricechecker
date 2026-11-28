@@ -364,7 +364,11 @@ spend is needed. Claude stays available: Sorin settings → AI service.
 
 ## Voice (added after Phase 1)
 
-- **Asking by voice:** the browser's own speech recognition (Chrome/Edge/Safari). The mic button is hidden where it isn't supported.
+- **Voice mode** (the mic button): a full-screen back-and-forth. Sorin listens and answers out loud, then listens again until you tap End. It uses the browser's own speech recognition (Chrome/Edge/Safari), and the mic button is hidden where that isn't supported.
+  - Tapping the circle finishes your turn early, interrupts Sorin, or resumes after a pause.
+  - After two silent turns it waits for a tap, so the mic isn't left open.
+  - Leaving Sorin or the app ends voice mode, and the screen stays awake while it's open.
+  - Interrupting by voice (talking over Sorin) isn't supported: the browser's recognition would hear Sorin's own voice.
 - **Answers read aloud:** by default in a **Gemini voice** — Gemini's text-to-speech through the existing `GEMINI_API_KEY` (`action: "speak"` in `api/orin.js`, `lib/orin/speech.js`). The owner picks one of the 30 prebuilt voices in Sorin Settings, with a sample button.
 - Speech models are tried in order (`settings.voice.models`); a model answering 404/400 (renamed or retired) is skipped for an hour, and one answering 429 (free-tier limit) for a minute.
 - When no model can answer, the page switches to the device's own voice for 10 minutes (2 minutes after other errors), so answers are always read.

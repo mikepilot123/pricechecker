@@ -9456,3 +9456,64 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
   .orin-composer { padding: 8px 12px 10px; position: sticky; bottom: 0; background: var(--card); }
   .orin-msg { max-width: 100%; }
 }
+
+/* ---- Sorin voice mode ------------------------------------------------------ */
+body.orin-vm-open { overflow: hidden; }
+.orin-vm {
+  position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  color: #f5f3ff; background: radial-gradient(120% 80% at 50% 30%, #2a1f66 0%, #120d2e 60%, #09061a 100%);
+}
+.orin-vm-top { display: flex; justify-content: space-between; align-items: center; max-width: 720px; width: 100%; margin: 0 auto; }
+.orin-vm-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 1.05rem; }
+.orin-vm-name .icon { width: 22px; height: 22px; color: #c4b5fd; }
+.orin-vm-voice { font-size: 0.8rem; color: #c4b5fd; background: rgba(196, 181, 253, 0.12); padding: 3px 10px; border-radius: 999px; }
+.orin-vm-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; max-width: 640px; width: 100%; margin: 0 auto; min-height: 0; }
+.orin-vm-orb { position: relative; width: 176px; height: 176px; border: 0; border-radius: 50%; padding: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.orin-vm-orb:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 8px; }
+.orin-vm-core, .orin-vm-ring { position: absolute; inset: 0; border-radius: 50%; }
+.orin-vm-core {
+  background: radial-gradient(circle at 35% 30%, #e0e7ff 0%, #a78bfa 28%, #6d4aff 60%, #3b2a8f 100%);
+  box-shadow: 0 0 60px rgba(139, 92, 246, 0.45), inset 0 -10px 30px rgba(20, 10, 60, 0.45);
+  transition: transform 0.4s ease, filter 0.4s ease;
+}
+.orin-vm-ring { border: 2px solid rgba(196, 181, 253, 0.5); opacity: 0; }
+.orin-vm[data-state="listening"] .orin-vm-core { animation: orin-vm-breathe 2.4s ease-in-out infinite; }
+.orin-vm[data-state="listening"] .orin-vm-ring { animation: orin-vm-ripple 1.8s ease-out infinite; }
+.orin-vm[data-state="thinking"] .orin-vm-core {
+  background: conic-gradient(from 0deg, #6d4aff, #a78bfa, #e0e7ff, #a78bfa, #6d4aff);
+  animation: orin-vm-spin 1.6s linear infinite; transform: scale(0.82);
+}
+.orin-vm[data-state="speaking"] .orin-vm-core { animation: orin-vm-talk 0.9s ease-in-out infinite; }
+.orin-vm[data-state="idle"] .orin-vm-core, .orin-vm[data-state="muted"] .orin-vm-core, .orin-vm[data-state="error"] .orin-vm-core { filter: saturate(0.5) brightness(0.7); transform: scale(0.88); }
+@keyframes orin-vm-breathe { 0%, 100% { transform: scale(0.94); } 50% { transform: scale(1); } }
+@keyframes orin-vm-ripple { 0% { transform: scale(1); opacity: 0.7; } 100% { transform: scale(1.45); opacity: 0; } }
+@keyframes orin-vm-spin { to { transform: scale(0.82) rotate(360deg); } }
+@keyframes orin-vm-talk { 0%, 100% { transform: scale(0.96); } 30% { transform: scale(1.06); } 60% { transform: scale(0.99); } 80% { transform: scale(1.04); } }
+@media (prefers-reduced-motion: reduce) {
+  .orin-vm-core, .orin-vm-ring { animation: none !important; }
+  .orin-vm[data-state="listening"] .orin-vm-ring { opacity: 0.6; }
+}
+.orin-vm-state { margin: 6px 0 0; font-size: 1.25rem; font-weight: 600; }
+.orin-vm-hint { margin: 0; min-height: 1.3em; font-size: 0.9rem; color: #c4b5fd; text-align: center; }
+.orin-vm-captions { width: 100%; display: grid; gap: 10px; max-height: 34vh; overflow-y: auto; text-align: center; }
+.orin-vm-you { margin: 0; font-size: 1rem; color: #ddd6fe; font-style: italic; }
+.orin-vm-you:empty, .orin-vm-sorin:empty { display: none; }
+.orin-vm-you.is-live::after { content: "▍"; opacity: 0.7; animation: orin-vm-blink 1s steps(2) infinite; }
+@keyframes orin-vm-blink { 50% { opacity: 0; } }
+.orin-vm-sorin { font-size: 1.02rem; line-height: 1.5; color: #f5f3ff; text-align: left; background: rgba(255, 255, 255, 0.06); border-radius: 14px; padding: 12px 14px; }
+.orin-vm-sorin a { color: #c4b5fd; }
+.orin-vm-sorin table { font-size: 0.85rem; }
+.orin-vm-controls { display: flex; justify-content: center; gap: 28px; padding-top: 8px; }
+.orin-vm-btn {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 6px; min-width: 72px;
+  border: 0; background: none; color: #ede9fe; font: inherit; font-size: 0.8rem; cursor: pointer;
+}
+.orin-vm-btn .icon { width: 58px; height: 58px; padding: 17px; border-radius: 50%; background: rgba(255, 255, 255, 0.12); box-sizing: border-box; }
+.orin-vm-btn:hover .icon { background: rgba(255, 255, 255, 0.2); }
+.orin-vm-btn.is-on .icon { background: #f5f3ff; color: #1e1546; }
+.orin-vm-end .icon { background: #dc2626; color: #fff; }
+.orin-vm-end:hover .icon { background: #b91c1c; }
+.orin-vm-btn:focus-visible { outline: none; }
+.orin-vm-btn:focus-visible .icon { outline: 3px solid #c4b5fd; outline-offset: 3px; }
+@media (max-height: 640px) { .orin-vm-orb { width: 128px; height: 128px; } .orin-vm-captions { max-height: 26vh; } }

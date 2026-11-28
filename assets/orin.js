@@ -146,7 +146,7 @@
             <div class="orin-context" id="orinContext" hidden></div>
             <div class="orin-input-row">
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything about the shop…"></textarea>
-              <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Ask by voice" title="Ask by voice" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
+              <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Voice mode — talk with Sorin" title="Voice mode — talk with Sorin" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
@@ -162,7 +162,7 @@
     });
     $("orinInput").addEventListener("input", autosize);
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
-    $("orinMic").addEventListener("click", toggleListening);
+    $("orinMic").addEventListener("click", openVoiceMode);
     $("orinSpeakBtn").addEventListener("click", () => { unlockSpeech(); setSpeakAll(!speakAll); });
     $("orinMic").hidden = !Recognition;
     $("orinSpeakBtn").hidden = !synth;
@@ -275,17 +275,16 @@
   }
 
   // ---- Asking -------------------------------------------------------------------
-  async function send(textArg) {
+  // opts.voiceMode: asked in voice mode — the answer is kept short and voice
+  // mode reads it itself. Resolves to { raw, error }.
+  async function send(textArg, opts = {}) {
     const input = $("orinInput");
     const question = String(textArg ?? input.value).trim();
-    const spoken = voiceAsked;
-    voiceAsked = false;
+    const spoken = !!opts.voiceMode;
     unlockSpeech();
-    if (!question || busy) return;
-    stopListening();
-    stopSpeaking();
-    input.value = "";
-    autosize();
+    if (!question || busy) return { raw: "", error: busy ? "Sorin is still answering." : "" };
+    if (!spoken) stopSpeaking();
+    if (textArg == null) { input.value = ""; autosize(); }
     addMessage("user", `<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
     const body = answerEl.querySelector(".orin-body");
@@ -328,9 +327,9 @@
           buffer = buffer.slice(cut + 2);
           if (!line.trim()) continue;
           const event = JSON.parse(line);
-          if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; }
+          if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
-          else if (event.type === "tool") working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…";
+          else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "done") meta = { ...meta, ...event };
           else if (event.type === "error") throw new Error(event.message);
         }
@@ -339,9 +338,10 @@
       answerEl.querySelector(".orin-working")?.remove();
       answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
       answerEl.dataset.raw = raw;
-      if ((spoken || speakAll) && raw.trim()) speak(raw, answerEl.querySelector("[data-speak]"));
+      if (!spoken && speakAll && raw.trim()) speak(raw, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) { status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted }; renderBanner(); }
       loadConversations();
+      return { raw, error: "" };
     } catch (err) {
       answerEl.querySelector(".orin-working")?.remove();
       if (err.name === "AbortError") {
@@ -352,6 +352,7 @@
         answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">${esc(err.message || "Sorin couldn't answer.")}</p>`);
       }
       if (/owner PIN/i.test(err.message || "")) refreshStatus();
+      return { raw: "", error: err.name === "AbortError" ? "Stopped." : (err.message || "Sorin couldn't answer.") };
     } finally {
       answerEl.classList.remove("is-streaming");
       busy = null;
@@ -392,8 +393,6 @@
   const synth = window.speechSynthesis || null;
   const english = (navigator.language || "").toLowerCase().startsWith("en") ? navigator.language : "en-US";
   let recognitionLang = english;
-  let recognizer = null;
-  let voiceAsked = false; // the question about to be sent was spoken
   let speakAll = store.get(LS_SPEAK) === "1";
   let speakingButton = null;
   let speechUnlocked = false;
@@ -432,47 +431,178 @@
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); } catch (_) { /* ignore */ }
   }
 
-  function toggleListening() {
-    if (recognizer) { recognizer.stop(); return; }
-    if (busy || !Recognition) return;
-    stopSpeaking();
+  // ---- Voice mode: a spoken back-and-forth -------------------------------------
+  // Tap the mic: Sorin listens, answers out loud, then listens again — until
+  // you end it. Tap the circle to interrupt Sorin or to finish speaking early.
+  let voiceMode = null;
+
+  function openVoiceMode() {
+    if (!Recognition || voiceMode) return;
     unlockSpeech();
-    const input = $("orinInput");
-    const before = input.value.trim();
-    let heard = "";
-    let failed = "";
-    const rec = new Recognition();
-    rec.lang = recognitionLang;
-    rec.interimResults = true;
-    rec.continuous = false;
-    rec.maxAlternatives = 1;
-    rec.onresult = (e) => {
-      heard = Array.from(e.results).map((r) => r[0].transcript).join("").trim();
-      input.value = [before, heard].filter(Boolean).join(" ");
-      autosize();
-    };
-    rec.onerror = (e) => { failed = e.error || "error"; };
-    rec.onend = () => {
-      recognizer = null;
-      $("orinMic")?.classList.remove("is-listening");
-      if (failed === "language-not-supported" && recognitionLang !== "en-US") { recognitionLang = "en-US"; voiceStatus(""); toggleListening(); return; }
-      if (failed && failed !== "no-speech" && failed !== "aborted") { voiceStatus(voiceError(failed), "error"); return; }
-      if (!heard) { voiceStatus(failed === "no-speech" ? "Didn't catch that — tap the mic and try again." : ""); return; }
-      voiceStatus("");
-      voiceAsked = true;
-      send();
-    };
-    try { rec.start(); } catch (err) { voiceStatus(voiceError(err && err.name), "error"); return; }
-    recognizer = rec;
-    $("orinMic").classList.add("is-listening");
-    voiceStatus("Listening… ask your question, then pause. Tap the mic to stop.", "live");
+    stopSpeaking();
+    voiceMode = { active: true, muted: false, idle: false, misses: 0, turns: 0, state: "", listener: null, resume: null, wakeLock: null };
+    const overlay = document.createElement("div");
+    overlay.id = "orinVoiceMode";
+    overlay.className = "orin-vm";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "Voice mode");
+    overlay.innerHTML = `
+      <div class="orin-vm-top"><span class="orin-vm-name"><svg class="icon"><use href="#i-orin"></use></svg>Sorin</span><span class="orin-vm-voice">${esc(status?.voice?.engine === "gemini" ? status.voice.name + " voice" : "Device voice")}</span></div>
+      <div class="orin-vm-stage">
+        <button type="button" class="orin-vm-orb" id="orinVmOrb" aria-label="Talk"><span class="orin-vm-ring"></span><span class="orin-vm-core"></span></button>
+        <p class="orin-vm-state" id="orinVmState" aria-live="polite"></p>
+        <p class="orin-vm-hint" id="orinVmHint"></p>
+        <div class="orin-vm-captions">
+          <p class="orin-vm-you" id="orinVmYou"></p>
+          <div class="orin-vm-sorin orin-body" id="orinVmSorin"></div>
+        </div>
+      </div>
+      <div class="orin-vm-controls">
+        <button type="button" class="orin-vm-btn" id="orinVmMute" aria-pressed="false"><svg class="icon"><use href="#i-mic"></use></svg><span>Mute</span></button>
+        <button type="button" class="orin-vm-btn orin-vm-end" id="orinVmEnd"><svg class="icon"><use href="#i-xmark"></use></svg><span>End</span></button>
+      </div>`;
+    document.body.appendChild(overlay);
+    document.body.classList.add("orin-vm-open");
+    $("orinVmOrb").addEventListener("click", onOrbTap);
+    $("orinVmMute").addEventListener("click", toggleVoiceMute);
+    $("orinVmEnd").addEventListener("click", closeVoiceMode);
+    overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") closeVoiceMode(); });
+    $("orinVmEnd").focus();
+    try { navigator.wakeLock?.request("screen").then((lock) => { if (voiceMode) voiceMode.wakeLock = lock; else lock.release(); }).catch(() => {}); } catch (_) { /* no wake lock */ }
+    voiceLoop(voiceMode);
   }
 
-  function stopListening() {
-    if (!recognizer) return;
-    const rec = recognizer;
-    rec.onend = () => { recognizer = null; $("orinMic")?.classList.remove("is-listening"); voiceStatus(""); };
-    try { rec.abort(); } catch (_) { /* ignore */ }
+  function closeVoiceMode() {
+    const vm = voiceMode;
+    if (!vm) return;
+    vm.active = false;
+    voiceMode = null;
+    try { vm.listener?.abort(); } catch (_) { /* ignore */ }
+    stopSpeaking();
+    vm.resume?.();
+    try { vm.wakeLock?.release(); } catch (_) { /* ignore */ }
+    $("orinVoiceMode")?.remove();
+    document.body.classList.remove("orin-vm-open");
+    $("orinMic")?.focus();
+  }
+  // Leaving Sorin or the app ends voice mode, like hanging up.
+  function stopListening() { closeVoiceMode(); }
+
+  function setVoiceState(state, hint = "") {
+    if (!voiceMode) return;
+    voiceMode.state = state;
+    const overlay = $("orinVoiceMode");
+    if (!overlay) return;
+    overlay.dataset.state = state;
+    const labels = { listening: "Listening…", thinking: "Thinking…", speaking: "Speaking", idle: "Tap the circle to talk", muted: "Microphone muted", error: "Voice paused" };
+    $("orinVmState").textContent = labels[state] || "";
+    $("orinVmHint").textContent = hint || {
+      listening: "Ask anything about the shop. Sorin answers when you pause.",
+      speaking: "Tap the circle to interrupt.",
+    }[state] || "";
+    $("orinVmOrb").setAttribute("aria-label", { listening: "Finish speaking", speaking: "Interrupt Sorin", thinking: "Sorin is thinking" }[state] || "Talk");
+  }
+
+  function onOrbTap() {
+    const vm = voiceMode;
+    if (!vm) return;
+    unlockSpeech();
+    if (vm.state === "listening") { try { vm.listener?.stop(); } catch (_) { /* ignore */ } return; }
+    if (vm.state === "speaking") { stopSpeaking(); return; }
+    if (vm.state === "thinking") return;
+    vm.idle = false;
+    vm.muted = false;
+    vm.misses = 0;
+    syncMuteButton();
+    vm.resume?.();
+  }
+
+  function toggleVoiceMute() {
+    const vm = voiceMode;
+    if (!vm) return;
+    vm.muted = !vm.muted;
+    syncMuteButton();
+    if (vm.muted) {
+      try { vm.listener?.abort(); } catch (_) { /* ignore */ }
+    } else {
+      vm.idle = false;
+      vm.misses = 0;
+      vm.resume?.();
+    }
+  }
+  function syncMuteButton() {
+    const btn = $("orinVmMute");
+    if (!btn || !voiceMode) return;
+    btn.setAttribute("aria-pressed", String(voiceMode.muted));
+    btn.classList.toggle("is-on", voiceMode.muted);
+    btn.querySelector("span").textContent = voiceMode.muted ? "Unmute" : "Mute";
+  }
+
+  // One turn of listening. Resolves { text, error } when you pause.
+  function listenOnce(vm) {
+    return new Promise((resolve) => {
+      let heard = "";
+      let failed = "";
+      const rec = new Recognition();
+      rec.lang = recognitionLang;
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (e) => {
+        heard = Array.from(e.results).map((r) => r[0].transcript).join("").trim();
+        const you = $("orinVmYou");
+        if (you) { you.textContent = heard; you.classList.add("is-live"); }
+      };
+      rec.onerror = (e) => { failed = e.error || "error"; };
+      rec.onend = () => {
+        if (vm.listener === rec) vm.listener = null;
+        $("orinVmYou")?.classList.remove("is-live");
+        resolve({ text: heard, error: failed });
+      };
+      vm.listener = rec;
+      try { rec.start(); } catch (err) { vm.listener = null; resolve({ text: "", error: (err && err.name) || "error" }); }
+    });
+  }
+
+  function waitForTap(vm) { return new Promise((resolve) => { vm.resume = () => { vm.resume = null; resolve(); }; }); }
+
+  async function voiceLoop(vm) {
+    while (vm.active) {
+      if (vm.muted || vm.idle) {
+        if (vm.muted) setVoiceState("muted");
+        else if (vm.state !== "error") setVoiceState("idle");
+        await waitForTap(vm);
+        continue;
+      }
+      setVoiceState("listening");
+      const { text, error } = await listenOnce(vm);
+      if (!vm.active) break;
+      if (vm.muted) continue;
+      if (error === "language-not-supported" && recognitionLang !== "en-US") { recognitionLang = "en-US"; continue; }
+      if (error && !["no-speech", "aborted"].includes(error)) {
+        // Some browsers only let the mic start again after a tap.
+        if ((error === "not-allowed" || error === "NotAllowedError") && vm.turns > 0) { vm.idle = true; continue; }
+        vm.idle = true;
+        setVoiceState("error", voiceError(error));
+        continue;
+      }
+      if (!text) {
+        vm.misses += 1;
+        if (vm.misses >= 2) vm.idle = true; // don't leave the mic open forever
+        continue;
+      }
+      vm.misses = 0;
+      vm.turns += 1;
+      $("orinVmSorin").innerHTML = "";
+      setVoiceState("thinking");
+      const { raw, error: answerError } = await send(text, { voiceMode: true, onStatus: (label) => { if (vm.active && vm.state === "thinking") $("orinVmHint").textContent = label; } });
+      if (!vm.active) break;
+      if (!raw) { vm.idle = true; setVoiceState("error", answerError || "Sorin couldn't answer that. Tap the circle to try again."); continue; }
+      $("orinVmSorin").innerHTML = renderMarkdown(raw);
+      setVoiceState("speaking");
+      await speak(raw, null);
+    }
   }
 
   function voiceError(code) {
@@ -519,7 +649,7 @@
     stopSpeaking();
     const token = speakToken;
     speakingButton = button || null;
-    if (status?.voice?.engine !== "gemini" || Date.now() < geminiVoiceOffUntil) { deviceSpeak(text, button); return; }
+    if (status?.voice?.engine !== "gemini" || Date.now() < geminiVoiceOffUntil) { await deviceSpeak(text, button); return; }
     if (button) button.textContent = "Preparing voice…";
     const pieces = chunkText(text, 850);
     const fetchPiece = (piece) => post({ action: "speak", text: piece });
@@ -530,8 +660,11 @@
         if (token !== speakToken) return;
         const limited = /limit/i.test(err.message || "");
         geminiVoiceOffUntil = Date.now() + (limited ? 10 : 2) * 60_000;
-        if (limited) voiceStatus("Gemini's voice has reached its free limit for now — using this device's voice.");
-        deviceSpeak(pieces.slice(i).join(" "), button);
+        if (limited) {
+          voiceStatus("Gemini's voice has reached its free limit for now — using this device's voice.");
+          if (voiceMode) $("orinVmHint").textContent = "Gemini's voice has reached its free limit — using this device's voice for now.";
+        }
+        await deviceSpeak(pieces.slice(i).join(" "), button);
         return;
       }
       if (token !== speakToken) return;
@@ -539,7 +672,7 @@
       if (button) button.textContent = "Stop reading";
       const played = await playClip(clip);
       if (token !== speakToken) return;
-      if (!played) { deviceSpeak(pieces.slice(i).join(" "), button); return; }
+      if (!played) { await deviceSpeak(pieces.slice(i).join(" "), button); return; }
     }
     resetSpeakingButton(button);
   }
@@ -561,21 +694,28 @@
     });
   }
 
+  // Resolves when the last piece has been read (or reading is stopped).
   function deviceSpeak(text, button) {
-    if (!synth) { resetSpeakingButton(button); return; }
-    // Short pieces: some browsers cut off a single long utterance.
-    const pieces = chunkText(text, 220);
-    const token = speakToken;
-    const voice = pickVoice();
-    speakingButton = button || null;
-    if (speakingButton) speakingButton.textContent = "Stop reading";
-    pieces.forEach((piece, i) => {
-      const u = new SpeechSynthesisUtterance(piece.trim());
-      u.lang = voice?.lang || english;
-      if (voice) u.voice = voice;
-      u.rate = 1.02;
-      if (i === pieces.length - 1) u.onend = u.onerror = () => { if (token === speakToken) resetSpeakingButton(button); };
-      synth.speak(u);
+    if (!synth) { resetSpeakingButton(button); return Promise.resolve(); }
+    return new Promise((resolve) => {
+      // Short pieces: some browsers cut off a single long utterance.
+      const pieces = chunkText(text, 220);
+      const token = speakToken;
+      const voice = pickVoice();
+      let watch = null;
+      const finish = () => { clearInterval(watch); resolve(); };
+      speakingButton = button || null;
+      if (speakingButton) speakingButton.textContent = "Stop reading";
+      pieces.forEach((piece, i) => {
+        const u = new SpeechSynthesisUtterance(piece.trim());
+        u.lang = voice?.lang || english;
+        if (voice) u.voice = voice;
+        u.rate = 1.02;
+        if (i === pieces.length - 1) u.onend = u.onerror = () => { if (token === speakToken) resetSpeakingButton(button); finish(); };
+        synth.speak(u);
+      });
+      // Stopped part-way: a cancelled utterance doesn't always call back.
+      watch = setInterval(() => { if (token !== speakToken) finish(); }, 250);
     });
   }
 
