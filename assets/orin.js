@@ -305,7 +305,7 @@
       const res = await fetch(ORIN_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, mode, page: spoken ? { ...(pageContext || {}), voice: true } : pageContext }),
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, mode: spoken ? "fast" : mode, page: spoken ? { ...(pageContext || {}), voice: true } : pageContext }),
         signal: busy.signal,
       });
       const type = res.headers.get("content-type") || "";
@@ -328,7 +328,7 @@
           if (!line.trim()) continue;
           const event = JSON.parse(line);
           if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
-          else if (event.type === "text") { raw += event.delta; if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
+          else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "done") meta = { ...meta, ...event };
           else if (event.type === "error") throw new Error(event.message);
@@ -435,6 +435,7 @@
   // Tap the mic: Sorin listens, answers out loud, then listens again — until
   // you end it. Tap the circle to interrupt Sorin or to finish speaking early.
   let voiceMode = null;
+  const END_OF_TURN_MS = 900;
 
   function openVoiceMode() {
     if (!Recognition || voiceMode) return;
@@ -551,13 +552,19 @@
       rec.interimResults = true;
       rec.continuous = false;
       rec.maxAlternatives = 1;
+      // End the turn shortly after you stop talking, instead of waiting for the
+      // browser's own (slower) end-of-speech detection.
+      let silence = null;
       rec.onresult = (e) => {
         heard = Array.from(e.results).map((r) => r[0].transcript).join("").trim();
         const you = $("orinVmYou");
         if (you) { you.textContent = heard; you.classList.add("is-live"); }
+        clearTimeout(silence);
+        if (heard) silence = setTimeout(() => { try { rec.stop(); } catch (_) { /* already ended */ } }, END_OF_TURN_MS);
       };
       rec.onerror = (e) => { failed = e.error || "error"; };
       rec.onend = () => {
+        clearTimeout(silence);
         if (vm.listener === rec) vm.listener = null;
         $("orinVmYou")?.classList.remove("is-live");
         resolve({ text: heard, error: failed });
@@ -596,14 +603,21 @@
       }
       vm.misses = 0;
       vm.turns += 1;
-      $("orinVmSorin").innerHTML = "";
+      const caption = $("orinVmSorin");
+      caption.innerHTML = "";
       setVoiceState("thinking");
-      const { raw, error: answerError } = await send(text, { voiceMode: true, onStatus: (label) => { if (vm.active && vm.state === "thinking") $("orinVmHint").textContent = label; } });
-      if (!vm.active) break;
-      if (!raw) { vm.idle = true; setVoiceState("error", answerError || "Sorin couldn't answer that. Tap the circle to try again."); continue; }
-      $("orinVmSorin").innerHTML = renderMarkdown(raw);
-      setVoiceState("speaking");
-      await speak(raw, null);
+      let shown = "";
+      const queue = speechQueue({ onStart: () => { if (vm.active) setVoiceState("speaking"); } });
+      const { raw, error: answerError } = await send(text, {
+        voiceMode: true,
+        onStatus: (label) => { if (vm.active && vm.state === "thinking") $("orinVmHint").textContent = label; },
+        onText: (delta) => { shown += delta; queue.feed(delta); if (vm.active) caption.innerHTML = renderMarkdown(shown); },
+      });
+      if (!vm.active) { stopSpeaking(); break; }
+      if (!raw) { stopSpeaking(); vm.idle = true; setVoiceState("error", answerError || "Sorin couldn't answer that. Tap the circle to try again."); continue; }
+      caption.innerHTML = renderMarkdown(raw);
+      queue.finish();
+      await queue.done;
     }
   }
 
@@ -643,40 +657,102 @@
 
   // Gemini's voice when it's switched on and answering; otherwise (or the
   // moment it fails) the device's own voice, so an answer is always read.
+  //
+  // Speech is a queue fed as the answer streams in: the first sentence is
+  // voiced as soon as it's written, the rest when the answer is complete —
+  // two voice requests per answer, so Sorin starts talking quickly without
+  // using up Gemini's free voice limit.
   let geminiVoiceOffUntil = 0;
   let speakToken = 0;
-  async function speak(markdown, button) {
-    const text = speakable(markdown);
-    if (!text) return;
+  let wakeSpeechQueue = null;
+
+  function speechQueue({ button = null, onStart } = {}) {
     stopSpeaking();
     const token = speakToken;
-    speakingButton = button || null;
-    if (status?.voice?.engine !== "gemini" || Date.now() < geminiVoiceOffUntil) { await deviceSpeak(text, button); return; }
-    if (button) button.textContent = "Preparing voice…";
-    const pieces = chunkText(text, 850);
-    const fetchPiece = (piece) => post({ action: "speak", text: piece });
-    let next = fetchPiece(pieces[0]);
-    for (let i = 0; i < pieces.length; i++) {
-      let clip;
-      try { clip = await next; } catch (err) {
-        if (token !== speakToken) return;
-        const limited = /limit/i.test(err.message || "");
-        geminiVoiceOffUntil = Date.now() + (limited ? 10 : 2) * 60_000;
-        if (limited) {
-          voiceStatus("Gemini's voice has reached its free limit for now — using this device's voice.");
-          if (voiceMode) $("orinVmHint").textContent = "Gemini's voice has reached its free limit — using this device's voice for now.";
-        }
-        await deviceSpeak(pieces.slice(i).join(" "), button);
-        return;
+    speakingButton = button;
+    const geminiOn = () => status?.voice?.engine === "gemini" && Date.now() >= geminiVoiceOffUntil;
+    const items = [];
+    let buffer = "";
+    let firstCut = true;
+    let closed = false;
+    let wake = null;
+    let started = false;
+    wakeSpeechQueue = () => wake?.();
+    if (button) button.textContent = geminiOn() ? "Preparing voice…" : "Stop reading";
+
+    const add = (raw) => {
+      for (const piece of chunkText(speakable(raw), 850)) {
+        const text = piece.trim();
+        if (!text) continue;
+        items.push({ text, audio: geminiOn() ? post({ action: "speak", text }).catch((err) => ({ error: err })) : null });
       }
-      if (token !== speakToken) return;
-      if (i + 1 < pieces.length) next = fetchPiece(pieces[i + 1]);
+      wake?.();
+    };
+    const feed = (delta) => {
+      buffer += delta;
+      if (!firstCut) return;
+      const re = /[.!?](?=\s)|\n/g;
+      let m;
+      while ((m = re.exec(buffer))) {
+        if (m.index < 20) continue;
+        add(buffer.slice(0, m.index + 1));
+        buffer = buffer.slice(m.index + 1);
+        firstCut = false;
+        break;
+      }
+    };
+    const finish = () => {
+      if (buffer.trim()) add(buffer);
+      buffer = "";
+      closed = true;
+      wake?.();
+    };
+    const begin = () => {
+      if (started) return;
+      started = true;
       if (button) button.textContent = "Stop reading";
-      const played = await playClip(clip);
-      if (token !== speakToken) return;
-      if (!played) { await deviceSpeak(pieces.slice(i).join(" "), button); return; }
-    }
-    resetSpeakingButton(button);
+      onStart?.();
+    };
+    const done = (async () => {
+      let i = 0;
+      for (;;) {
+        if (token !== speakToken) return;
+        if (i >= items.length) {
+          if (closed) break;
+          await new Promise((resolve) => { wake = resolve; });
+          wake = null;
+          continue;
+        }
+        const item = items[i++];
+        let played = false;
+        if (item.audio && Date.now() >= geminiVoiceOffUntil) {
+          const clip = await item.audio;
+          if (token !== speakToken) return;
+          if (clip && !clip.error) {
+            begin();
+            played = await playClip(clip);
+          } else {
+            const limited = /limit/i.test(clip?.error?.message || "");
+            geminiVoiceOffUntil = Date.now() + (limited ? 10 : 2) * 60_000;
+            if (limited) {
+              voiceStatus("Gemini's voice has reached its free limit for now — using this device's voice.");
+              if (voiceMode) $("orinVmHint").textContent = "Gemini's voice has reached its free limit — using this device's voice for now.";
+            }
+          }
+          if (token !== speakToken) return;
+        }
+        if (!played) { begin(); await deviceSpeak(item.text, button); }
+      }
+      if (token === speakToken) resetSpeakingButton(button);
+    })();
+    return { feed, finish, done };
+  }
+
+  async function speak(markdown, button) {
+    const queue = speechQueue({ button: button || null });
+    queue.feed(String(markdown || ""));
+    queue.finish();
+    await queue.done;
   }
 
   function playClip({ audio, mimeType }) {
@@ -744,6 +820,7 @@
     if (button) button.textContent = "Listen";
     if (audioEl && audioEl.onended) { audioEl.pause(); audioEl.onended(); }
     if (synth) synth.cancel();
+    wakeSpeechQueue?.();
   }
 
   // Leaving the page or the app stops the mic and the voice.

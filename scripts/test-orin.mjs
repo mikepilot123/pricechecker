@@ -602,7 +602,7 @@ await test("voice: status says Gemini voice; speak returns a playable WAV in the
   assert.ok(!sent.url.includes("gemini-test-key"), "key never in the URL");
   assert.deepEqual(sent.body.generationConfig.responseModalities, ["AUDIO"]);
   assert.equal(sent.body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, "Kore");
-  assert.match(JSON.stringify(sent.body.contents), /Two repairs are waiting for parts/);
+  assert.equal(sent.body.contents[0].parts[0].text, "Two repairs are waiting for parts.", "only the words to speak — no instructions that could be read aloud");
 });
 
 await test("voice: a retired model is skipped; when all are over the limit, a clear 'limit' answer", async () => {
