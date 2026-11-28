@@ -1239,12 +1239,19 @@
 
   // ---- Owner mode & settings -------------------------------------------------------
   async function toggleOwner() {
-    if (status?.role === "owner") { setOwnerPin(""); await refreshStatus(); renderEmpty(); return; }
+    if (status?.role === "owner") {
+      setOwnerPin("");
+      window.dispatchEvent(new Event("rpc-owner-mode-change"));
+      await refreshStatus();
+      renderEmpty();
+      return;
+    }
     if (status && !status.ownerPinSet) { alert("Create an owner PIN first in Settings → Devices."); return; }
     const pin = prompt("Owner PIN — unlocks financial analysis on this device for 12 hours:");
     if (!pin) return;
     setOwnerPin(pin.trim());
     await refreshStatus();
+    window.dispatchEvent(new Event("rpc-owner-mode-change"));
     if (status?.role !== "owner") window.RPC_TOAST?.("Wrong owner PIN.");
     else if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
   }

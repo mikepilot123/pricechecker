@@ -3,7 +3,7 @@
    settings. Server: api/meta.js. Read-only towards customers: nothing here
    sends a message; suggested replies are drafts to copy and send yourself. */
 (() => {
-  const API = "/api/meta";
+  const API = "https://pricechecker-cyan.vercel.app/api/meta";
   const LS_PIN = "rpc_intake_pin";
   const LS_OWNER_PIN = "rpc_parts_owner_pin";
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
@@ -628,6 +628,7 @@
     load();
   });
   window.addEventListener("rpc-view-change", () => refreshAccess());
+  window.addEventListener("rpc-owner-mode-change", () => refreshAccess(true));
   window.RPC_OPEN_CONVERSATION = openConversation;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => refreshAccess(true));
   else refreshAccess(true);
