@@ -9775,3 +9775,6 @@ body.orin-vm-open { overflow: hidden; }
 .orin-invoice-send:hover:not(:disabled) { filter: brightness(0.92); }
 .orin-invoice-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .orin-invoice-send[hidden] { display: none; }
+
+.orin-invoice-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.orin-invoice-draft-actions > button { flex: 1 1 220px; justify-content: center; }
