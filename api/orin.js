@@ -11,7 +11,7 @@ import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden } from "../lib/devices.js";
 import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain, may } from "../lib/orin/config.js";
-import { budgetStatus, usageBreakdown, BudgetError } from "../lib/orin/budget.js";
+import { budgetStatus, usageBreakdown, openAiBudgetStatus, BudgetError } from "../lib/orin/budget.js";
 import { askOrin, hasApiKey, apiKeyName } from "../lib/orin/agent.js";
 import { listConversations, getMessages, ownsConversation, deleteConversation, purgeOldConversations } from "../lib/orin/store.js";
 import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../lib/orin/speech.js";
@@ -65,7 +65,7 @@ export default async function handler(req, res) {
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, settings, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured() });
+      return res.status(200).json({ ok: true, settings, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") } });
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
@@ -75,7 +75,7 @@ export default async function handler(req, res) {
     }
     if (action === "usage") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, budget: await budgetStatus(settings), usage: await usageBreakdown() });
+      return res.status(200).json({ ok: true, budget: await budgetStatus(settings), openAiBudget: await openAiBudgetStatus(), usage: await usageBreakdown() });
     }
 
     const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);
@@ -103,7 +103,7 @@ export default async function handler(req, res) {
         voice: {
           engine: settings.voice.engine === "gemini" && geminiConfigured() ? "gemini" : "device",
           name: settings.voice.name,
-          live: settings.voice.realtime && geminiConfigured(),
+          live: settings.provider !== "openai" && settings.voice.realtime && geminiConfigured(),
         },
       });
     }
@@ -122,6 +122,7 @@ export default async function handler(req, res) {
     if (action === "ask") return streamAnswer(req, res, body, ctx);
     // ---- Live voice: token, tool calls, transcript --------------------------
     if (action === "liveToken") {
+      if (settings.provider === "openai") return res.status(200).json({ ok: false, error: "OpenAI uses standard voice mode.", code: "off" });
       if (!settings.voice.realtime) return res.status(200).json({ ok: false, error: "Live voice is switched off in Sorin settings.", code: "off" });
       const page = body.page && typeof body.page === "object"
         ? { view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined }

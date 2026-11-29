@@ -1027,4 +1027,76 @@ await test("save as note: by repair number or customer + device; asks which when
   await config.saveOrinSettings({ allowNotes: true });
 });
 
+await test("OpenAI uses the cheaper model for fast chat, streams tool calls, and accounts for cached usage", async () => {
+  await reset();
+  await config.saveOrinSettings({ provider: "openai" });
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const usage = { prompt_tokens: 3000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 1000 } };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "https://api.openai.com/v1/chat/completions");
+    assert.equal(init.headers.Authorization, "Bearer openai-test-key");
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    assert.equal(body.model, "gpt-5-nano");
+    assert.equal(body.store, false);
+    assert.equal(body.max_completion_tokens, 2000);
+    const choices = calls.length === 1
+      ? [
+        { delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: "work_in_progress", arguments: "{" } }] } },
+        { delta: { tool_calls: [{ index: 0, function: { arguments: "}" } }] }, finish_reason: "tool_calls" },
+      ]
+      : [{ delta: { content: "Here are the waiting repairs." }, finish_reason: "stop" }];
+    return new Response([...choices.map((choice) => ({ choices: [choice] })), { choices: [], usage }]
+      .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
+  };
+  try {
+    const status = (await call(orinApi, { action: "status" }, staffCredential)).payload;
+    assert.equal(status.provider, "openai");
+    assert.equal(status.keyName, "OPENAI_API_KEY");
+    assert.equal(status.models.advanced, "gpt-5-mini");
+    assert.equal(status.voice.live, false);
+    const result = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    assert.equal(result.answer, "Here are the waiting repairs.");
+    assert.deepEqual(result.toolsUsed, ["work_in_progress"]);
+    assert.equal(calls[1].messages.at(-1).tool_call_id, "call_1");
+    assert.equal(result.costUsd, 0.00029);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.OPENAI_API_KEY;
+  }
+});
+
+await test("the OpenAI cutoff includes prior months and pending requests, then routes to free Gemini", async () => {
+  await reset();
+  await config.saveOrinSettings({ provider: "openai" });
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  await db.query(`INSERT INTO orin_usage (id, period, model, status, cost_usd)
+    VALUES ('prior-spend', '2020-01', 'gpt-5-mini', 'settled', 4.99)`);
+  const slots = await Promise.allSettled([
+    budget.reserve({ model: "gpt-5-mini", amountUsd: 0.0099 }),
+    budget.reserve({ model: "gpt-5-nano", amountUsd: 0.0099 }),
+  ]);
+  assert.equal(slots.filter((slot) => slot.status === "fulfilled").length, 1);
+  assert.equal(slots.find((slot) => slot.status === "rejected").reason.name, "BudgetError");
+  assert.deepEqual(await budget.openAiBudgetStatus(), { usedUsd: 4.9999, limitUsd: 5 });
+  geminiScript = [{ chunks: [{ candidates: [{ content: { parts: [{ text: "On Gemini now." }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] }];
+  const originalFetch = globalThis.fetch;
+  let openAiCalls = 0;
+  globalThis.fetch = async () => { openAiCalls++; throw new Error("Should use Gemini"); };
+  try {
+    const result = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    assert.equal(result.answer, "On Gemini now.");
+    assert.equal(result.provider, "gemini");
+    assert.match(result.reason, /OpenAI spending limit/);
+    assert.equal(result.costUsd, 0);
+    assert.equal(openAiCalls, 0);
+    assert.equal((await config.getOrinSettings()).provider, "openai");
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.OPENAI_API_KEY;
+  }
+});
+
 console.log(`All ${passed} Sorin tests passed`);
