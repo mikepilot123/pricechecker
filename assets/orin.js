@@ -1220,18 +1220,22 @@
   window.addEventListener("rpc-view-change", (e) => { if (e.detail !== "orin") { stopListening(); stopSpeaking(); } });
 
   function moneyChangeCard(draft) {
+    const isInvoice = draft.button === "Create invoice";
     const card = document.createElement("div");
     card.className = "orin-expense-card";
     card.innerHTML = `
       <p class="field-label">${esc(draft.title)}</p>
       <ul class="ci-list-plain">${draft.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
-      <button type="button" class="btn-primary">${esc(draft.button || "Save change")}</button>
+      <div class="orin-invoice-draft-actions"><button type="button" class="primary-btn orin-invoice-send">${esc(isInvoice ? "Create and preview invoice" : draft.button || "Save change")}</button>${isInvoice && status?.permissions?.emailInvoice !== "off" ? '<button type="button" class="ghost-btn" data-invoice-email>Preview invoice and send</button>' : ""}</div>
       <p class="field-error" role="status" hidden></p>`;
     const button = card.querySelector("button");
     const feedback = card.querySelector("[role=status]");
-    button.onclick = async () => {
+    const emailButton = card.querySelector("[data-invoice-email]");
+    const initialActions = button.parentElement;
+    const confirm = async (email = false) => {
       feedback.hidden = true;
       button.disabled = true;
+      if (emailButton) emailButton.disabled = true;
       try {
         const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
         if (record?.emailed) {
@@ -1282,7 +1286,9 @@
           };
           edit.onclick = () => open(false);
           send.onclick = () => open(true);
-          button.replaceWith(actions);
+          initialActions.replaceWith(actions);
+          card.querySelector(".field-label").textContent = "Invoice created";
+          if (isInvoice) await open(email && record.canEmail === true);
         } else {
           button.textContent = "Saved";
         }
@@ -1290,8 +1296,11 @@
         feedback.textContent = err.message;
         feedback.hidden = false;
         button.disabled = false;
+        if (emailButton) emailButton.disabled = false;
       }
     };
+    button.onclick = () => confirm(false);
+    if (emailButton) emailButton.onclick = () => confirm(true);
     return card;
   }
 
