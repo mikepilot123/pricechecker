@@ -1400,7 +1400,7 @@ await test("caching: each request starts exactly like the last one; GPT is asked
   await config.saveOrinSettings({ provider: "anthropic" });
 });
 
-await test("expanded edit tools respect their catalog levels and require a user request", async () => {
+await test("edit tools respect their catalog levels; invoice previews validate without a second request", async () => {
   await reset();
   const { CHANGE_TOOLS } = await import("../lib/orin/change-tools.js");
   const { permissionDef } = await import("../lib/orin/permissions.js");
@@ -1410,7 +1410,8 @@ await test("expanded edit tools respect their catalog levels and require a user 
     assert.equal(visible("owner", "owner"), true, tool.name);
     assert.equal(visible("employee", "owner"), false, tool.name);
     assert.equal(visible("employee", "everyone"), !(permissionDef(tool.perm).ownerOnly || tool.access.owner), tool.name);
-    assert.match((await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } })).content, /Ask explicitly/);
+    const result = await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } });
+    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : /Ask explicitly/);
   }
   assert.equal(config.may({ editExpenses: false }, "editWithdrawals", "owner"), false);
 });
@@ -1495,7 +1496,7 @@ await test("Prices tab: Sorin merges the sheet, disambiguates screen options, an
   const override = (value) => savePriceModels({ models: [{ name: "iPhone 14", entries: [
     { type: "OLED Screen", value }, { type: "Battery", value: "" },
   ] }] });
-  const owner = { ...ownerCtx, hidden: [], invoiceIntent: true, perms: { createInvoice: "owner" } };
+  const owner = { ...ownerCtx, hidden: [], perms: { createInvoice: "owner" } };
   globalThis.fetch = async (url) => {
     assert.equal(new URL(url).hostname, "docs.google.com");
     const gid = new URL(url).searchParams.get("gid");
@@ -1524,7 +1525,7 @@ await test("Prices tab: Sorin merges the sheet, disambiguates screen options, an
     const input = { billTo: { name: "Catalogue Invoice (test)" }, catalogItems };
     assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "Original Screen" }] }, owner)).content, /no single amount/);
     assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "screen" }] }, owner)).content, /no single amount/);
-    assert.match((await runTool("draft_invoice", input, { ...staffCtx, invoiceIntent: true })).content, /Not permitted/);
+    assert.match((await runTool("draft_invoice", input, staffCtx)).content, /Not permitted/);
 
     const before = (await listInvoices()).length;
     script = [
@@ -1540,6 +1541,22 @@ await test("Prices tab: Sorin merges the sheet, disambiguates screen options, an
     assert.deepEqual(result.toolsUsed, ["price_lookup", "draft_invoice"]);
     const draft = events.find((event) => event.type === "changeDraft")?.draft;
     assert.match(draft.lines.join("\n"), /iPhone 14 – OLED Screen · TT\$1,250\.00/);
+    assert.equal((await listInvoices()).length, before);
+
+    // The latest messages contain only the owner's answers, without a new
+    // request to create an invoice. The card must still be available.
+    script = [
+      { text: "Which screen should I bill?" },
+      { text: "Who should I bill?" },
+      { tools: [{ name: "draft_invoice", input }] },
+      { text: "Review the draft and tap Create invoice." },
+    ];
+    const first = await agent.askOrin({ question: "Please create an invoice for an iPhone 14 screen.", ctx: ownerCtx });
+    const conversationId = first.conversationId;
+    await agent.askOrin({ question: "OLED Screen", conversationId, ctx: ownerCtx });
+    const followUpEvents = [];
+    await agent.askOrin({ question: "Catalogue Invoice (test)", conversationId, ctx: ownerCtx, emit: (event) => followUpEvents.push(event) });
+    assert.equal(followUpEvents.find((event) => event.type === "changeDraft")?.draft.button, "Create invoice");
     assert.equal((await listInvoices()).length, before);
 
     // Confirmation uses the signed amount shown on the card even if the catalog changes.
