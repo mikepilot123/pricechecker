@@ -498,3 +498,10 @@ Tool calls recheck role, settings and device access. New edits also require an e
   - Created through the app's own `createInvoice` (sequential invoice number, the standard notes, Zoho sync if connected), with a request id so tapping Create twice returns the same invoice. The card then shows the number and a link.
   - Needs the device to show invoice figures; the confirm re-checks owner session, permission and device.
 - "invoice …", "bill …", "make/generate/issue/raise …" now count as requests to change something (`CHANGE_REQUEST`), so the edit tools are offered; questions about invoices still only read.
+
+## Model picker
+
+- Bottom right of the chat box (like Claude's): a button showing the model in use ("Auto", or the Fast/Advanced model's name) that opens a menu above it. It replaces the Auto / Fast / Advanced pills in the header.
+  - **Everyone:** Auto (picks Fast or Advanced per question), Fast and Advanced, each with the model it uses now (`status.models`); Advanced is greyed out when it isn't available on this device. The choice is remembered on the device.
+  - **Owner:** also an "AI service" section — Gemini (free), Claude, OpenAI — that switches the service for everyone through `saveSettings` (owner PIN). A service whose key isn't on the server is greyed out ("Not set up on the server yet"; `status.providers`, owner only, booleans — never a key). A "More in settings…" link opens Sorin settings for the per-model choices.
+- The old long note under the box ("Sorin reads the shop's records… only adds the notes you ask for…") was out of date; it's now "Sorin can be wrong — check figures before acting." on the left of the same row.

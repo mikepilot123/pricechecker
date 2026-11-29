@@ -103,6 +103,8 @@ export default async function handler(req, res) {
         connected: hasApiKey(settings),
         keyName: apiKeyName(settings),
         provider: settings.provider,
+        // Owner: which AI services have their key on the server, for the model picker.
+        ...(role === "owner" ? { providers: Object.fromEntries(["gemini", "anthropic", "openai"].map((p) => [p, hasApiKey({ provider: p })])) } : {}),
         role,
         ownerPinSet: managed,
         defaultMode: settings.defaultMode,
