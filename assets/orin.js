@@ -189,7 +189,7 @@
             <div class="orin-context" id="orinContext" hidden></div>
             <div class="orin-input-row">
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything about the shop…"></textarea>
-              <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Voice mode — talk with Sorin" title="Voice mode — talk with Sorin" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
+              <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
@@ -207,12 +207,12 @@
     });
     $("orinInput").addEventListener("input", autosize);
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
-    $("orinMic").addEventListener("click", openVoiceMode);
+    $("orinMic").addEventListener("click", toggleDictation);
     $("orinSpeakBtn").addEventListener("click", () => { unlockSpeech(); setSpeakAll(!speakAll); });
-    $("orinMic").hidden = !voiceCapable();
+    $("orinMic").hidden = !Recognition;
     $("orinSpeakBtn").hidden = !synth;
     setSpeakAll(speakAll);
-    $("orinNew").addEventListener("click", () => { stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
+    $("orinNew").addEventListener("click", () => { stopDictation(true); stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
     $("orinOwner").addEventListener("click", toggleOwner);
     $("orinSettingsBtn").addEventListener("click", openSettings);
     $("orinHistoryToggle").addEventListener("click", () => $("orinSidebar").classList.toggle("is-open"));
@@ -353,6 +353,7 @@
   // mode reads it itself. Resolves to { raw, error }.
   async function send(textArg, opts = {}) {
     const input = $("orinInput");
+    if (dictation) { stopDictation(true); }
     const question = String(textArg ?? input.value).trim();
     const spoken = !!opts.voiceMode;
     unlockSpeech();
@@ -505,6 +506,82 @@
     el.className = "orin-voice-status" + (tone ? " is-" + tone : "");
   }
 
+  // Dictation is deliberately separate from voice conversation: no automatic
+  // sending, AI turn or playback. The draft remains editable in the composer.
+  let dictation = null;
+  function dictationButton(active) {
+    const btn = $("orinMic");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.classList.toggle("is-on", active);
+    btn.style.color = active ? "#dc2626" : "";
+    btn.title = active ? "Stop dictation" : "Start dictation";
+    btn.setAttribute("aria-label", btn.title);
+  }
+  function stopDictation(immediate = false) {
+    const state = dictation;
+    if (!state) return;
+    if (immediate) {
+      dictation = null;
+      dictationButton(false);
+      voiceStatus("");
+      try { state.rec.abort(); } catch (_) {}
+    } else {
+      voiceStatus("Finishing dictation…");
+      try { state.rec.stop(); } catch (_) { stopDictation(true); }
+    }
+  }
+  function toggleDictation() {
+    if (dictation) { stopDictation(); return; }
+    if (!Recognition) return;
+    const input = $("orinInput");
+    const rec = new Recognition();
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const prefix = input.value.slice(0, start);
+    const suffix = input.value.slice(end);
+    const state = { rec, failed: "", heard: "", expected: input.value };
+    dictation = state;
+    rec.lang = recognitionLang;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e) => {
+      if (dictation !== state) return;
+      // Do not overwrite manual edits made while recording.
+      if (input.value !== state.expected) { stopDictation(true); return; }
+      const heard = Array.from(e.results).map(r => r[0].transcript.trim()).filter(Boolean).join(" ");
+      if (!heard) return;
+      state.heard = heard;
+      const before = prefix && !/\s$/.test(prefix) ? prefix + " " : prefix;
+      const after = suffix && !/^\s|^[.,!?;:]/.test(suffix) ? " " + suffix : suffix;
+      input.value = (before + heard + after).slice(0, input.maxLength > 0 ? input.maxLength : 4000);
+      state.expected = input.value;
+      const caret = Math.min(before.length + heard.length, input.value.length);
+      input.setSelectionRange(caret, caret);
+      autosize();
+    };
+    rec.onerror = (e) => {
+      if (dictation !== state) return;
+      state.failed = e.error || "error";
+    };
+    rec.onend = () => {
+      if (dictation !== state) return;
+      dictation = null;
+      dictationButton(false);
+      if (state.failed && !["no-speech", "aborted"].includes(state.failed)) voiceStatus(voiceError(state.failed), "error");
+      else voiceStatus(state.heard ? "Dictation ready — edit or send when you’re ready." : "No speech detected. Tap the microphone to try again.");
+    };
+    try {
+      rec.start();
+      dictationButton(true);
+      voiceStatus("Listening… tap the microphone to finish.");
+    } catch (err) {
+      stopDictation(true);
+      voiceStatus(voiceError(err?.name || "error"), "error");
+    }
+  }
+
   function setSpeakAll(on) {
     speakAll = !!on;
     store.set(LS_SPEAK, speakAll ? "1" : "0");
@@ -512,7 +589,7 @@
     if (!btn) return;
     btn.classList.toggle("is-on", speakAll);
     btn.setAttribute("aria-pressed", String(speakAll));
-    const label = speakAll ? "Reading answers aloud — tap to turn off" : "Read every answer aloud (answers to spoken questions are always read)";
+    const label = speakAll ? "Reading answers aloud — tap to turn off" : "Read every answer aloud";
     btn.title = label;
     btn.setAttribute("aria-label", label);
     if (!speakAll) stopSpeaking();
@@ -875,7 +952,7 @@
     $("orinMic")?.focus();
   }
   // Leaving Sorin or the app ends voice mode, like hanging up.
-  function stopListening() { closeVoiceMode(); }
+  function stopListening() { stopDictation(true); closeVoiceMode(); }
 
   function setVoiceState(state, hint = "") {
     if (!voiceMode) return;
@@ -1736,6 +1813,7 @@
     enterOrin({ view: window.RPC_CURRENT_VIEW || "" });
   }
   function closeDock() {
+    stopDictation(true);
     const dock = $("orinDock");
     if (!dock || dock.hidden) return;
     const page = dock.querySelector(".orin-page");
