@@ -2058,4 +2058,95 @@ await test("Gmail: the Google sign-in details can be pasted into Sorin settings 
   setGmailFetch(null);
 });
 
+await test("find expenses: several names at once, the linked repair's customer and device, and only linked ones", async () => {
+  const { addExpense } = await import("../lib/expenses.js");
+  const o = { ...ownerCtx, hidden: [], perms: {} };
+  const rep = await addRepair({ customerName: "Daren Findtest (test)", device: "Google Pixel 6", issues: "Screen", repairCost: "600" });
+  const day = new Date().toISOString().slice(0, 10);
+  const made = [];
+  for (const [vendor, amount, repairId] of [["Ingram Findtest", 400, rep.id], ["Repair Guys Findtest", 300, ""], ["Sandra Findtest", 200, rep.id], ["Ainsley Findtest", 800, ""], ["Other Vendor Findtest", 50, ""]]) {
+    made.push((await addExpense({ date: day, category: "Other", vendor, amount, notes: "Parts/expense", repairId })).id || "");
+  }
+  const find = async (input) => JSON.parse((await runTool("find_expenses", input, o)).content);
+  const vendors = (r) => r.expenses.map((e) => e.vendor).filter((v) => /Findtest/.test(v)).sort();
+  const four = ["Ainsley Findtest", "Ingram Findtest", "Repair Guys Findtest", "Sandra Findtest"];
+  // The screenshot: a list of names — any of them matches, not all at once.
+  assert.deepEqual(vendors(await find({ query: "ingram, repair guys, sandra and ainsley" })), four);
+  assert.deepEqual(vendors(await find({ query: "go to expense tab and check for them its the one for ingram, repair guys, sandra and ainsley" })), four);
+  // A run-on list without commas still finds each one.
+  assert.deepEqual(vendors(await find({ query: "ingram repair guys sandra ainsley" })).filter((v) => four.includes(v)), four);
+  // One name still means all its words.
+  assert.deepEqual(vendors(await find({ query: "repair guys" })), ["Repair Guys Findtest"]);
+  // The linked repair's customer and device are searchable, and its label is returned.
+  const byCustomer = await find({ query: "daren findtest" });
+  assert.deepEqual(vendors(byCustomer), ["Ingram Findtest", "Sandra Findtest"]);
+  assert.match(byCustomer.expenses[0].repair, /Google Pixel 6 · Daren Findtest/);
+  // Only linked ones / one repair's.
+  const linked = vendors(await find({ linkedToRepair: true }));
+  assert.ok(linked.includes("Ingram Findtest") && linked.includes("Sandra Findtest") && !linked.includes("Ainsley Findtest"));
+  assert.deepEqual(vendors(await find({ repairId: "#" + rep.id })), ["Ingram Findtest", "Sandra Findtest"]);
+  assert.equal((await find({ query: "nothing-like-this-zzz" })).found, 0);
+  await db.query("DELETE FROM expenses WHERE vendor LIKE '%Findtest'");
+  await db.query("DELETE FROM tickets WHERE id = $1", [rep.id]);
+});
+
+await test("follow-ups keep the records the last answer used (\"please change them\")", async () => {
+  await reset();
+  const { addExpense } = await import("../lib/expenses.js");
+  const { recordRefs } = await import("../lib/orin/refs.js");
+  const day = new Date().toISOString().slice(0, 10);
+  const e1 = await addExpense({ date: day, category: "Other", vendor: "Ingram Refstest", amount: 400, notes: "x" });
+  const e2 = await addExpense({ date: day, category: "Other", vendor: "Sandra Refstest", amount: 200, notes: "x" });
+  const owner = { ...ownerCtx, hidden: [], perms: config.normalizeOrinSettings({}).permissions };
+  script = [{ tools: [{ name: "find_expenses", input: { query: "ingram, sandra refstest" } }] }, { text: "I found the two expenses." }];
+  const first = await agent.askOrin({ question: "find the expenses for ingram and sandra refstest", ctx: owner });
+  script = [{ text: "Drafting the changes." }];
+  await agent.askOrin({ question: "please change them", conversationId: first.conversationId, ctx: owner });
+  const sent = JSON.stringify(seen.at(-1).messages);
+  assert.ok(sent.includes(`expense ${e1.id} — Ingram Refstest · 400`), "the follow-up carries the first expense id");
+  assert.ok(sent.includes(`expense ${e2.id} — Sandra Refstest · 200`));
+  assert.match(sent, /Records this answer used — ids for follow-ups/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /use those ids directly/);
+  // Saved once with the answer (so the replay is identical turn to turn), and never sent to the browser.
+  const conv = await call(orinApi, { action: "conversation", id: first.conversationId, ownerPin: "9876" }, ownerCredential);
+  assert.ok(!JSON.stringify(conv.payload).includes("Records this answer used") && !JSON.stringify(conv.payload.messages.map((m) => m.meta)).includes("refs"));
+  // The line itself: repairs, invoices, drafts skipped, capped.
+  const line = recordRefs([{ result: JSON.stringify({ repairs: [{ id: "TMX1", customer: "Ann", device: "iPhone 12", status: "Repaired" }], invoice: { number: "INV-000123", customer: "Bob" }, changeDraft: { id: "nope", vendor: "x", amount: 1 } }) }]);
+  assert.match(line, /repair TMX1 — Ann · iPhone 12 · Repaired/);
+  assert.match(line, /invoice INV-000123 — Bob/);
+  assert.ok(!line.includes("nope"));
+  assert.equal(recordRefs([{ result: "not json" }]), "");
+  await db.query("DELETE FROM expenses WHERE vendor LIKE '%Refstest'");
+});
+
+await test("a struggling quick model hands the question to the Advanced model (once, where allowed)", async () => {
+  await reset();
+  const owner = { ...ownerCtx, hidden: [], perms: config.normalizeOrinSettings({}).permissions };
+  const s = await config.getOrinSettings();
+  const events = [];
+  // Quick model looks, then says it can't find them → the question goes to Advanced, which answers.
+  script = [{ tools: [{ name: "find_expenses", input: { query: "zz-nothing-here" } }] }, { text: "I can't locate those expenses now." }, { text: "Here are the four expenses." }];
+  const r = await agent.askOrin({ question: "please change the dates of the last expenses", ctx: owner, emit: (e) => events.push(e) });
+  assert.equal(r.tier, "advanced");
+  assert.equal(r.answer, "Here are the four expenses.", "the struggling attempt is replaced, not kept");
+  assert.ok(events.some((e) => e.type === "restart"));
+  assert.equal(seen.at(-1).model, s.models.advanced);
+  assert.match(JSON.stringify(seen.at(-1).messages), /A quicker model tried this question and struggled/);
+  assert.match(r.reason, /moved up to the Advanced model/);
+  // Not for staff without Advanced, and not for a normal answer.
+  script = [{ tools: [{ name: "search_repairs", input: { query: "zz-nothing-here" } }] }, { text: "I couldn't find that repair." }];
+  const staff = await agent.askOrin({ question: "where is the zz repair", ctx: staffCtx });
+  assert.equal(staff.tier, "fast");
+  script = [{ text: "I found the four linked expenses." }];
+  assert.equal((await agent.askOrin({ question: "what's due today", ctx: owner })).tier, "fast");
+  // Only once: if Advanced also struggles, its answer stands.
+  script = [{ tools: [{ name: "find_expenses", input: { query: "zz" } }] }, { text: "No matching expenses." }, { text: "No matching expenses either." }];
+  const twice = await agent.askOrin({ question: "find the zz expenses", ctx: owner });
+  assert.equal(twice.answer, "No matching expenses either.");
+  // What counts as struggling.
+  for (const t of ["I can't locate those expenses now.", "No matching expenses found for those IDs; I can't update dates", "The search found 0 results for repairId.", "I wasn't able to find them."]) assert.ok(agent.STRUGGLE.test(t), t);
+  for (const t of ["I found the four linked expenses.", "The four date-update cards are ready to review and save.", "Nothing is due today."]) assert.ok(!agent.STRUGGLE.test(t), t);
+
+});
+
 console.log(`All ${passed} Sorin tests passed`);
