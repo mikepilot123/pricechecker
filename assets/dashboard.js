@@ -440,6 +440,12 @@
 
   const EXPENSE_CATEGORIES = ["Parts", "Tools", "Rent", "Utilities", "Marketing", "Other"];
   let expenseSearchQuery = "";
+  // Which period the Expenses list, total and breakdown show: a day, a month
+  // or a quarter (key "YYYY-MM-DD" / "YYYY-MM" / "YYYY-Qn"), or all time.
+  // Remembered on this device; it opens on the current period of that kind.
+  const EXPENSE_PERIOD_KEY = "rpc_expense_period_type";
+  let expensePeriodType = (() => { try { return ["day", "month", "quarter", "all"].includes(localStorage.getItem(EXPENSE_PERIOD_KEY)) ? localStorage.getItem(EXPENSE_PERIOD_KEY) : "month"; } catch (_) { return "month"; } })();
+  let expensePeriodKey = "";
   let expenseCategoryFilter = "all";
   let editingExpenseId = null;
   let collectionExpenseId = null;
@@ -793,6 +799,13 @@
     window.addEventListener("rpc-owner-mode-change", loadSupplierSuggestions);
     $("expenseReclaimList")?.addEventListener("click", handleExpenseListClick);
     $("expenseCategoryChips")?.addEventListener("click", handleExpenseChipClick);
+    $("expensePeriodType")?.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-expense-period]");
+      if (chip) setExpensePeriod(chip.dataset.expensePeriod);
+    });
+    $("expensePeriodSelect")?.addEventListener("change", (e) => setExpensePeriod(expensePeriodType, e.target.value));
+    $("expensePeriodPrev")?.addEventListener("click", () => setExpensePeriod(expensePeriodType, stepPeriod(expensePeriodType, expensePeriodKey, -1)));
+    $("expensePeriodNext")?.addEventListener("click", () => setExpensePeriod(expensePeriodType, stepPeriod(expensePeriodType, expensePeriodKey, 1)));
 
     $("expenseCashReclaim")?.addEventListener("change", syncReclaimFieldsVisibility);
     $("expenseRepair")?.addEventListener("input", renderRepairHint);
@@ -1058,6 +1071,71 @@
     });
   }
 
+  // ---- Expense periods (dates are the expense's own YYYY-MM-DD, so no time-zone shifts) ----
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function localToday() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  function periodKeyOf(date, type) {
+    const ymd = String(date || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return "";
+    if (type === "day") return ymd;
+    if (type === "month") return ymd.slice(0, 7);
+    if (type === "quarter") return `${ymd.slice(0, 4)}-Q${Math.ceil(Number(ymd.slice(5, 7)) / 3)}`;
+    return "all";
+  }
+  function stepPeriod(type, key, by) {
+    if (type === "day") {
+      const d = new Date(key + "T12:00:00");
+      d.setDate(d.getDate() + by);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+    if (type === "month") {
+      let y = Number(key.slice(0, 4)), m = Number(key.slice(5, 7)) + by;
+      while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; }
+      return `${y}-${String(m).padStart(2, "0")}`;
+    }
+    let y = Number(key.slice(0, 4)), q = Number(key.slice(6)) + by;
+    while (q < 1) { q += 4; y--; } while (q > 4) { q -= 4; y++; }
+    return `${y}-Q${q}`;
+  }
+  function periodLabel(type, key) {
+    if (type === "all") return "All time";
+    const current = periodKeyOf(localToday(), type) === key;
+    if (type === "day") return current ? "Today" : formatDate(key);
+    if (type === "month") return current ? "This month" : `${MONTHS[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}`;
+    const q = Number(key.slice(6));
+    const span = `${MONTHS[(q - 1) * 3].slice(0, 3)}–${MONTHS[(q - 1) * 3 + 2].slice(0, 3)}`;
+    return current ? `This quarter (${span})` : `Q${q} ${key.slice(0, 4)} (${span})`;
+  }
+  // The choices in the picker: every period that has expenses, plus the current one, newest first.
+  function renderExpensePeriodControls(expenses) {
+    document.querySelectorAll("[data-expense-period]").forEach((b) => {
+      const on = b.dataset.expensePeriod === expensePeriodType;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    const nav = $("expensePeriodNav");
+    const select = $("expensePeriodSelect");
+    if (!nav || !select) return;
+    nav.hidden = expensePeriodType === "all";
+    if (expensePeriodType === "all") return;
+    const totals = {};
+    for (const e of expenses) { const k = periodKeyOf(e.date, expensePeriodType); if (k) totals[k] = (totals[k] || 0) + Number(e.amount || 0); }
+    const keys = new Set([...Object.keys(totals), periodKeyOf(localToday(), expensePeriodType), expensePeriodKey]);
+    const sorted = [...keys].filter(Boolean).sort().reverse().slice(0, expensePeriodType === "day" ? 120 : 60);
+    if (!sorted.includes(expensePeriodKey)) sorted.unshift(expensePeriodKey);
+    select.innerHTML = sorted.map((k) => `<option value="${esc(k)}" ${k === expensePeriodKey ? "selected" : ""}>${esc(periodLabel(expensePeriodType, k))}${totals[k] ? " · " + esc(expenseMoney(totals[k])) : ""}</option>`).join("");
+    $("expensePeriodNext").disabled = expensePeriodKey >= periodKeyOf(localToday(), expensePeriodType);
+  }
+  function setExpensePeriod(type, key) {
+    expensePeriodType = type;
+    try { localStorage.setItem(EXPENSE_PERIOD_KEY, type); } catch (_) { /* private mode */ }
+    expensePeriodKey = type === "all" ? "" : (key || periodKeyOf(localToday(), type));
+    renderExpenses();
+  }
+
   function categoryTotals(expenses) {
     const totals = {};
     expenses.forEach((item) => {
@@ -1069,7 +1147,8 @@
   function renderExpenseChips(totals) {
     const box = $("expenseCategoryChips");
     if (!box) return;
-    const used = EXPENSE_CATEGORIES.filter((c) => totals[c]);
+    // The chosen category stays visible even if this period has none of it, so it can be switched off.
+    const used = EXPENSE_CATEGORIES.filter((c) => totals[c] || c === expenseCategoryFilter);
     const chips = [{ key: "all", label: "All" }].concat(used.map((c) => ({ key: c, label: c })));
     box.innerHTML = chips.map((c) =>
       `<button type="button" class="chip${expenseCategoryFilter === c.key ? " active" : ""}" role="tab" aria-selected="${expenseCategoryFilter === c.key ? "true" : "false"}" data-expense-category="${esc(c.key)}">${esc(c.label)}</button>`
@@ -1149,10 +1228,14 @@
     const count = $("expenseCount");
     if (!list && !total) return;
     const expenses = readExpenses().sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    const currentMonth = monthKey(new Date());
-    const monthExpenses = expenses.filter((item) => monthKey(new Date(item.date || Date.now())) === currentMonth);
+    if (expensePeriodType !== "all" && !expensePeriodKey) expensePeriodKey = periodKeyOf(localToday(), expensePeriodType);
+    // The chosen day / month / quarter (or everything): total, breakdown, chips and list all follow it.
+    const monthExpenses = expensePeriodType === "all" ? expenses : expenses.filter((item) => periodKeyOf(item.date, expensePeriodType) === expensePeriodKey);
     const monthTotal = monthExpenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
     if (total) total.textContent = expenseMoney(monthTotal);
+    const title = $("expensesTitle");
+    if (title) title.textContent = periodLabel(expensePeriodType, expensePeriodKey);
+    renderExpensePeriodControls(expenses);
 
     const totals = categoryTotals(monthExpenses);
     renderExpenseChips(totals);
@@ -1160,11 +1243,12 @@
     renderReclaimStrip(expenses);
     renderReclaimFromOptions();
 
-    const visible = filteredExpenses(expenses);
+    const visible = filteredExpenses(monthExpenses);
     if (count) {
-      count.textContent = expenses.length
-        ? `${visible.length} of ${expenses.length} expense${expenses.length === 1 ? "" : "s"}`
-        : "No expenses yet";
+      const where = expensePeriodType === "all" ? "" : ` · ${periodLabel(expensePeriodType, expensePeriodKey)}`;
+      count.textContent = !expenses.length ? "No expenses yet"
+        : !monthExpenses.length ? `No expenses${where ? " for " + periodLabel(expensePeriodType, expensePeriodKey).replace(/^This/, "this").replace(/^Today$/, "today") : ""} — try another period or All time`
+        : `${visible.length} of ${monthExpenses.length} expense${monthExpenses.length === 1 ? "" : "s"}${where}`;
     }
     if (list) {
       list.innerHTML = visible.length ? visible.map((item) => `
