@@ -194,6 +194,29 @@ await test("metrics: profit only over repairs whose cost is known; unknown cost 
   assert.equal(w.waitingOnParts[0].id, r4.id);
 });
 
+await test("metrics: total invoiced is summed from invoices dated in each period, picked up or not", async () => {
+  const { createInvoice } = await import("../lib/invoices.js");
+  const day = (offset) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
+  // A 7-day period ending today; the comparison is the 7 days before it.
+  const from = day(-6), to = day(0);
+  await createInvoice({ billTo: { name: "Now A (test)" }, items: [{ description: "Screen", qty: 1, rate: 500 }], invoiceDate: day(-1), paymentMade: 200 });
+  await createInvoice({ billTo: { name: "Now B (test)" }, items: [{ description: "Battery", qty: 2, rate: 150 }], invoiceDate: day(0) });
+  await createInvoice({ billTo: { name: "Before A (test)" }, items: [{ description: "Port", qty: 1, rate: 400 }], invoiceDate: day(-8) });
+  await createInvoice({ billTo: { name: "Before B (test)" }, items: [{ description: "Software", qty: 1, rate: 250.5 }], invoiceDate: day(-13) });
+  await createInvoice({ billTo: { name: "Older (test)" }, items: [{ description: "Old", qty: 1, rate: 999 }], invoiceDate: day(-20) });
+  const s = await metrics.businessSummary({ from, to });
+  assert.equal(s.invoiced.current.count, 2);
+  assert.equal(s.invoiced.current.total, 800, "500 + 2 × 150");
+  assert.equal(s.invoiced.current.paid, 200);
+  assert.equal(s.invoiced.current.outstanding, 600);
+  assert.equal(s.invoiced.previous.total, 650.5, "400 + 250.50 in the 7 days before");
+  assert.equal(s.changes.invoiced.absolute, 149.5);
+  assert.ok(s.notes.some((n) => /'invoiced' is the total of all invoices/.test(n)));
+  const hidden = await metrics.businessSummary({ from, to, includeMoney: false });
+  assert.equal(hidden.invoiced, undefined, "no money figures when accounting is hidden");
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
+});
+
 // ---- Permissions ----------------------------------------------------------------
 await test("staff get operational tools only; owner tools follow device sections", async () => {
   const staffTools = toolsFor(staffCtx).map((t) => t.name);
@@ -1612,6 +1635,11 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   assert.match(first.payload.record.number, /^INV/);
   assert.equal(first.payload.record.balanceDue, 700);
   assert.ok(first.payload.record.token);
+  const review = await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id, ownerPin: "9876" }, ownerCredential);
+  assert.equal(review.payload.ok, true);
+  assert.equal(review.payload.invoice.id, first.payload.record.id);
+  assert.equal(review.payload.invoice.total, 900);
+  assert.equal((await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id }, staffCredential)).status, 403);
   const second = await save(draft);
   assert.equal(second.payload.record.id, first.payload.record.id);
   assert.equal((await listInvoices()).length, before + 1, "created once");
@@ -1763,6 +1791,30 @@ await test("owner PIN: Sorin settings can change it — owner session plus the c
   assert.equal((await change({ newOwnerPin: "1111" }, staffCredential)).status, 403, "now that one exists, replacing it needs the owner");
   assert.equal(await verifyOwnerPin("4321"), true);
   await call(intake, { action: "setOwnerPin", ownerPin: "4321", newOwnerPin: "9876" }, ownerCredential); // restore for any later tests
+});
+
+await test("owner can edit an existing invoice directly without changing payments or repair links", async () => {
+  const { createInvoice, getInvoiceById, updateInvoice } = await import("../lib/invoices.js");
+  const inv = await createInvoice({ billTo: { name: "Edit Fake (test)", email: "old@example.test" }, items: [{ description: "Case", qty: 1, rate: 100 }], paymentMade: 20 });
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { editInvoice: "owner" } };
+  const edit = (input, c = ctx) => runTool("edit_invoice", { invoice: inv.number, ...input }, c);
+  assert.equal((await edit({ lineEdits: [{ line: 1, rate: 150 }] }, { ...ctx, changeIntent: false })).isError, true);
+  assert.equal((await edit({ notes: "test" }, staffCtx)).isError, true);
+  assert.equal((await edit({ notes: "test" }, { ...ctx, perms: { editInvoice: "off" } })).isError, true);
+  assert.equal((await edit({ paymentMade: 0 })).isError, true);
+  assert.equal((await edit({ lineEdits: [{ line: 1, rate: 10 }] })).isError, true);
+  const result = await edit({ billTo: { name: "Corrected Fake (test)" }, lineEdits: [{ line: 1, rate: 150 }], addLines: [{ description: "Cable", qty: 2, rate: 25 }] });
+  assert.equal(result.isError, false, result.content);
+  const saved = await getInvoiceById(inv.id);
+  assert.equal(saved.total, 200);
+  assert.equal(saved.paymentMade, 20);
+  assert.equal(saved.billTo.email, "old@example.test");
+  assert.equal(saved.billTo.name, "Corrected Fake (test)");
+  await assert.rejects(updateInvoice(inv.id, { notes: "stale" }, { expectedRevision: inv.updatedAt }), /changed/);
+  const linked = await createInvoice({ billTo: { name: "Linked Edit Fake (test)" }, items: [{ description: "Repair", rate: 100 }], ticketIds: [r1.id] });
+  assert.equal((await runTool("edit_invoice", { invoice: linked.number, lineEdits: [{ line: 1, rate: 150 }] }, ctx)).isError, true);
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%';");
+
 });
 
 console.log(`All ${passed} Sorin tests passed`);
