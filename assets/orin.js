@@ -1246,7 +1246,6 @@
           message.className = "orin-note-saved";
           message.innerHTML = `✓ Invoice <strong>${esc(record.number)}</strong> created — <a href="${esc(url.href)}" target="_blank" rel="noopener">Open invoice</a>.`;
           actions.appendChild(message);
-          let invoice = record.invoice;
           const preview = document.createElement("a");
           preview.className = "ghost-btn";
           preview.textContent = "Preview PDF";
@@ -1267,17 +1266,15 @@
           send.textContent = "Send and email invoice";
           send.hidden = record.canEmail !== true;
           actions.appendChild(send);
-          const refresh = (saved) => { invoice = saved; };
           const open = async (email) => {
             feedback.hidden = true;
             edit.disabled = send.disabled = true;
             try {
               // Load the latest invoice rather than editing a stale chat snapshot.
               const result = await post({ action: "getInvoiceForChat", id: record.id });
-              invoice = result.invoice;
               if (!window.RPC_INVOICE?.openEditor) throw new Error("Invoice editor isn't available. Refresh the app.");
               if (email && !result.canEmail) throw new Error("Invoice emailing is not permitted in this session.");
-              window.RPC_INVOICE.openEditor(invoice, { onSaved: refresh, preferEmail: email });
+              window.RPC_INVOICE.openEditor(result.invoice, { preferEmail: email, allowEmail: result.canEmail, allowDelete: false });
             } catch (err) {
               feedback.textContent = err.message;
               feedback.hidden = false;
