@@ -24,6 +24,11 @@ import { saveNoteFromChat } from "../lib/orin/notes.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
+import { gmailStatus, authUrl, completeLink, disconnectGmail } from "../lib/gmail-link.js";
+import { scanSupplierMail, supplierOrders, dismissSupplierOrder } from "../lib/orin/supplier-orders.js";
+
+const publicBase = (req) => (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "");
+const page = (title, message) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;text-align:center;padding:60px 20px;color:#334"><h1 style="font-size:22px">${title}</h1><p style="max-width:420px;margin:12px auto;line-height:1.5;color:#607086">${message}</p><p><a href="/">Back to the app</a></p></body></html>`;
 
 export const maxDuration = 60;
 
@@ -38,6 +43,32 @@ function readBody(req) {
 export default async function handler(req, res) {
   applyCors(req, res);
   if (req.method === "OPTIONS") return res.status(204).end();
+  // Google sends the owner back here after approving the Gmail link (GET with code + state),
+  // and the daily background check (Vercel cron, Bearer CRON_SECRET) runs here too.
+  if (req.method === "GET") {
+    if (isReadOnlyDeployment()) return res.status(403).send(page("Not available", "Gmail can only be linked on the live app."));
+    if (req.query?.job === "supplierMail") {
+      const secret = process.env.CRON_SECRET;
+      if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(403).json({ ok: false });
+      try {
+        await ensureSchema();
+        return res.status(200).json({ ok: true, ...(await scanSupplierMail(await getOrinSettings(), { force: true })) });
+      } catch (err) { return res.status(200).json({ ok: false, error: String(err.message || err) }); }
+    }
+    if (req.query?.code || req.query?.error) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      if (req.query.error) return res.status(200).send(page("Gmail wasn't connected", "You cancelled, or Google declined. You can try again from Sorin settings."));
+      try {
+        await ensureSchema();
+        const { email } = await completeLink({ code: req.query.code, state: req.query.state, base: publicBase(req) });
+        return res.status(200).send(page("Gmail connected", `Sorin can now read supplier order emails${email ? ` in ${email.replace(/[<>&"]/g, "")}` : ""} (read-only). You can close this tab and go back to Sorin settings.`));
+      } catch (err) {
+        return res.status(200).send(page("Gmail wasn't connected", String(err.message || err).replace(/[<>&"]/g, "")));
+      }
+    }
+    return res.status(405).json({ ok: false, error: "POST only" });
+  }
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "POST only" });
   // Previews never reach production data through Sorin.
   if (isReadOnlyDeployment()) return res.status(403).json({ ok: false, error: "Sorin is off on preview deployments." });
@@ -72,9 +103,27 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, settings, permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") },
         openaiChoices: Object.entries(OPENAI_MODEL_CHOICES).map(([id, m]) => ({ id, label: m.label, input: m.input, output: m.output })) });
     }
+    // Supplier order emails: owner only, and only where this device may see Accounting.
+    if (["gmailStatus", "gmailConnect", "gmailDisconnect", "supplierScan", "supplierOrders", "supplierDismiss"].includes(action)) {
+      if (ownerOnly()) return;
+      if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting is hidden on this device." });
+      if (action === "gmailStatus") return res.status(200).json({ ok: true, gmail: await gmailStatus() });
+      if (action === "gmailConnect") {
+        try { return res.status(200).json({ ok: true, url: authUrl(publicBase(req), deviceId) }); }
+        catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
+      }
+      if (action === "gmailDisconnect") { await disconnectGmail(); return res.status(200).json({ ok: true, gmail: await gmailStatus() }); }
+      if (action === "supplierScan") {
+        try { return res.status(200).json({ ok: true, ...(await scanSupplierMail(settings, { force: !!body.force })) }); }
+        catch (err) { return res.status(200).json({ ok: false, error: "Couldn't check supplier emails: " + String(err.message || err) }); }
+      }
+      if (action === "supplierOrders") return res.status(200).json({ ok: true, ...(await supplierOrders({ includeRecorded: !!body.includeRecorded })) });
+      try { await dismissSupplierOrder(body.key); } catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
+      return res.status(200).json({ ok: true, ...(await supplierOrders()) });
+    }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "openaiModels", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const allowed = ["enabled", "provider", "openaiModels", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays", "supplierMail"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }

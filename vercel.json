@@ -1,8 +1,18 @@
 {
   "rewrites": [
-    { "source": "/mcp", "destination": "/api/mcp" }
+    {
+      "source": "/mcp",
+      "destination": "/api/mcp"
+    }
   ],
   "crons": [
-    { "path": "/api/meta?job=daily", "schedule": "17 10 * * *" }
+    {
+      "path": "/api/meta?job=daily",
+      "schedule": "17 10 * * *"
+    },
+    {
+      "path": "/api/orin?job=supplierMail",
+      "schedule": "43 11 * * *"
+    }
   ]
 }

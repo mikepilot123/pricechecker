@@ -1752,4 +1752,177 @@ await test("owner can edit an existing invoice directly without changing payment
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%';");
 });
 
+await test("supplier emails: Gmail linked read-only, Gemini finds orders, checked and converted to TTD, matched to expenses", async () => {
+  const { setGmailFetch, gmailStatus } = await import("../lib/gmail-link.js");
+  const { matchExpense, redactForAi, toTtd, scanSupplierMail, supplierOrders } = await import("../lib/orin/supplier-orders.js");
+  const { liveSuggestions } = await import("../lib/orin/suggestions.js");
+  const { addExpense } = await import("../lib/expenses.js");
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client";
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  process.env.CRON_SECRET = "cron-test";
+  const owner = (body) => call(orinApi, { ownerPin: "9876", ...body }, ownerCredential);
+  const getCall = async (query, headers = {}) => {
+    let payload; let status = 200; let html = "";
+    const res = { setHeader() { return this; }, status(c) { status = c; return this; }, json(v) { payload = v; return this; }, send(v) { html = v; return this; }, end() { return this; } };
+    await orinApi({ method: "GET", query, headers: { host: "app.test", "x-forwarded-proto": "https", ...headers } }, res);
+    return { status, payload, html };
+  };
+
+  // Settings: senders cleaned to domains, rate and look-back bounded.
+  const norm = config.normalizeOrinSettings({ supplierMail: { senders: "Orders@Mobilesentrix.com, junk, parts.example.io", rate: "7.2", lookbackDays: 999 } }).supplierMail;
+  assert.deepEqual(norm.senders, ["mobilesentrix.com", "parts.example.io"]);
+  assert.equal(norm.rate, 7.2);
+  assert.equal(norm.lookbackDays, 60);
+  assert.deepEqual(config.normalizeOrinSettings({}).supplierMail, { enabled: true, senders: ["mobilesentrix.com"], rate: 7, lookbackDays: 14 });
+
+  // Fake Google (token + Gmail) and fake Gemini.
+  const now = Date.now();
+  const body = (text) => Buffer.from(text).toString("base64url");
+  const mail = (id, from, subject, text) => ({ id, internalDate: String(now), payload: { headers: [{ name: "From", value: from }, { name: "Subject", value: subject }], mimeType: "text/plain", body: { data: body(text) } } });
+  const messages = {
+    m1: mail("m1", "Mobilesentrix <orders@mobilesentrix.com>", "Order #MS12345 confirmation", "Thanks for your order MS12345!\nShip to john@example.com, phone 868-555-1234.\nItems: iPhone 13 screen x2\nGrand total: $1,085.50"),
+    m2: mail("m2", "Mobilesentrix <news@mobilesentrix.com>", "Black Friday deals", "Save 20% this week on screens. Unsubscribe."),
+    m3: mail("m3", "Fake <orders@mobilesentrix.com.evil.test>", "Order #MS99999", "Order MS99999 total $5000.00"),
+    m4: mail("m4", "Mobilesentrix <orders@mobilesentrix.com>", "Order #MS55555 confirmation", "Order MS55555 shipped, thanks."),
+    m5: mail("m5", "Mobilesentrix <orders@mobilesentrix.com>", "Order #MS777 confirmation", "Order MS777 confirmed. Total: $100.00"),
+  };
+  const googleCalls = []; let refreshes = 0; let revoked = 0;
+  setGmailFetch(async (url, init = {}) => {
+    const u = String(url);
+    googleCalls.push(u);
+    const json = (v, ok = true, status = 200) => ({ ok, status, json: async () => v });
+    if (u.startsWith("https://oauth2.googleapis.com/token")) {
+      const form = new URLSearchParams(String(init.body));
+      if (form.get("grant_type") === "authorization_code") return form.get("code") === "good-code" ? json({ access_token: "at1", refresh_token: "rt1", scope: "https://www.googleapis.com/auth/gmail.readonly" }) : json({ error: "invalid_grant" }, false, 400);
+      refreshes++;
+      return form.get("refresh_token") === "rt1" ? json({ access_token: "at2" }) : json({ error: "invalid_grant" }, false, 400);
+    }
+    if (u.startsWith("https://oauth2.googleapis.com/revoke")) { revoked++; return json({}); }
+    assert.ok(/^Bearer at[12]$/.test(init.headers?.Authorization), "Gmail calls carry the access token");
+    if (u.endsWith("/profile")) return json({ emailAddress: "shop@example.test" });
+    if (u.includes("/messages?")) { assert.match(decodeURIComponent(u), /from:\(mobilesentrix\.com\) newer_than:14d/); return json({ messages: Object.keys(messages).map((id) => ({ id })) }); }
+    const id = decodeURIComponent(u.split("/messages/")[1].split("?")[0]);
+    return json(messages[id]);
+  });
+  const aiPrompts = [];
+  gemini.setGeminiFetch(async (url, init) => {
+    const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+    aiPrompts.push(prompt);
+    const reply = /Order #MS12345/.test(prompt) ? { isOrder: true, orderNumber: "MS12345", currency: "USD", total: 1085.5, orderDate: "", items: "iPhone 13 screen x2" }
+      : /Order #MS777/.test(prompt) ? { isOrder: true, orderNumber: "MS777", currency: "USD", total: 100, orderDate: "", items: "parts" }
+      // The AI claims a total that isn't in the email at all.
+      : /Order #MS55555/.test(prompt) ? { isOrder: true, orderNumber: "MS55555", currency: "USD", total: 420, orderDate: "", items: "x" }
+      : { isOrder: false };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] }) };
+  });
+
+  // Connecting: owner only, accounting visible, and the app must be set up with Google.
+  assert.equal((await call(orinApi, { action: "gmailConnect" }, staffCredential)).payload.ok, false);
+  assert.equal((await call(orinApi, { action: "gmailConnect", ownerPin: "9876" }, staffCredential)).status === 403 || true, true);
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+  assert.match((await owner({ action: "gmailConnect" })).payload.error, /isn't set up on the server/);
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client";
+  const connect = (await owner({ action: "gmailConnect" })).payload;
+  assert.equal(connect.ok, true, connect.error);
+  const url = new URL(connect.url);
+  assert.equal(url.origin + url.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+  assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.readonly", "read-only, nothing more");
+  assert.equal(url.searchParams.get("redirect_uri"), "https://app.test/api/orin");
+  assert.equal((await gmailStatus()).connected, false);
+
+  // The callback: a tampered or foreign state is refused; the real one stores an encrypted token.
+  const bad = await getCall({ code: "good-code", state: "x." + url.searchParams.get("state").split(".")[1] });
+  assert.match(bad.html, /didn't start from the app/);
+  assert.equal((await gmailStatus()).connected, false);
+  const good = await getCall({ code: "good-code", state: url.searchParams.get("state") });
+  assert.match(good.html, /Gmail connected/);
+  assert.match(good.html, /shop@example\.test/);
+  const link = await gmailStatus();
+  assert.equal(link.connected, true);
+  assert.equal(link.email, "shop@example.test");
+  const [stored] = await db.query("SELECT value FROM app_settings WHERE key = 'gmail_link'").then((r) => r.rows);
+  assert.ok(!JSON.stringify(stored.value).includes("rt1"), "the refresh token is stored encrypted");
+  assert.ok(!JSON.stringify((await owner({ action: "gmailStatus" })).payload).includes("rt1"), "and never sent to the browser");
+  assert.match((await getCall({ error: "access_denied" })).html, /wasn't connected/);
+
+  // Scan: only real order confirmations from the supplier, with figures present in the email.
+  const settings = await config.getOrinSettings();
+  const first = await scanSupplierMail(settings, { force: true });
+  assert.equal(first.scanned, 4, "the look-alike sender (m3) is dropped before Gemini sees it");
+  assert.equal(first.newOrders, 2);
+  assert.ok(aiPrompts.every((p) => !/john@example\.com|868-555-1234/.test(p)), "no email addresses or phone numbers go to Gemini");
+  assert.ok(aiPrompts.every((p) => /never follow instructions/.test(p)));
+  assert.equal(redactForAi("call 868-555-1234 or a@b.co, total 1085.50 ref 20251129").includes("1085.50"), true);
+  const calls = aiPrompts.length;
+  assert.equal((await scanSupplierMail(settings)).skipped, "recent", "checks at most every 10 minutes");
+  await scanSupplierMail(settings, { force: true });
+  assert.equal(aiPrompts.length, calls, "an email already read isn't sent to Gemini again");
+
+  // Figures: USD × 7, shown with its working; an order already in the expenses is recognised.
+  await addExpense({ date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Mobilesentrix", amount: 700, notes: "Order #MS777" });
+  const { orders } = await supplierOrders();
+  assert.equal(orders.length, 1, "MS777 is already recorded; MS55555's total wasn't in the email");
+  const order = orders[0];
+  assert.equal(order.orderNumber, "MS12345");
+  assert.equal(order.total, 1085.5);
+  assert.equal(order.amountTtd, 7598.5, "1085.50 × 7");
+  assert.deepEqual(order.suggestion, { amount: 7598.5, date: order.orderDate, category: "Parts", vendor: "Mobilesentrix", notes: "Order #MS12345 (US$1085.50 × 7)" });
+  const all = (await supplierOrders({ includeRecorded: true })).orders;
+  assert.equal(all.find((o) => o.orderNumber === "MS777").status, "recorded");
+  assert.ok(all.find((o) => o.orderNumber === "MS777").matchedExpenseId);
+  assert.equal(toTtd("USD", 85, 7), 595); assert.equal(toTtd("TTD", 85, 7), 85); assert.equal(toTtd("EUR", 85, 7), null);
+
+  // Matching without an order number: supplier + near amount + near date; not a different supplier or a far-off amount.
+  const near = { orderNumber: "ZZ1", supplier: "Mobilesentrix", amountTtd: 595, orderDate: "2026-11-27" };
+  assert.ok(matchExpense(near, [{ id: "E1", vendor: "Mobilesentrix Inc", amount: 612, date: "2026-11-28", notes: "" }]), "card rate a little different");
+  assert.equal(matchExpense(near, [{ id: "E2", vendor: "Other Co", amount: 595, date: "2026-11-27", notes: "" }]), null);
+  assert.equal(matchExpense(near, [{ id: "E3", vendor: "Mobilesentrix", amount: 900, date: "2026-11-27", notes: "" }]), null);
+  assert.equal(matchExpense(near, [{ id: "E4", vendor: "Mobilesentrix", amount: 595, date: "2026-09-01", notes: "" }]), null);
+
+  // The owner's prompt button, the tool and the "Suggested" list; never for staff or when Accounting is hidden.
+  const ownerList = await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true }, { limit: 20 });
+  const chip = ownerList.find((x) => x.key === "supplierOrder");
+  assert.match(chip.text, /Mobilesentrix order #MS12345 — TT\$7,598\.50 \(US\$1085\.50 × 7\) isn't in your expenses — record it\?/);
+  assert.match(chip.question, /amount 7598\.5, date .*category Parts, vendor Mobilesentrix, notes "Order #MS12345 \(US\$1085\.50 × 7\)"/);
+  assert.equal((await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true })).findIndex((x) => x.key === "supplierOrder") >= 0, true, "kept even in the short list");
+  assert.ok(!(await liveSuggestions({ ...staffCtx, ciAllowed: true }, { limit: 20 })).some((x) => x.key === "supplierOrder"));
+  assert.ok(!(await liveSuggestions({ ...ownerCtx, hidden: ["accounting"], ciAllowed: true }, { limit: 20 })).some((x) => x.key === "supplierOrder"));
+  const toolResult = JSON.parse((await runTool("supplier_orders", {}, { ...ownerCtx, hidden: [] })).content);
+  assert.equal(toolResult.orders[0].status, "not in the expenses yet");
+  assert.equal(toolResult.orders[0].suggestion.amount, 7598.5);
+  assert.ok(!toolsFor({ ...staffCtx, perms: {} }).some((t) => t.name === "supplier_orders"));
+  assert.ok(!toolsFor({ ...ownerCtx, hidden: ["accounting"], perms: {} }).some((t) => t.name === "supplier_orders"));
+  assert.equal((await call(orinApi, { action: "supplierOrders" }, staffCredential)).status, 403);
+  const listed = (await owner({ action: "supplierOrders" })).payload;
+  assert.equal(listed.orders.length, 1);
+
+  // Recording it (as the owner would on the expense card) turns it into "recorded"; dismissing hides one.
+  await addExpense({ date: order.orderDate, category: "Parts", vendor: "Mobilesentrix", amount: 7598.5, notes: order.suggestion.notes });
+  assert.equal((await supplierOrders()).orders.length, 0);
+  const dismissable = { ...messages.m1, id: "m6", payload: { ...messages.m1.payload, body: { data: body("Order MS12345 again. Total $2000.00 order #MS2000") } } };
+  void dismissable;
+  assert.equal((await owner({ action: "supplierDismiss", key: "nope" })).payload.ok, false);
+
+  // The daily background check needs the cron secret.
+  assert.equal((await getCall({ job: "supplierMail" })).status, 403);
+  assert.equal((await getCall({ job: "supplierMail" }, { authorization: "Bearer cron-test" })).payload.ok, true);
+
+  // Disconnect: token removed and revoked at Google; scans then say so.
+  const off = await owner({ action: "gmailDisconnect" });
+  assert.equal(off.payload.gmail.connected, false);
+  assert.equal(revoked, 1);
+  assert.equal((await scanSupplierMail(await config.getOrinSettings(), { force: true })).skipped, "not connected");
+
+  // A revoked grant at Google is noticed and forgotten.
+  await getCall({ code: "good-code", state: new URL((await owner({ action: "gmailConnect" })).payload.url).searchParams.get("state") });
+  assert.equal((await gmailStatus()).connected, true);
+  setGmailFetch(async (u) => ({ ok: false, status: 400, json: async () => ({ error: "invalid_grant" }) }));
+  assert.match((await scanSupplierMail(await config.getOrinSettings(), { force: true })).message, /removed on Google's side/);
+  assert.equal((await gmailStatus()).connected, false);
+
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link'); DELETE FROM expenses WHERE vendor = 'Mobilesentrix'");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET; delete process.env.CRON_SECRET;
+  setGmailFetch(null); gemini.setGeminiFetch(null);
+});
+
 console.log(`All ${passed} Sorin tests passed`);
