@@ -1612,6 +1612,11 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   assert.match(first.payload.record.number, /^INV/);
   assert.equal(first.payload.record.balanceDue, 700);
   assert.ok(first.payload.record.token);
+  const review = await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id, ownerPin: "9876" }, ownerCredential);
+  assert.equal(review.payload.ok, true);
+  assert.equal(review.payload.invoice.id, first.payload.record.id);
+  assert.equal(review.payload.invoice.total, 900);
+  assert.equal((await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id }, staffCredential)).status, 403);
   const second = await save(draft);
   assert.equal(second.payload.record.id, first.payload.record.id);
   assert.equal((await listInvoices()).length, before + 1, "created once");
