@@ -586,7 +586,7 @@
     return true;
   }
 
-  function openEditor(invoice, { onSaved, onDeleted, preferEmail = false } = {}) {
+  function openEditor(invoice, { onSaved, onDeleted, preferEmail = false, allowEmail = true, allowDelete = true } = {}) {
     const modal = ensureEditor();
     // Same layer as other windows, so move it last to open on top of
     // whatever launched it (e.g. the dashboard's Sales breakdown).
@@ -594,11 +594,12 @@
     editing = { invoice, onSaved, onDeleted };
     const emailButton = modal.querySelector('[data-inv-save="email"]');
     const saveButton = modal.querySelector('[data-inv-save="only"]');
+    emailButton.hidden = !allowEmail;
     emailButton.classList.toggle("primary-btn", preferEmail);
     emailButton.classList.toggle("ghost-btn", !preferEmail);
     saveButton.classList.toggle("primary-btn", !preferEmail);
     saveButton.classList.toggle("ghost-btn", preferEmail);
-    modal.querySelector("[data-inv-delete]").hidden = !invoice.id;
+    modal.querySelector("[data-inv-delete]").hidden = !invoice.id || !allowDelete;
     const canLog = !invoice.id && typeof window.RPC_LOG_REPAIRS_FOR_INVOICE === "function";
     $("invLogBar").hidden = !canLog;
     $("invLogBar").classList.remove("needs-answer");
