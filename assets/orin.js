@@ -1238,9 +1238,54 @@
           const to = [].concat(record.to || []).join(", ");
           button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> emailed to ${esc(to)}.` }));
         } else if (record?.number) {
-          // An invoice: show its number with a link to open it.
-          const url = `${location.origin}/api/invoice?token=${encodeURIComponent(record.token)}`;
-          button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> created — <a href="${esc(url)}" target="_blank" rel="noopener">open it</a>. Balance due TT$${Number(record.balanceDue || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}.` }));
+          // The site is hosted on GitHub Pages, but invoices live on the API host.
+          const url = new URL("/api/invoice", ORIN_URL);
+          url.searchParams.set("token", record.token);
+          const actions = document.createElement("div");
+          const message = document.createElement("p");
+          message.className = "orin-note-saved";
+          message.innerHTML = `✓ Invoice <strong>${esc(record.number)}</strong> created — <a href="${esc(url.href)}" target="_blank" rel="noopener">Open invoice</a>.`;
+          actions.appendChild(message);
+          let invoice = record.invoice;
+          const preview = document.createElement("a");
+          preview.className = "ghost-btn";
+          preview.textContent = "Preview PDF";
+          const pdfUrl = new URL(url);
+          pdfUrl.searchParams.set("format", "pdf");
+          preview.href = pdfUrl.href;
+          preview.target = "_blank";
+          preview.rel = "noopener";
+          actions.appendChild(preview);
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.className = "ghost-btn";
+          edit.textContent = "Preview & edit invoice";
+          actions.appendChild(edit);
+          const send = document.createElement("button");
+          send.type = "button";
+          send.className = "btn-primary";
+          send.textContent = "Send and email invoice";
+          send.hidden = record.canEmail !== true;
+          actions.appendChild(send);
+          const refresh = (saved) => { invoice = saved; };
+          const open = async (email) => {
+            feedback.hidden = true;
+            edit.disabled = send.disabled = true;
+            try {
+              // Load the latest invoice rather than editing a stale chat snapshot.
+              const result = await post({ action: "getInvoiceForChat", id: record.id });
+              invoice = result.invoice;
+              if (!window.RPC_INVOICE?.openEditor) throw new Error("Invoice editor isn't available. Refresh the app.");
+              if (email && !result.canEmail) throw new Error("Invoice emailing is not permitted in this session.");
+              window.RPC_INVOICE.openEditor(invoice, { onSaved: refresh, preferEmail: email });
+            } catch (err) {
+              feedback.textContent = err.message;
+              feedback.hidden = false;
+            } finally { edit.disabled = send.disabled = false; }
+          };
+          edit.onclick = () => open(false);
+          send.onclick = () => open(true);
+          button.replaceWith(actions);
         } else {
           button.textContent = "Saved";
         }
