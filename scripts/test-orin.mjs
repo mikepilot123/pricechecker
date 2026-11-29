@@ -1514,11 +1514,87 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
 
   // Sorin is told how to use it, and can't send or edit invoices.
   assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_invoice/);
-  assert.match(agent.ORIN_SYSTEM_PROMPT, /can't send, email, edit or delete invoices/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /can't edit, delete or WhatsApp invoices/);
   const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
   assert.ok(catalog.some((p) => p.key === "createInvoice" && p.group === "Invoices" && p.ownerOnly));
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
   await db.query("DELETE FROM tickets WHERE id = $1", [ticket.id]);
+});
+
+await test("invoice email: Sorin prepares it, the owner taps Send, and it goes out once", async () => {
+  const { createInvoice, getInvoiceById } = await import("../lib/invoices.js");
+  const { saveSender, dryRunOutbox } = await import("../lib/email.js");
+  process.env.EMAIL_DRY_RUN = "1";
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { emailInvoice: "owner" } };
+  const draftOf = async (input, c = ctx) => runTool("draft_invoice_email", input, c);
+  const save = (draft) => call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+  const inv = await createInvoice({ billTo: { name: "Mail Fake (test)", phone: "8680009914", email: "mailfake@example.test" }, items: [{ description: "iPhone 12 Repair", qty: 1, rate: 650 }] });
+  const noEmail = await createInvoice({ billTo: { name: "NoMail Fake (test)" }, items: [{ description: "Case", qty: 1, rate: 40 }] });
+
+  // No mailbox linked yet: says where to add one.
+  await db.exec("DELETE FROM email_accounts");
+  assert.match((await draftOf({ invoice: inv.number })).content, /Settings → Email/);
+  await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
+
+  // The card: customer's address, the shop's mailbox and usual subject; nothing sent yet.
+  const sentBefore = dryRunOutbox.length;
+  const r = await draftOf({ invoice: inv.number.replace(/^INV-?0*/, "") });
+  assert.equal(r.isError, false, r.content);
+  const draft = JSON.parse(r.content).changeDraft;
+  assert.equal(draft.button, "Send email");
+  const card = draft.lines.join("\n");
+  assert.match(card, new RegExp(`Invoice ${inv.number} · Mail Fake \\(test\\) · balance TT\\$650\\.00`));
+  assert.match(card, /To mailfake@example\.test/);
+  assert.match(card, /From JQ Electronics <shop@example\.test>/);
+  assert.match(card, /Subject: .+/);
+  assert.match(card, /PDF attached/);
+  assert.equal(dryRunOutbox.length, sentBefore, "a draft sends nothing");
+
+  // Guards: staff, hidden figures, permission off, a tampered address.
+  assert.match((await draftOf({ invoice: inv.number }, { ...staffCtx, perms: { emailInvoice: "owner" } })).content, /Not permitted/);
+  assert.match((await draftOf({ invoice: inv.number }, { ...ctx, hidden: ["invoiceFigures"] })).content, /Not permitted/);
+  assert.ok(!toolsFor({ ...ctx, perms: { emailInvoice: "off" } }).some((t) => t.name === "draft_invoice_email"));
+  assert.equal((await save({ ...draft, payload: draft.payload.replace("mailfake@example.test", "attacker@example.test") })).payload.ok, false, "a changed address doesn't verify");
+  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).status, 403, "staff can't send");
+  await config.saveOrinSettings({ permissions: { emailInvoice: "off" } });
+  assert.match((await save(draft)).payload.error, /not permitted/);
+  await config.saveOrinSettings({ permissions: { emailInvoice: "owner" } });
+  assert.equal(dryRunOutbox.length, sentBefore, "nothing sent by refused taps");
+
+  // Send: one email to the customer, PDF attached and linked, logged on the invoice; a second tap doesn't resend.
+  const first = await save(draft);
+  assert.equal(first.payload.ok, true, first.payload.error);
+  assert.deepEqual(first.payload.record.to, ["mailfake@example.test"]);
+  assert.equal(dryRunOutbox.length, sentBefore + 1);
+  const mail = dryRunOutbox.at(-1);
+  assert.match(JSON.stringify(mail.to), /mailfake@example\.test/);
+  assert.equal(mail.attachments.length, 1, "PDF attached");
+  assert.match(mail.html, /api\/invoice\?token=.+format=pdf/);
+  const logged = await getInvoiceById(inv.id);
+  assert.ok(logged.emailedAt);
+  assert.equal(logged.emails.at(-1).via, "Sorin");
+  const again = await save(draft);
+  assert.equal(again.payload.ok, true);
+  assert.equal(dryRunOutbox.length, sentBefore + 1, "sent once");
+  // A new card mentions it already went out.
+  assert.match(JSON.parse((await draftOf({ invoice: inv.number })).content).changeDraft.lines.join("\n"), /Already emailed to mailfake@example\.test/);
+
+  // Another address and wording when the owner gives them; no address on file → asks; unknown invoice → says so.
+  const other = JSON.parse((await draftOf({ invoice: inv.number, to: "boss@example.test", message: "Hi, here's your invoice." })).content).changeDraft;
+  assert.match(other.lines.join("\n"), /To boss@example\.test/);
+  assert.match(other.lines.join("\n"), /Hi, here's your invoice\./);
+  assert.match((await draftOf({ invoice: noEmail.number })).content, /no email address/);
+  assert.match((await draftOf({ invoice: "INV-999999" })).content, /no invoice INV-999999/);
+  assert.equal((await draftOf({ invoice: inv.number, to: "not-an-email" })).isError, true);
+
+  // Natural requests count; Sorin is told how.
+  const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
+  for (const q of ["Email the invoice to Lorenzo", "send Marcus his invoice", "Can you email INV-000123 to the customer?", "resend the invoice"]) assert.ok(CHANGE_REQUEST.test(q), q);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_invoice_email/);
+  const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
+  assert.ok(catalog.some((p) => p.key === "emailInvoice" && p.group === "Invoices" && p.ownerOnly));
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'; DELETE FROM email_accounts;");
+  delete process.env.EMAIL_DRY_RUN;
 });
 
 console.log(`All ${passed} Sorin tests passed`);

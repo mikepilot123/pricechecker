@@ -1235,7 +1235,10 @@
       button.disabled = true;
       try {
         const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
-        if (record?.number) {
+        if (record?.emailed) {
+          const to = [].concat(record.to || []).join(", ");
+          button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> emailed to ${esc(to)}.` }));
+        } else if (record?.number) {
           // An invoice: show its number with a link to open it.
           const url = `${location.origin}/api/invoice?token=${encodeURIComponent(record.token)}`;
           button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> created — <a href="${esc(url)}" target="_blank" rel="noopener">open it</a>. Balance due TT$${Number(record.balanceDue || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}.` }));

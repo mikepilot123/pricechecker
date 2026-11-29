@@ -166,7 +166,7 @@ export default async function handler(req, res) {
     if (action === "saveMoneyChange") {
       if (ownerOnly()) return;
       try {
-        const record = await confirmMoneyChange(body.draft, ctx);
+        const record = await confirmMoneyChange(body.draft, { ...ctx, baseUrl: (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "") });
         return res.status(200).json({ ok: true, record });
       } catch (err) {
         return res.status(200).json({ ok: false, error: err.message });
