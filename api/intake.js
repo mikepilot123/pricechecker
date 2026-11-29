@@ -25,7 +25,7 @@ import { listMedia, addMedia, deleteMedia } from "../lib/media.js";
 import { getTicketDiagnostic, listTicketDiagnostics, saveTicketDiagnostic, deleteTicketDiagnostic } from "../lib/diagnostics.js";
 import { listCustomers } from "../lib/customers.js";
 import { listAppointments, addAppointment, updateAppointment, deleteAppointment, listNewClientBookings, markAppointmentsSeen } from "../lib/appointments.js";
-import { listExpenses, addExpense, updateExpense, deleteExpense, addExpenseCollection, undoExpenseCollection, expenseCashSyncStatus, syncExpensesToCash } from "../lib/expenses.js";
+import { listExpenses, addExpense, updateExpense, repairSpendSummaries, deleteExpense, addExpenseCollection, undoExpenseCollection, expenseCashSyncStatus, syncExpensesToCash } from "../lib/expenses.js";
 import { listReminders, addReminder, updateReminder, deleteReminder } from "../lib/reminders.js";
 // Card payments/payouts (lib/card-payments.js, lib/payouts.js) and their
 // settings (lib/settings.js) are retired — no more UI to log a swipe or
@@ -314,13 +314,16 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, deletedId: await deleteAppointment(body) });
     }
     if (action === "listExpenses") {
-      return res.status(200).json({ ok: true, expenses: await listExpenses() });
+      const expenses = await listExpenses();
+      return res.status(200).json({ ok: true, expenses, repairs: await repairSpendSummaries(expenses.map((e) => e.repairId)) });
     }
     if (action === "addExpense") {
-      return res.status(200).json({ ok: true, expense: await addExpense(body) });
+      const expense = await addExpense(body);
+      return res.status(200).json({ ok: true, expense, repairs: await repairSpendSummaries([expense.repairId]) });
     }
     if (action === "updateExpense") {
-      return res.status(200).json({ ok: true, expense: await updateExpense(body) });
+      const expense = await updateExpense(body);
+      return res.status(200).json({ ok: true, expense, repairs: await repairSpendSummaries([expense.repairId]) });
     }
     if (action === "addExpenseCollection") {
       return res.status(200).json({ ok: true, expense: await addExpenseCollection(body) });

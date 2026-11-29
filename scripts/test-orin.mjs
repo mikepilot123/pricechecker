@@ -461,6 +461,69 @@ await test("expenses: Sorin is told why it can't prepare expenses, and acts when
   assert.match(agent.ORIN_SYSTEM_PROMPT, /call find_expenses yourself first/);
 });
 
+await test("expenses: linking an expense to a repair shows that repair's spend and profit", async () => {
+  await reset();
+  const o = { ...ownerCtx, hidden: [] };
+  const today = new Date().toISOString().slice(0, 10);
+  const rx = await addRepair({ customerName: "Lorenzo Fake (test)", device: "iPad 10", issues: "Screen Cracked / Broken", repairCost: "900" });
+  const sc = await call(intake, { action: "setSupplierCost", id: rx.id, spent: true, amount: 150, vendor: "Repair guys (test)", ownerPin: "9876" }, ownerCredential);
+  const supplierId = sc.payload.expense.id;
+  // Picked up today, so Sorin's profit figures include it.
+  await db.query("UPDATE tickets SET status = 'Picked Up', picked_up_at = now() WHERE id = $1", [rx.id]);
+  const baseline = await metrics.repairProfitability({});
+
+  // The supplier cost shows as linked without doing anything.
+  let list = (await call(intake, { action: "listExpenses", ownerPin: "9876" }, ownerCredential)).payload;
+  const sup = list.expenses.find((e) => e.id === supplierId);
+  assert.equal(sup.repairId, rx.id);
+  assert.equal(sup.supplierCostOf, rx.id);
+  assert.deepEqual([list.repairs[rx.id].spent, list.repairs[rx.id].profit], [150, 750]);
+
+  // Link a new expense by repair number (any case, with or without #).
+  const add = await call(intake, { action: "addExpense", date: today, category: "Parts", vendor: "Tier 1 (test)", amount: 370, notes: "digitizer", repairId: "#" + rx.id.toLowerCase(), ownerPin: "9876" }, ownerCredential);
+  assert.equal(add.payload.ok, true, add.payload.error);
+  assert.equal(add.payload.expense.repairId, rx.id);
+  const r = add.payload.repairs[rx.id];
+  assert.deepEqual([r.charged, r.spent, r.expenseCount, r.profit], [900, 520, 2, 380], "both expenses count");
+  assert.equal(r.device, "iPad 10");
+  // An unknown repair is refused, not silently dropped.
+  assert.match((await call(intake, { action: "addExpense", date: today, category: "Parts", amount: 5, repairId: "NOPE999", ownerPin: "9876" }, ownerCredential)).payload.error, /no repair #NOPE999/);
+  // A supplier cost can't be moved to another repair.
+  assert.match((await call(intake, { action: "updateExpense", id: supplierId, repairId: r1.id, ownerPin: "9876" }, ownerCredential)).payload.error, /supplier cost of repair/);
+
+  // The repair window lists it; Sorin's profit counts it.
+  const cost = (await call(intake, { action: "getSupplierCost", id: rx.id, ownerPin: "9876" }, ownerCredential)).payload;
+  assert.deepEqual(cost.linkedExpenses.map((x) => x.amount), [370]);
+  const after = await metrics.repairProfitability({});
+  assert.equal(Math.round((after.totals.directCost - baseline.totals.directCost) * 100) / 100, 370);
+
+  // Unlinking takes it off the repair.
+  const un = await call(intake, { action: "updateExpense", id: add.payload.expense.id, repairId: "", ownerPin: "9876" }, ownerCredential);
+  assert.equal(un.payload.expense.repairId, "");
+  list = (await call(intake, { action: "listExpenses", ownerPin: "9876" }, ownerCredential)).payload;
+  assert.equal(list.repairs[rx.id].spent, 150);
+
+  // Sorin can link a new or existing expense to a repair (still draft-and-confirm).
+  const d = JSON.parse((await runTool("draft_expense", { amount: 40, vendor: "Glue (test)", repairId: rx.id }, o)).content).expenseDraft;
+  assert.equal(d.repairId, rx.id);
+  assert.match(d.repairLabel, /iPad 10/);
+  assert.match((await runTool("draft_expense", { amount: 40, repairId: "NOPE999" }, o)).content, /no repair #NOPE999/);
+  const saved = await call(orinApi, { action: "saveExpense", draft: { id: d.id, amount: 40, date: d.date, category: d.category, vendor: "Glue (test)", notes: "", repairId: d.repairId }, ownerPin: "9876" }, ownerCredential);
+  assert.equal(saved.payload.ok, true, saved.payload.error);
+  assert.equal((await db.query("SELECT ticket_id FROM expenses WHERE id = $1", [d.id])).rows[0].ticket_id, rx.id);
+  const u = JSON.parse((await runTool("draft_expense_update", { expenseId: add.payload.expense.id, repairId: rx.id }, o)).content).expenseDraft;
+  assert.deepEqual(u.changed, ["repairId"]);
+  const us = await call(orinApi, { action: "saveExpenseUpdate", draft: { id: u.id, updatedAt: u.updatedAt, amount: 370, date: u.date, category: u.category, vendor: u.vendor, notes: u.notes, repairId: u.repairId }, ownerPin: "9876" }, ownerCredential);
+  assert.equal(us.payload.ok, true, us.payload.error);
+  list = (await call(intake, { action: "listExpenses", ownerPin: "9876" }, ownerCredential)).payload;
+  assert.deepEqual([list.repairs[rx.id].spent, list.repairs[rx.id].expenseCount], [560, 3]);
+
+  await db.query("DELETE FROM tickets WHERE id = $1", [rx.id]);
+  await db.exec("DELETE FROM bank_transactions WHERE id LIKE 'CASHEXP_%' AND id NOT IN (SELECT 'CASHEXP_' || id FROM expenses WHERE vendor NOT LIKE '%(test)')");
+  await db.exec("DELETE FROM expenses WHERE vendor LIKE '%(test)' OR id LIKE 'ESRN%'");
+  await wipeTestExpenses();
+});
+
 // ---- The conversation loop ---------------------------------------------------
 await test("Sorin answers with a tool lookup, streams the text, and settles every call", async () => {
   await reset();

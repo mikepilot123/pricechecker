@@ -424,6 +424,11 @@ How it works:
 - A draft's id is the expense id, so tapping Save twice can't record it twice. Amount must be > 0 and ≤ TT$1,000,000; the date can't be in the future or over a year old.
 - Sorin can't delete expenses, and can't mark cash as reclaimable.
 
+### Expenses linked to a repair
+
+- Any expense can be linked to the repair it was spent on (`expenses.ticket_id`, migration 059; a repair's supplier cost is linked through `tickets.parts_check_expense_id` and can't be moved to another repair). The Expenses tab shows, on each linked expense, the repair, what was charged (price less refunds), everything spent on that repair, and the profit; the repair window lists the other linked expenses with the total profit.
+- Sorin's `draft_expense` / `draft_expense_update` take an optional `repairId` (found with search_repairs), shown on the card. Sorin's repair profitability counts linked expenses as direct cost, and a repair with linked expenses counts as cost-confirmed (unless it used a stock part).
+
 ### Changing an existing expense
 
 - `find_expenses` lists recent expenses with their ids. `draft_expense_update` prepares a change to one (amount, date, category, paid-to, notes) and saves nothing. The card shows the old and new values and has **Save change** (`action: "saveExpenseUpdate"`, same guards as saving a new expense).

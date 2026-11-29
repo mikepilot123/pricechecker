@@ -3272,6 +3272,9 @@
     return suggestReady;
   };
 
+  // The repair list for pickers elsewhere (e.g. linking an expense to a repair).
+  window.RPC_ENSURE_TICKETS = () => (loadedOnce || !isConfigured() ? Promise.resolve() : loadTickets().catch(() => {}));
+
   window.RPC_CUSTOMER_SUGGEST = (query, limit = 8) => {
     const q = String(query || "").trim().toLowerCase();
     const qDigits = q.replace(/\D/g, "");
@@ -6047,13 +6050,28 @@
     } else if (s.partsCheck === "expense" && s.expense) {
       const charged = clientRevenue(t);
       const profit = Math.round((charged - Number(s.expense.amount)) * 100) / 100;
-      line = `Paid <strong>${esc(s.expense.vendor || "supplier")}</strong> ${esc(formatMoney(s.expense.amount))}${charged ? `<span class="supplier-profit-inline"> · ${Number(t.amountPaid) > 0 ? "client paid" : "charged"} ${esc(formatMoney(charged))} · <strong class="${profit < 0 ? "money-due" : "money-positive"}">${esc(formatMoney(profit))} ${profit < 0 ? "loss" : "profit"}</strong></span>` : ""}`;
+      line = `Paid <strong>${esc(s.expense.vendor || "supplier")}</strong> ${esc(formatMoney(s.expense.amount))}${charged && !(s.linkedExpenses || []).length ? `<span class="supplier-profit-inline"> · ${Number(t.amountPaid) > 0 ? "client paid" : "charged"} ${esc(formatMoney(charged))} · <strong class="${profit < 0 ? "money-due" : "money-positive"}">${esc(formatMoney(profit))} ${profit < 0 ? "loss" : "profit"}</strong></span>` : ""}`;
     } else if (s.partsCheck === "none" || s.partsCheck === "expense") {
       line = "Nothing spent on this repair";
     } else {
       line = `<span class="supplier-muted">Not recorded yet</span>`;
     }
-    body.innerHTML = `<div class="supplier-row"><p class="supplier-line">${line}</p>${action}</div>`;
+    // Expenses linked to this repair on the Expenses tab: listed, and in the repair's total profit.
+    const linked = s.linkedExpenses || [];
+    let linkedHtml = "";
+    if (linked.length) {
+      const extra = linked.reduce((sum, x) => sum + Number(x.amount || 0), 0);
+      const supplier = s.partsCheck === "expense" && s.expense ? Number(s.expense.amount) : 0;
+      const charged = clientRevenue(t);
+      const spent = Math.round((extra + supplier) * 100) / 100;
+      const profit = Math.round((charged - spent) * 100) / 100;
+      linkedHtml = `<div class="supplier-linked">
+        <p class="supplier-line">Other expenses for this repair: ${linked.map((x) => `${esc(x.vendor || x.category)} ${esc(formatMoney(x.amount))}`).join(" · ")}</p>
+        ${charged ? `<p class="supplier-line supplier-profit-inline">Total spent ${esc(formatMoney(spent))} · ${Number(t.amountPaid) > 0 ? "client paid" : "charged"} ${esc(formatMoney(charged))} · <strong class="${profit < 0 ? "money-due" : "money-positive"}">${esc(formatMoney(profit))} ${profit < 0 ? "loss" : "profit"}</strong></p>` : ""}
+      </div>`;
+      if (!s.partsCheck) line = `<span class="supplier-muted">No supplier cost recorded</span>`;
+    }
+    body.innerHTML = `<div class="supplier-row"><p class="supplier-line">${line}</p>${action}</div>${linkedHtml}`;
   }
   function renderSupplierEdit() {
     const body = $("ticketSupplierBody");

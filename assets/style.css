@@ -9697,3 +9697,14 @@ body.orin-vm-open { overflow: hidden; }
 .orin-expense-wide { grid-column: span 2; }
 .orin-expense-card .orin-error[hidden] { display: none; }
 @media (max-width: 480px) { .orin-expense-grid { grid-template-columns: 1fr; } .orin-expense-wide { grid-column: auto; } }
+
+/* Expenses: the repair an expense was spent on, with that repair's spend and profit */
+.expense-repair-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--bg-soft); font-size: 0.86rem; }
+.expense-repair-link .link-btn { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent, #2f5bd3); cursor: pointer; text-align: left; }
+.expense-repair-link .link-btn:hover { text-decoration: underline; }
+.expense-repair-money { color: var(--text-dim); }
+.expense-repair-hint { margin: 4px 0 0; font-size: 0.82rem; color: var(--text-dim); }
+.field-optional { font-weight: 400; color: var(--text-dim); text-transform: none; letter-spacing: 0; }
+.expense-repair-link .money-positive { color: var(--price); }
+.expense-repair-link .money-due { color: var(--danger); }
+.supplier-linked { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); display: grid; gap: 2px; }

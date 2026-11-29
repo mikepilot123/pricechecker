@@ -584,6 +584,12 @@
   // devices, like tickets/leads). readExpenses() stays synchronous for the
   // existing render/filter call sites.
   let EXPENSES = readJson(EXPENSES_CACHE_KEY, []);
+  // Per linked repair: charged, total spent (all its expenses) and profit — from the server.
+  let REPAIR_SPEND = readJson(EXPENSES_CACHE_KEY + "_repairs", {});
+  function setRepairSpend(map, replace = false) {
+    REPAIR_SPEND = replace ? { ...(map || {}) } : { ...REPAIR_SPEND, ...(map || {}) };
+    writeJson(EXPENSES_CACHE_KEY + "_repairs", REPAIR_SPEND);
+  }
 
   function setExpenses(list) {
     EXPENSES = Array.isArray(list) ? list : [];
@@ -624,6 +630,7 @@
       try {
         const data = await expensesApi({ action: "listExpenses" });
         setExpenses(data.expenses || []);
+        setRepairSpend(data.repairs, true);
         await migrateLegacyExpenses();
         renderExpenses();
       } catch (err) {
@@ -716,6 +723,20 @@
     $("expenseCategoryChips")?.addEventListener("click", handleExpenseChipClick);
 
     $("expenseCashReclaim")?.addEventListener("change", syncReclaimFieldsVisibility);
+    $("expenseRepair")?.addEventListener("input", renderRepairHint);
+    $("expenseRepair")?.addEventListener("focus", renderRepairOptions);
+    // Repairs load lazily (on the Repairs page); the picker needs them.
+    window.addEventListener("rpc-tickets", () => {
+      if ($("expenseFormModal")?.hidden) return;
+      renderRepairOptions();
+      const input = $("expenseRepair");
+      // An expense opened before the list arrived: fill in the repair's name.
+      if (input && input.dataset.repairId && /^#\S+$/.test(input.value.trim())) {
+        const t = repairTickets().find((x) => x.id === input.dataset.repairId);
+        if (t) input.value = `#${t.id} — ${repairLabel(t)}`;
+      }
+      renderRepairHint();
+    });
     form.querySelectorAll("[data-reclaim-preset]").forEach((btn) => {
       btn.addEventListener("click", () => applyReclaimPreset(btn.dataset.reclaimPreset));
     });
@@ -730,6 +751,7 @@
     $("expenseVendor").value = "";
     $("expenseAmount").value = "";
     $("expenseNotes").value = "";
+    setRepairField(null);
     if ($("expenseCashReclaim")) $("expenseCashReclaim").checked = false;
     if ($("expenseReclaimFrom")) $("expenseReclaimFrom").value = lastReclaimFrom();
     if ($("expenseReclaimDue")) $("expenseReclaimDue").value = "";
@@ -764,6 +786,7 @@
     $("expenseVendor").value = expense.vendor || "";
     $("expenseAmount").value = expense.amount || "";
     $("expenseNotes").value = expense.notes || "";
+    setRepairField(expense);
     if ($("expenseCashReclaim")) $("expenseCashReclaim").checked = !!expense.cashReclaim;
     if ($("expenseReclaimFrom")) $("expenseReclaimFrom").value = expense.reclaimFrom || "";
     if ($("expenseReclaimDue")) $("expenseReclaimDue").value = expense.reclaimDueAt ? toDatetimeLocal(expense.reclaimDueAt) : "";
@@ -800,6 +823,16 @@
       reclaimFrom: cashReclaim ? ($("expenseReclaimFrom")?.value || "").trim() : "",
       reclaimDueAt: cashReclaim && reclaimDueLocal ? new Date(reclaimDueLocal).toISOString() : null,
     };
+    const repairInput = $("expenseRepair");
+    if (repairInput && !repairInput.disabled) {
+      const typed = repairInput.value.trim();
+      const found = typed ? repairFromInput(typed) : null;
+      if (typed && !found) {
+        if (msg) { msg.textContent = "Pick the repair from the list, or type its repair number."; msg.hidden = false; }
+        return;
+      }
+      payload.repairId = found ? found.id : "";
+    }
     const submitBtn = $("expenseSubmit");
     const originalLabel = submitBtn?.textContent;
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Saving…"; }
@@ -812,6 +845,7 @@
           ? EXPENSES.map((item) => (item.id === data.expense.id ? data.expense : item))
           : [data.expense].concat(EXPENSES)
       );
+      setRepairSpend(data.repairs);
     } catch (err) {
       if (msg) { msg.textContent = "Couldn't save the expense: " + err.message; msg.hidden = false; }
       return;
@@ -821,6 +855,8 @@
     closeExpenseForm();
     renderExpenses();
     refreshExpenseDependents();
+    // Other repairs' totals may have changed too (an expense moved off one).
+    loadExpenses();
   }
 
   async function handleExpenseListClick(event) {
@@ -830,6 +866,11 @@
     const settleBtn = event.target.closest("[data-expense-settle]");
     if (settleBtn) {
       await settleExpenseFromList(settleBtn.dataset.expenseSettle, settleBtn.dataset.undo === "true");
+      return;
+    }
+    const repairBtn = event.target.closest("[data-expense-repair]");
+    if (repairBtn) {
+      if (typeof window.RPC_OPEN_TICKET_BY_ID === "function") window.RPC_OPEN_TICKET_BY_ID(repairBtn.dataset.expenseRepair);
       return;
     }
     const remindBtn = event.target.closest("[data-expense-remind]");
@@ -936,7 +977,8 @@
     return expenses.filter((item) => {
       if (expenseCategoryFilter !== "all" && item.category !== expenseCategoryFilter) return false;
       if (!expenseSearchQuery) return true;
-      return [item.vendor, item.notes, item.category].some((v) =>
+      const repair = item.repairId ? REPAIR_SPEND[item.repairId] : null;
+      return [item.vendor, item.notes, item.category, item.repairId, repair?.device, repair?.customerName].some((v) =>
         String(v || "").toLowerCase().includes(expenseSearchQuery)
       );
     });
@@ -1057,6 +1099,7 @@
             <strong>${esc(item.category)} · ${expenseMoney(item.amount)}</strong>
             <p>${esc(item.vendor || "No vendor")}</p>
             <small>${esc(formatDate(item.date))}${item.notes ? " · " + esc(item.notes) : ""}</small>
+            ${repairLinkHtml(item)}
             ${reclaimBadgeHtml(item)}
           </div>
           <div class="ops-row-actions">
@@ -1068,6 +1111,67 @@
         </article>
       `).join("") : `<p class="ops-empty">${expenses.length ? "No expenses match the current filters." : "No expenses recorded yet."}</p>`;
     }
+  }
+
+  // ---- Linked repair ----------------------------------------------------------------
+  function repairTickets() {
+    return Array.isArray(window.RPC_INTAKE_TICKETS) ? window.RPC_INTAKE_TICKETS : [];
+  }
+  function repairLabel(t) {
+    return [t.device, t.customerName].filter(Boolean).join(" · ");
+  }
+  function renderRepairOptions() {
+    const list = $("expenseRepairOptions");
+    if (!list || list.dataset.filled === String(repairTickets().length)) return;
+    list.dataset.filled = String(repairTickets().length);
+    list.innerHTML = repairTickets().slice(0, 400).map((t) => `<option value="#${esc(t.id)} — ${esc(repairLabel(t))}"></option>`).join("");
+  }
+  // "#ID — …", "ID", or a customer/device that matches exactly one repair.
+  function repairFromInput(value) {
+    const tickets = repairTickets();
+    const idPart = value.replace(/^#/, "").split(/\s/)[0].toUpperCase();
+    const byId = tickets.find((t) => String(t.id).toUpperCase() === idPart);
+    if (byId) return byId;
+    if (/^[A-Z0-9]{5,}$/.test(idPart) && /^#?[A-Za-z0-9]+$/.test(value.trim())) return { id: idPart };
+    const words = value.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = tickets.filter((t) => words.every((w) => repairLabel(t).toLowerCase().includes(w)));
+    return hits.length === 1 ? hits[0] : null;
+  }
+  function setRepairField(expense) {
+    const input = $("expenseRepair");
+    if (!input) return;
+    window.RPC_ENSURE_TICKETS?.();
+    renderRepairOptions();
+    input.dataset.repairId = expense?.repairId || "";
+    const supplierOf = expense?.supplierCostOf || "";
+    const id = expense?.repairId || "";
+    const t = id ? repairTickets().find((x) => x.id === id) || REPAIR_SPEND[id] : null;
+    input.value = id ? `#${id}${t ? " — " + repairLabel(t) : ""}` : "";
+    input.disabled = !!supplierOf;
+    renderRepairHint();
+    if (supplierOf) $("expenseRepairHint").textContent = `This is the supplier cost of repair #${supplierOf} — it stays linked to that repair (change it from the repair's Supplier cost).`;
+  }
+  function renderRepairHint() {
+    const hint = $("expenseRepairHint");
+    const input = $("expenseRepair");
+    if (!hint || !input) return;
+    const typed = input.value.trim();
+    if (!typed) { hint.textContent = "Link it to the repair the money was spent on to see that repair's total spend and profit."; return; }
+    const t = repairFromInput(typed);
+    if (!t) { hint.textContent = "No single repair matches — pick one from the list or type its repair number."; return; }
+    const s = REPAIR_SPEND[t.id];
+    hint.textContent = `Repair #${t.id}${t.device || t.customerName ? " — " + repairLabel(t) : ""}` +
+      (s ? ` · charged ${expenseMoney(s.charged)} · spent so far ${expenseMoney(s.spent)}` : "");
+  }
+  function repairLinkHtml(item) {
+    if (!item.repairId) return "";
+    const s = REPAIR_SPEND[item.repairId];
+    const name = s ? [s.device, s.customerName].filter(Boolean).join(" · ") : "";
+    const money = s ? `<span class="expense-repair-money">Charged ${expenseMoney(s.charged)} · spent ${expenseMoney(s.spent)}${s.expenseCount > 1 ? ` (${s.expenseCount} expenses)` : ""} · <strong class="${s.profit < 0 ? "money-due" : "money-positive"}">${s.profit < 0 ? "Loss" : "Profit"} ${expenseMoney(Math.abs(s.profit))}</strong>${s.usesStockPart ? " · plus a part from stock" : ""}</span>` : "";
+    return `<div class="expense-repair-link">
+      <button type="button" class="link-btn" data-expense-repair="${esc(item.repairId)}">${item.supplierCostOf ? "Supplier cost of" : "For"} repair #${esc(item.repairId)}${name ? " — " + esc(name) : ""}</button>
+      ${money}
+    </div>`;
   }
 
   function readJson(key, fallback) {

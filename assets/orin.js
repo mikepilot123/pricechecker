@@ -1132,12 +1132,15 @@
     const baseCats = d.categories || ["Parts", "Tools", "Rent", "Utilities", "Marketing", "Other"];
     const cats = d.category && !baseCats.includes(d.category) ? [d.category, ...baseCats] : baseCats;
     const isUpdate = d.kind === "update";
-    const label = { amount: "Amount", date: "Date", category: "Category", vendor: "Paid to", notes: "Notes" };
-    const fmt = (k, v) => (k === "amount" ? "TT$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2 }) : v || "—");
-    const changes = isUpdate ? (d.changed || []).map((k) => `<li><strong>${esc(label[k])}:</strong> <s>${esc(fmt(k, d.before[k]))}</s> → <strong>${esc(fmt(k, d[k]))}</strong></li>`).join("") : "";
+    const label = { amount: "Amount", date: "Date", category: "Category", vendor: "Paid to", notes: "Notes", repairId: "Linked repair" };
+    const repairText = (id, name) => (id ? `#${id}${name ? " — " + name : ""}` : "none");
+    const fmt = (k, v, src) => (k === "amount" ? "TT$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2 }) : k === "repairId" ? repairText(v, src?.repairLabel) : v || "—");
+    const changes = isUpdate ? (d.changed || []).map((k) => `<li><strong>${esc(label[k])}:</strong> <s>${esc(fmt(k, d.before[k], d.before))}</s> → <strong>${esc(fmt(k, d[k], d))}</strong></li>`).join("") : "";
+    const repairLine = d.repairId ? `<p class="orin-fine">For repair <strong>${esc(repairText(d.repairId, d.repairLabel))}</strong> — it counts toward that repair's spend and profit.</p>` : "";
     card.innerHTML = `
       <p class="field-label">${isUpdate ? "Change to an existing expense" : "Expense"} — waiting for your confirmation</p>
       ${isUpdate ? `<p class="orin-fine">${esc(d.before.vendor || d.before.category)} · ${esc(d.before.date)} · currently ${esc(fmt("amount", d.before.amount))}</p><ul class="ci-list-plain">${changes}</ul>${d.linkedNote ? `<p class="orin-fine"><strong>${esc(d.linkedNote)}</strong></p>` : ""}` : ""}
+      ${repairLine}
       <div class="orin-expense-grid">
         <label><span>Amount (TT$)</span><input class="text-input" type="number" min="0.01" step="0.01" data-x="amount" value="${esc(d.amount)}" /></label>
         <label><span>Date</span><input class="text-input" type="date" data-x="date" value="${esc(d.date)}" /></label>
@@ -1157,7 +1160,7 @@
       btn.disabled = true;
       btn.textContent = "Saving…";
       try {
-        const r = await post({ action: isUpdate ? "saveExpenseUpdate" : "saveExpense", draft: { id: d.id, ...(isUpdate ? { updatedAt: d.updatedAt } : {}), amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
+        const r = await post({ action: isUpdate ? "saveExpenseUpdate" : "saveExpense", draft: { id: d.id, ...(isUpdate ? { updatedAt: d.updatedAt } : {}), repairId: d.repairId || "", amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
         card.outerHTML = `<p class="orin-note-saved">✓ ${isUpdate ? "Expense updated" : "Expense saved"}: TT$${esc(Number(r.expense.amount).toLocaleString("en-US", { minimumFractionDigits: 2 }))} · ${esc(r.expense.category)}${r.expense.vendor ? " · " + esc(r.expense.vendor) : ""} · ${esc(r.expense.date)}. ${isUpdate ? "Accounting and Cash on hand are updated." : "It's in Accounting and has come off Cash on hand."}</p>`;
         window.RPC_TOAST?.(isUpdate ? "Expense updated." : "Expense saved.", { tone: "success" });
       } catch (e) {
