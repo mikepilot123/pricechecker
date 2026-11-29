@@ -1229,6 +1229,62 @@ await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatib
   await config.saveOrinSettings({ provider: "anthropic", openaiModels: { fast: "gpt-5-nano", advanced: "gpt-5-mini" } });
 });
 
+await test("caching: each request starts exactly like the last one; GPT is asked for prose", async () => {
+  await reset();
+  const store = await import("../lib/orin/store.js");
+  await config.saveOrinSettings({ provider: "openai" });
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  const usage = { prompt_tokens: 2000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 1500 } };
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response([{ choices: [{ delta: { content: "Two repairs are waiting on parts." }, finish_reason: "stop" }] }, { choices: [], usage }]
+      .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
+  };
+  try {
+    const first = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx, page: { view: "intake" } });
+    await agent.askOrin({ question: "And which is oldest?", mode: "fast", ctx: staffCtx, conversationId: first.conversationId, page: { view: "intake" } });
+    const [a, b] = bodies;
+    // Append-only: the second request begins with every message of the first, byte for byte.
+    assert.deepEqual(b.messages.slice(0, a.messages.length), a.messages, "the earlier turn is replayed exactly as sent (context line included)");
+    assert.equal(b.messages.length, a.messages.length + 2);
+    assert.match(a.messages[1].content, /^\[Context — today:/, "the first question went out with its context line");
+    // Same conversation → same cache routing key; another conversation → another key.
+    assert.ok(a.prompt_cache_key && a.prompt_cache_key === b.prompt_cache_key);
+    await agent.askOrin({ question: "New topic", mode: "fast", ctx: staffCtx });
+    assert.notEqual(bodies[2].prompt_cache_key, a.prompt_cache_key);
+    assert.doesNotMatch(a.prompt_cache_key, new RegExp(first.conversationId), "the key is a hash, not the id");
+    // GPT is told to write digested prose; the style rule is part of the unchanging start.
+    assert.match(a.messages[0].content, /answer in plain prose/);
+    assert.equal(a.messages[0].content, b.messages[0].content);
+    // The page never gets the context line back.
+    const conv = (await call(orinApi, { action: "conversation", id: first.conversationId }, staffCredential)).payload.messages;
+    assert.ok(conv.length >= 4 && conv.every((m) => m.meta.sent === undefined));
+    // Cache reuse is reported (1500 of 2000 input tokens).
+    assert.equal((await budget.usageBreakdown()).cacheHitRate, 75);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.OPENAI_API_KEY;
+  }
+  // Every provider is asked to digest rather than dump.
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Digest the data rather than dumping it/);
+  assert.doesNotMatch(agent.ORIN_SYSTEM_PROMPT, /Use short paragraphs, bullet points and small tables where they help/);
+
+  // The history window moves in steps of 8, so its start stays put for several turns.
+  const conv = await store.createConversation({ deviceId: "window-test", role: "employee", title: "w" });
+  const starts = [];
+  for (let i = 1; i <= 30; i++) {
+    await store.appendMessage(conv, { role: i % 2 ? "user" : "assistant", content: "m" + i });
+    starts.push((await store.getHistoryWindow(conv))[0].content);
+  }
+  assert.equal(starts[11], "m1", "12 messages: all of them");
+  assert.equal(new Set(starts.slice(11, 19)).size, 1, "messages 12–19: the window starts at the same message");
+  assert.equal(starts[19], "m9", "message 20: it moves on by 8");
+  assert.ok((await store.getHistoryWindow(conv)).length <= 19);
+  await config.saveOrinSettings({ provider: "anthropic" });
+});
+
 await test("expanded edit tools respect their catalog levels and require a user request", async () => {
   await reset();
   const { CHANGE_TOOLS } = await import("../lib/orin/change-tools.js");

@@ -468,3 +468,13 @@ Tool calls recheck role, settings and device access. New edits also require an e
 - **OpenAI model choice:** with OpenAI selected in Sorin settings, the owner picks the model for Fast and for Advanced from `OPENAI_MODEL_CHOICES` (`lib/orin/config.js`): GPT-5 nano, GPT-5 mini and GPT-6 Luna (`gpt-6-luna`, OpenAI's most affordable GPT-6 model — US$0.10 in / US$0.50 out / US$0.01 cached per million tokens). Defaults stay GPT-5 nano / mini; an unknown model id is refused. Every OpenAI model counts toward the one cumulative US$5 OpenAI cutoff.
 - **Reasoning per model:** GPT-6 models only accept tools on Chat Completions with `reasoning_effort: "none"`, so Luna is sent with "none"; GPT-5 models keep "low" (`openAiReasoning()`).
 - **Suggested questions:** the empty chat shows up to five. When Sorin is opened from a page (Repairs, Appointments, Leads, Parts orders, Inventory, Customer Intelligence, Reminders, Invoices, and for the owner Accounting, Pending expenses, Dashboard, Targets) its own questions come first; from a repair: summarise it, next step, draft a message to the customer. The rest depend on the role and the time of day in Port of Spain (morning: what's on today; later: how the day went, what's left).
+
+## Answer style and prompt caching
+
+- **Digested answers:** every provider is told to write like a business advisor — the answer first in a sentence or two, then short connected paragraphs; bullets only when several separate items must be acted on; tables only to compare figures; no headings in short answers. GPT models get an extra formatting rule (`OPENAI_STYLE` in `lib/orin/providers/openai.js`) because they lean on bullets, headings and bold labels.
+- **Prompt caching (the techniques coding agents like Cursor rely on):** providers reuse the unchanged start of a request at a fraction of the price, so Sorin keeps each request an exact extension of the previous one:
+  - the system prompt and tool list come first and never change within a session (time, page and permissions go in the user turn);
+  - earlier turns are replayed exactly as they were sent — a user turn keeps the context line it went out with (`meta.sent`, never returned to the page);
+  - the window of past messages moves in steps of 8 (`getHistoryWindow`), not one message per turn, so its start stays the same for several turns;
+  - OpenAI requests carry a `prompt_cache_key` per conversation (a hash), so follow-ups reach the cache that holds the earlier turns. Claude uses automatic `cache_control`; Gemini caches implicitly.
+- The usage panel in Sorin settings shows the month's cache reuse ("Reused from the AI's prompt cache").
