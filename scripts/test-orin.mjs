@@ -1991,4 +1991,36 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   setGmailFetch(null); gemini.setGeminiFetch(null);
 });
 
+await test("find expenses: several names at once, the linked repair's customer and device, and only linked ones", async () => {
+  const { addExpense } = await import("../lib/expenses.js");
+  const o = { ...ownerCtx, hidden: [], perms: {} };
+  const rep = await addRepair({ customerName: "Daren Findtest (test)", device: "Google Pixel 6", issues: "Screen", repairCost: "600" });
+  const day = new Date().toISOString().slice(0, 10);
+  const made = [];
+  for (const [vendor, amount, repairId] of [["Ingram Findtest", 400, rep.id], ["Repair Guys Findtest", 300, ""], ["Sandra Findtest", 200, rep.id], ["Ainsley Findtest", 800, ""], ["Other Vendor Findtest", 50, ""]]) {
+    made.push((await addExpense({ date: day, category: "Other", vendor, amount, notes: "Parts/expense", repairId })).id || "");
+  }
+  const find = async (input) => JSON.parse((await runTool("find_expenses", input, o)).content);
+  const vendors = (r) => r.expenses.map((e) => e.vendor).filter((v) => /Findtest/.test(v)).sort();
+  const four = ["Ainsley Findtest", "Ingram Findtest", "Repair Guys Findtest", "Sandra Findtest"];
+  // The screenshot: a list of names — any of them matches, not all at once.
+  assert.deepEqual(vendors(await find({ query: "ingram, repair guys, sandra and ainsley" })), four);
+  assert.deepEqual(vendors(await find({ query: "go to expense tab and check for them its the one for ingram, repair guys, sandra and ainsley" })), four);
+  // A run-on list without commas still finds each one.
+  assert.deepEqual(vendors(await find({ query: "ingram repair guys sandra ainsley" })).filter((v) => four.includes(v)), four);
+  // One name still means all its words.
+  assert.deepEqual(vendors(await find({ query: "repair guys" })), ["Repair Guys Findtest"]);
+  // The linked repair's customer and device are searchable, and its label is returned.
+  const byCustomer = await find({ query: "daren findtest" });
+  assert.deepEqual(vendors(byCustomer), ["Ingram Findtest", "Sandra Findtest"]);
+  assert.match(byCustomer.expenses[0].repair, /Google Pixel 6 · Daren Findtest/);
+  // Only linked ones / one repair's.
+  const linked = vendors(await find({ linkedToRepair: true }));
+  assert.ok(linked.includes("Ingram Findtest") && linked.includes("Sandra Findtest") && !linked.includes("Ainsley Findtest"));
+  assert.deepEqual(vendors(await find({ repairId: "#" + rep.id })), ["Ingram Findtest", "Sandra Findtest"]);
+  assert.equal((await find({ query: "nothing-like-this-zzz" })).found, 0);
+  await db.query("DELETE FROM expenses WHERE vendor LIKE '%Findtest'");
+  await db.query("DELETE FROM tickets WHERE id = $1", [rep.id]);
+});
+
 console.log(`All ${passed} Sorin tests passed`);
