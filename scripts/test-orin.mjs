@@ -1487,6 +1487,77 @@ await test("price, sales status and bank drafts require a current owner confirma
   assert.equal((await listBankTransactions()).length, before + 1);
 });
 
+await test("Prices tab: Sorin merges the sheet, disambiguates screen options, and invoices the verified rate", async () => {
+  await reset();
+  const { listInvoices } = await import("../lib/invoices.js");
+  const { savePriceModels } = await import("../lib/prices.js");
+  const originalFetch = globalThis.fetch;
+  const override = (value) => savePriceModels({ models: [{ name: "iPhone 14", entries: [
+    { type: "OLED Screen", value }, { type: "Battery", value: "" },
+  ] }] });
+  const owner = { ...ownerCtx, hidden: [], invoiceIntent: true, perms: { createInvoice: "owner" } };
+  globalThis.fetch = async (url) => {
+    assert.equal(new URL(url).hostname, "docs.google.com");
+    const gid = new URL(url).searchParams.get("gid");
+    if (gid !== "0") return new Response("Model,Screen\nTest other device,100\n");
+    return new Response([
+      "Model,Incell Screen,OLED Screen,Battery,Original Screen",
+      'iPhone 14,800,"1,200",550,1400–1600',
+      "iPhone 14 Plus,800,1400,600,",
+      "iPhone 14 Pro,900,1500,650,",
+    ].join("\n"));
+  };
+  try {
+    await override("1250");
+    const found = await runTool("price_lookup", { model: "iPhone 14 screen prices" }, staffCtx);
+    assert.equal(found.isError, false, found.content);
+    assert.deepEqual(JSON.parse(found.content).matches, [{ model: "iPhone 14", brand: "iPhone", prices: [
+      { type: "Incell Screen", value: "800" }, { type: "OLED Screen", value: "1250" },
+      { type: "Original Screen", value: "1400–1600" },
+    ] }]);
+    const battery = await runTool("price_lookup", { model: "iPhone 14", repair: "battery" }, staffCtx);
+    assert.deepEqual(JSON.parse(battery.content).matches, []);
+    const pro = await runTool("price_lookup", { model: "iPhone 14 Pro", repair: "screen" }, staffCtx);
+    assert.deepEqual(JSON.parse(pro.content).matches.map((row) => row.model), ["iPhone 14 Pro"]);
+
+    const catalogItems = [{ model: "iPhone 14", repairType: "OLED Screen" }];
+    const input = { billTo: { name: "Catalogue Invoice (test)" }, catalogItems };
+    assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "Original Screen" }] }, owner)).content, /no single amount/);
+    assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "screen" }] }, owner)).content, /no single amount/);
+    assert.match((await runTool("draft_invoice", input, { ...staffCtx, invoiceIntent: true })).content, /Not permitted/);
+
+    const before = (await listInvoices()).length;
+    script = [
+      { tools: [{ name: "price_lookup", input: { model: "iPhone 14", repair: "OLED screen" } }] },
+      { tools: [{ name: "draft_invoice", input }] },
+      { text: "The invoice is ready for your review." },
+    ];
+    const events = [];
+    const result = await agent.askOrin({
+      question: "Check the iPhone 14 OLED screen price and create an invoice for Catalogue Invoice.",
+      ctx: ownerCtx, emit: (event) => events.push(event),
+    });
+    assert.deepEqual(result.toolsUsed, ["price_lookup", "draft_invoice"]);
+    const draft = events.find((event) => event.type === "changeDraft")?.draft;
+    assert.match(draft.lines.join("\n"), /iPhone 14 – OLED Screen · TT\$1,250\.00/);
+    assert.equal((await listInvoices()).length, before);
+
+    // Confirmation uses the signed amount shown on the card even if the catalog changes.
+    await override("1350");
+    const confirmed = await call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+    assert.equal(confirmed.payload.ok, true, confirmed.payload.error);
+    assert.equal(confirmed.payload.record.total, 1250);
+
+    globalThis.fetch = async () => new Response("", { status: 503 });
+    const unavailable = await runTool("price_lookup", { model: "iPhone 14", repair: "screen" }, staffCtx);
+    assert.equal(unavailable.isError, true);
+    assert.match(unavailable.content, /Prices tab is unavailable/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.exec("DELETE FROM price_entries WHERE model_id = 'PM:iphone 14'; DELETE FROM price_models WHERE id = 'PM:iphone 14'; DELETE FROM custom_invoices WHERE customer_name = 'Catalogue Invoice (test)'");
+  }
+});
+
 await test("invoices: Sorin drafts one, the owner confirms it, and it's created once", async () => {
   const { addTicket } = await import("../lib/tickets.js");
   const { getInvoiceForTicket, listInvoices } = await import("../lib/invoices.js");
