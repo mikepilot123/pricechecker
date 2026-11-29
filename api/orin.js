@@ -1,3 +1,4 @@
+import { getInvoiceById } from "../lib/invoices.js";
 import { confirmMoneyChange } from "../lib/orin/change-tools.js";
 import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 // Sorin — the business assistant (lib/orin/). Separate from api/intake.js so
@@ -164,6 +165,12 @@ export default async function handler(req, res) {
       const result = await saveNoteFromChat({ repair: body.repair, note: body.note });
       if (result.error) return res.status(200).json({ ok: false, error: result.error });
       return res.status(200).json({ ok: true, ...result });
+    }
+    if (action === "getInvoiceForChat") {
+      if (ownerOnly()) return;
+      if (hidden.includes("invoiceFigures") || !may(settings.permissions, "createInvoice", role)) return res.status(403).json({ ok: false, error: "Invoice review is not permitted on this device." });
+      const invoice = await getInvoiceById(String(body.id || ""));
+      return res.status(200).json({ ok: true, invoice, canEmail: may(settings.permissions, "emailInvoice", role) });
     }
     if (action === "saveMoneyChange") {
       if (ownerOnly()) return;
