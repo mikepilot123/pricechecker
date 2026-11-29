@@ -1229,6 +1229,62 @@ await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatib
   await config.saveOrinSettings({ provider: "anthropic", openaiModels: { fast: "gpt-5-nano", advanced: "gpt-5-mini" } });
 });
 
+await test("suggestions: live, from the records — the day's work for staff, money and decisions for the owner", async () => {
+  await reset();
+  const { liveSuggestions } = await import("../lib/orin/suggestions.js");
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Port_of_Spain" }).format(new Date());
+  // One of each situation.
+  const ready = await addRepair({ customerName: "Ready Fake (test)", device: "Galaxy S21", issues: "Battery", repairCost: "300" });
+  await db.query("UPDATE tickets SET status = 'Repaired', updated_at = now() - interval '9 days' WHERE id = $1", [ready.id]);
+  const late = await addRepair({ customerName: "Late Fake (test)", device: "iPad 9", issues: "Screen Cracked / Broken", repairCost: "700" });
+  await db.query("UPDATE tickets SET status = 'In Progress', repair_due_date = (now() - interval '3 days')::date WHERE id = $1", [late.id]);
+  const parts = await addRepair({ customerName: "Parts Fake (test)", device: "Pixel 6", issues: "Charging Port", repairCost: "250" });
+  await db.query("UPDATE tickets SET status = 'Part to be Ordered' WHERE id = $1", [parts.id]);
+  const owes = await addRepair({ customerName: "Owes Fake (test)", device: "iPhone 11", issues: "Battery", repairCost: "400" });
+  await db.query("UPDATE tickets SET status = 'Picked Up', picked_up_at = now(), amount_paid = 100, parts_check = 'none' WHERE id = $1", [owes.id]);
+  await db.query("INSERT INTO appointments (id, client, date, time, status) VALUES ('ASUGG1', 'Appt Fake (test)', $1, '10:00', 'scheduled')", [today]);
+  await db.query("INSERT INTO reminders (id, title, due_at, done) VALUES ('RSUGG1', 'Overdue (test)', now() - interval '1 day', false)");
+  await db.query("INSERT INTO ci_items (kind, type, dedupe_key, title, status) VALUES ('followup', 'unanswered', 'sugg-test-1', 'x', 'open')");
+  await db.query("INSERT INTO ci_items (kind, type, dedupe_key, title, status, quoted_amount) VALUES ('opportunity', 'quote', 'sugg-test-2', 'y', 'open', 875)");
+
+  const keys = (list) => list.map((x) => x.key);
+  const staff = await liveSuggestions({ ...staffCtx, ciAllowed: true }, { limit: 20 });
+  const owner = await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true }, { limit: 20 });
+  // Staff: the day's work, never money.
+  for (const k of ["readyWeek", "overdue", "toOrder", "appts", "reminders", "unanswered"]) assert.ok(keys(staff).includes(k), "staff: " + k);
+  for (const k of ["owing", "readyMoney", "noCost", "quotes", "lateParts"]) assert.ok(!keys(staff).includes(k), "staff never get " + k);
+  assert.ok(staff.every((x) => !/TT\$|profit|owe/i.test(x.text + x.question)), "no money in staff suggestions");
+  // One repair ready over a week: named, as an action.
+  assert.match(staff.find((x) => x.key === "readyWeek").text, /Ready Fake \(test\)'s Galaxy S21 has been ready over a week — remind them\?/);
+  // Owner: money and decisions first.
+  for (const k of ["owing", "readyMoney", "quotes"]) assert.ok(keys(owner).includes(k), "owner: " + k);
+  assert.ok(!keys(owner).includes("readyWeek") && !keys(owner).includes("appts"));
+  assert.equal(owner[0].key, "owing", "most pressing first");
+  assert.match(owner.find((x) => x.key === "quotes").text, /went quiet after a TT\$875 quote/);
+  // Hidden sections and Customer Intelligence access are respected.
+  const restricted = await liveSuggestions({ ...ownerCtx, hidden: ["invoiceFigures", "accounting", "partsOrders"], ciAllowed: false }, { limit: 20 });
+  for (const k of ["owing", "readyMoney", "noCost", "quotes", "unanswered", "lateParts"]) assert.ok(!keys(restricted).includes(k), "restricted: " + k);
+  assert.ok((await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true })).length <= 4, "default limit");
+
+  // The endpoint: different for owner and staff; nothing when Sorin is off.
+  const viaStaff = (await call(orinApi, { action: "suggestions" }, staffCredential)).payload.suggestions;
+  const viaOwner = (await call(orinApi, { action: "suggestions", ownerPin: "9876" }, ownerCredential)).payload.suggestions;
+  assert.ok(viaStaff.length && viaOwner.length);
+  assert.notDeepEqual(keys(viaStaff), keys(viaOwner));
+  assert.ok(viaStaff.every((x) => x.question && x.text));
+  await config.saveOrinSettings({ enabled: false });
+  assert.deepEqual((await call(orinApi, { action: "suggestions" }, staffCredential)).payload.suggestions, []);
+  await config.saveOrinSettings({ enabled: true });
+
+  // Next steps after an answer: asked for in the prompt, staff never offered money, not in voice.
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Next: <step> \| <step> \| <step>/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /for a staff member never offer money/);
+  assert.match(agent.preamble(staffCtx, { view: "intake", voice: true }), /Don't add a 'Next:' line/);
+
+  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[ready.id, late.id, parts.id, owes.id]]);
+  await db.exec("DELETE FROM appointments WHERE id = 'ASUGG1'; DELETE FROM reminders WHERE id = 'RSUGG1'; DELETE FROM ci_items WHERE dedupe_key LIKE 'sugg-test-%';");
+});
+
 await test("expanded edit tools respect their catalog levels and require a user request", async () => {
   await reset();
   const { CHANGE_TOOLS } = await import("../lib/orin/change-tools.js");

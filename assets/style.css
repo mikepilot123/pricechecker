@@ -9762,3 +9762,12 @@ body.orin-vm-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .sorin-bot-all, .sorin-bot-cursor, .sorin-bot-eye, .sorin-bot-arm-r, .sorin-bot-top, .sorin-bot-shadow, .orin-fab .sorin-bot { animation: none !important; }
 }
+
+/* Sorin: "Needs doing" suggestions from live records, and next steps under an answer */
+.orin-live { width: 100%; max-width: 560px; margin: 4px auto 2px; text-align: left; }
+.orin-live-title { margin: 0 0 6px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--orin, #5b3fd9); }
+.orin-chip-live { display: inline-flex; align-items: center; gap: 8px; text-align: left; border-color: color-mix(in srgb, var(--orin, #5b3fd9) 35%, var(--border)); background: color-mix(in srgb, var(--orin, #5b3fd9) 6%, var(--card)); }
+.orin-live-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18); }
+.orin-next { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.orin-chip-next { font-size: 0.86rem; padding: 6px 12px; }
+.orin-chip-next::before { content: "→ "; color: var(--orin, #5b3fd9); font-weight: 700; }

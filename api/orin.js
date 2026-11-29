@@ -20,6 +20,7 @@ import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../
 import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 import { saveNoteFromChat } from "../lib/orin/notes.js";
+import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
 
@@ -82,6 +83,17 @@ export default async function handler(req, res) {
     }
 
     const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);
+    // Opening suggestions from live records (no AI call): staff get the day's
+    // work, the owner money and decisions. Empty when Sorin is off.
+    if (action === "suggestions") {
+      if (switchedOff) return res.status(200).json({ ok: true, suggestions: [] });
+      try {
+        return res.status(200).json({ ok: true, suggestions: await liveSuggestions(ctx, { limit: 4 }) });
+      } catch (err) {
+        console.warn("Sorin suggestions failed:", err?.message || err);
+        return res.status(200).json({ ok: true, suggestions: [] });
+      }
+    }
     if (action === "status") {
       const budget = await budgetStatus(settings);
       purgeOldConversations(settings.retentionDays).catch(() => {});

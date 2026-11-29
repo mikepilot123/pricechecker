@@ -107,6 +107,24 @@
       .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
       .replace(/\b([Rr]epair) #([A-Z0-9]{6,20})\b/g, '<a href="#" class="orin-repair-link" data-repair="$2">$1 #$2</a>');
   }
+  // Sorin ends an answer with "Next: a | b | c" — next steps the person can ask
+  // for. That line becomes buttons under the answer instead of text. A line
+  // still streaming in ("Nex…") is hidden too, so it never flashes.
+  const NEXT_LINE = /\n[ \t]*\**[ \t]*Next:\**[ \t]*([^\n]*)\s*$/i;
+  function splitNext(src) {
+    const text = String(src || "");
+    const m = text.match(NEXT_LINE);
+    if (m) {
+      const next = m[1].split("|").map((x) => x.replace(/^[\s*•-]+|[\s*]+$/g, "").trim()).filter((x) => x.length > 2 && x.length < 90).slice(0, 3);
+      return { body: text.slice(0, m.index).trimEnd(), next };
+    }
+    const partial = text.match(/\n[ \t]*\**[ \t]*N(?:e(?:x(?:t)?)?)?$/i);
+    return { body: partial ? text.slice(0, partial.index) : text, next: [] };
+  }
+  function nextChipsHtml(next) {
+    return next.length ? `<div class="orin-next" aria-label="Suggested next steps">${next.map((q) => `<button type="button" class="orin-chip orin-chip-next" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : "";
+  }
+
   function renderMarkdown(src) {
     const lines = esc(src).split("\n");
     const out = [];
@@ -280,8 +298,28 @@
         <p>${role === "owner"
           ? "Ask about performance, profit, cash, customers, stock or what to do next. I'll show my working and the period I looked at."
           : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on owner mode."}</p>
-        <div class="orin-suggestions">${suggestionsFor(role).map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
+        <div class="orin-live" id="orinLive" hidden></div>
+        <div class="orin-suggestions" id="orinStaticChips">${suggestionsFor(role).map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
       </div>`;
+    // About one repair: keep to that repair. Otherwise, add what needs doing now.
+    if (!pageContext?.repairId) loadLiveSuggestions(role);
+  }
+
+  // "Needs attention": suggestions from live records (no AI call — the server
+  // counts them). Owner and staff get different ones. The page / time-of-day
+  // questions stay underneath, trimmed so there are never more than six chips.
+  let liveRequest = 0;
+  async function loadLiveSuggestions(role) {
+    const mine = ++liveRequest;
+    let list = [];
+    try { list = (await post({ action: "suggestions" })).suggestions || []; } catch (_) { return; }
+    const box = $("orinLive");
+    if (mine !== liveRequest || !box || !list.length || (status?.role === "owner" ? "owner" : "employee") !== role) return;
+    box.innerHTML = `<p class="orin-live-title">${role === "owner" ? "Needs your attention" : "Needs doing"}</p>
+      <div class="orin-suggestions">${list.map((s) => `<button type="button" class="orin-chip orin-chip-live" data-suggest="${esc(s.question)}" title="${esc(s.question)}"><span class="orin-live-dot" aria-hidden="true"></span>${esc(s.text)}</button>`).join("")}</div>`;
+    box.hidden = false;
+    const chips = [...($("orinStaticChips")?.children || [])];
+    chips.slice(Math.max(2, 6 - list.length)).forEach((c) => c.remove());
   }
 
   function addMessage(role, html, extraClass = "") {
@@ -346,7 +384,7 @@
     let renderQueued = false;
     const paint = () => {
       renderQueued = false;
-      body.innerHTML = renderMarkdown(raw);
+      body.innerHTML = renderMarkdown(splitNext(raw).body);
       const thread = $("orinThread");
       if (thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140) thread.scrollTop = thread.scrollHeight;
     };
@@ -386,13 +424,17 @@
       }
       paint();
       answerEl.querySelector(".orin-working")?.remove();
+      const { body: answerText, next } = splitNext(raw);
       answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
-      answerEl.dataset.raw = raw;
+      // Only the newest answer offers next steps.
+      $("orinThread").querySelectorAll(".orin-next").forEach((el) => el.remove());
+      answerEl.insertAdjacentHTML("beforeend", nextChipsHtml(next));
+      answerEl.dataset.raw = answerText;
       for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
-      if (!spoken && speakAll && raw.trim()) speak(raw, answerEl.querySelector("[data-speak]"));
+      if (!spoken && speakAll && answerText.trim()) speak(answerText, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) { status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted }; renderBanner(); }
       loadConversations();
-      return { raw, error: "" };
+      return { raw: answerText, error: "" };
     } catch (err) {
       answerEl.querySelector(".orin-working")?.remove();
       if (err.name === "AbortError") {
@@ -1367,10 +1409,15 @@
       for (const m of messages) {
         if (m.role === "user") addMessage("user", `<p>${esc(m.content).replace(/\n/g, "<br>")}</p>`);
         else {
-          const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(m.content)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, costUsd: m.costUsd })}`);
-          el.dataset.raw = m.content;
+          const { body: past, next } = splitNext(m.content);
+          const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(past)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, costUsd: m.costUsd })}`);
+          el.dataset.raw = past;
+          el.dataset.next = JSON.stringify(next);
         }
       }
+      // A reopened conversation offers the last answer's next steps again.
+      const last = [...$("orinThread").querySelectorAll(".orin-msg-assistant")].pop();
+      if (last?.dataset.next) last.insertAdjacentHTML("beforeend", nextChipsHtml(JSON.parse(last.dataset.next)));
       loadConversations();
       closeHistoryOnPhone();
     } catch (err) { window.RPC_TOAST?.("Couldn't open it: " + err.message); }
