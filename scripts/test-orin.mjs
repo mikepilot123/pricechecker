@@ -1521,4 +1521,131 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   await db.query("DELETE FROM tickets WHERE id = $1", [ticket.id]);
 });
 
+await test("Intelligence requires signed owner access and honors device visibility", async () => {
+  for (const action of ["intelligenceStatus", "intelligenceSettings", "intelligenceRun", "intelligenceFinding"]) {
+    assert.equal((await call(orinApi, { action }, staffCredential)).status, 403);
+    assert.equal((await call(orinApi, { action, ownerPin: "9876" }, staffCredential)).status, 403);
+    assert.equal((await call(orinApi, { action, ownerPin: "9876" })).status, 403);
+  }
+  const owner = await call(orinApi, { action: "intelligenceStatus", ownerPin: "9876" }, ownerCredential);
+  assert.equal(owner.status, 200, owner.payload.error);
+  assert.equal(owner.payload.snapshot, null);
+  assert.equal((await runTool("sales_forecast", {}, staffCtx)).isError, true);
+  assert.equal((await runTool("sales_forecast", {}, { ...ownerCtx, hidden: ["partsOrders"] })).isError, true);
+  assert.equal(config.normalizeOrinSettings({ monthlyBudgetUsd: 100 }).monthlyBudgetUsd, 20);
+});
+
+await test("Intelligence runs deterministically when spend is zero, with evidence, deduplication and outcomes", async () => {
+  await config.saveOrinSettings({ monthlyBudgetUsd: 0 });
+  await db.exec(`
+    INSERT INTO tickets (id, status, created_at, updated_at, repair_due_date)
+    VALUES ('INTEL-OVERDUE', 'Diagnosing', now() - interval '10 days', now() - interval '5 days', current_date - 3);
+    INSERT INTO tickets (id, status, created_at, updated_at, picked_up_at, repair_cost, amount_paid, parts_check)
+    SELECT 'INTEL-SALES-' || n, 'Picked Up', now() - (n + 18) * interval '1 day',
+      now() - n * interval '1 day', now() - n * interval '1 day', 450, 450, 'none'
+      FROM generate_series(2, 28) AS n;
+    INSERT INTO leads (id, status, quoted_amount, follow_up_date, device, issue, created_at)
+    SELECT 'INTEL-LEAD-' || n, 'Quoted', 500, current_date - 2, 'Pixel', 'Charging port', now() - interval '7 days'
+      FROM generate_series(1, 5) AS n;
+    INSERT INTO expenses (id, category, vendor, amount, date)
+    VALUES ('INTEL-EXP-A', 'Tools', 'Test vendor', 9531, current_date - 1),
+           ('INTEL-EXP-B', 'Tools', 'Test vendor', 9531, current_date - 1);
+    INSERT INTO inventory_movements (ticket_id, inventory_item_key, delta)
+    VALUES ('INTEL-OVERDUE', 'batteries|pixel 7|', -12);
+    INSERT INTO parts_orders (id, batch_id, part, inventory_item_key, quantity)
+    VALUES ('INTEL-PART', 'INTEL-ORDER', 'Pixel battery', 'batteries|pixel 7|', 1);
+  `);
+  const { runIntelligence } = await import("../lib/orin/intelligence.js");
+  const owner = (action, fields = {}) => call(orinApi, { action, ownerPin: "9876", ...fields }, ownerCredential);
+  const changed = await owner("intelligenceSettings", { settings: { monthlySalesTarget: 999999, inventory: true, watches: [
+    { title: "Forecast below target", metric: "monthlySales", direction: "below", threshold: 999999 },
+  ] } });
+  assert.equal(changed.payload.settings.inventory, true);
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("Inventory unavailable"); };
+  try {
+    const badCron = { method: "GET", url: "/api/orin?job=intelligence", headers: {} };
+    let status;
+    await orinApi(badCron, { setHeader() {}, status(code) { status = code; return this; }, json() {} });
+    assert.equal(status, 403);
+    const dayStart = Date.now();
+    const started = await runIntelligence({ now: new Date(dayStart), manual: true });
+    assert.ok(started.findings >= 8);
+    let { payload } = await owner("intelligenceStatus");
+    assert.equal(payload.snapshot.forecast.reliable, true);
+    assert.ok(payload.snapshot.forecast.day.expected > 0);
+    assert.ok(payload.snapshot.forecast.month.conservative <= payload.snapshot.forecast.month.expected);
+    assert.ok(payload.snapshot.forecast.month.optimistic >= payload.snapshot.forecast.month.expected);
+    assert.ok(payload.snapshot.forecast.grossProfitEstimate > 0);
+    assert.ok(payload.snapshot.inventory.error);
+    assert.ok(payload.snapshot.forecast.pipeline.quotedValue >= 2500);
+    assert.equal(payload.snapshot.forecast.pipeline.estimatedValue, null);
+    assert.equal(payload.budget.limitUsd, 0);
+    assert.equal(payload.budget.usedUsd, 0);
+    assert.ok(payload.findings.some((row) => row.detail.rule === "demand" && row.detail.evidence.length === 5));
+    assert.ok(payload.findings.some((row) => row.detail.rule === "watch"));
+    assert.ok(payload.findings.some((row) => row.detail.rule === "expense-match" && row.detail.evidence.length === 2));
+    const key = "overdue:INTEL-OVERDUE";
+    const first = payload.findings.find((row) => row.key === key);
+    assert.deepEqual(first.detail.evidence, [{ id: "INTEL-OVERDUE", table: "Repair" }]);
+    assert.equal((await owner("intelligenceFinding", { key, do: "save" })).status, 200);
+    assert.equal((await owner("intelligenceFinding", { key, do: "accepted" })).status, 200);
+    globalThis.fetch = async () => new Response("BATTERIES\nDevice,Quantity\nPixel 7,1\n");
+    await runIntelligence({ now: new Date(dayStart + 1000), manual: true });
+    const inventory = (await owner("intelligenceStatus")).payload.snapshot.inventory;
+    assert.deepEqual(inventory.items.map(({ onHand, incoming, used, reorderPoint, quantity }) =>
+      ({ onHand, incoming, used, reorderPoint, quantity })), [{ onHand: 1, incoming: 1, used: 12, reorderPoint: 5, quantity: 3 }]);
+    const saved = (await owner("intelligenceStatus", { filter: "saved" })).payload.findings.filter((row) => row.key === key);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].disposition, "accepted");
+    assert.deepEqual(saved[0].detected_at, first.detected_at);
+    await db.exec("UPDATE tickets SET status = 'Cancelled' WHERE id = 'INTEL-OVERDUE'");
+    await runIntelligence({ now: new Date(dayStart + 2000), manual: true });
+    payload = (await owner("intelligenceStatus", { filter: "history" })).payload;
+    assert.ok(payload.findings.find((row) => row.key === key).resolved_at);
+    assert.equal(payload.performance.accepted_resolved, 1);
+    assert.equal((await runIntelligence({ now: new Date(dayStart + 3000) })).skipped, "already run");
+    assert.equal((await runTool("sales_forecast", {}, ownerCtx)).isError, false);
+  } finally {
+    globalThis.fetch = oldFetch;
+    await config.saveOrinSettings({ monthlyBudgetUsd: 20 });
+  }
+});
+
+await test("A failed intelligence run preserves the previous snapshot and succeeds on retry", async () => {
+  const { runIntelligence } = await import("../lib/orin/intelligence.js");
+  const owner = (action, fields = {}) => call(orinApi, { action, ownerPin: "9876", ...fields }, ownerCredential);
+  await owner("intelligenceSettings", { settings: { inventory: false } });
+  const { payload: before } = await owner("intelligenceStatus");
+  const beforeCounts = (await db.query("SELECT (SELECT COUNT(*)::int FROM tickets) AS repairs, (SELECT COUNT(*)::int FROM expenses) AS expenses")).rows;
+  const retryTime = new Date(Date.parse(before.snapshot.generatedAt) + 1000);
+  await db.exec("ALTER TABLE leads RENAME TO intelligence_test_missing_leads");
+  try {
+    await assert.rejects(runIntelligence({ now: retryTime, manual: true }), /leads/);
+    const { payload: failed } = await owner("intelligenceStatus");
+    assert.equal(failed.snapshot.generatedAt, before.snapshot.generatedAt);
+  } finally {
+    await db.exec("ALTER TABLE intelligence_test_missing_leads RENAME TO leads");
+  }
+  const retried = await runIntelligence({ now: retryTime, manual: true });
+  assert.equal(retried.generatedAt, retryTime.toISOString());
+  const afterCounts = (await db.query("SELECT (SELECT COUNT(*)::int FROM tickets) AS repairs, (SELECT COUNT(*)::int FROM expenses) AS expenses")).rows;
+  assert.deepEqual(afterCounts, beforeCounts);
+});
+
+await test("Intelligence storage rejects unscoped access at the database", async () => {
+  await db.exec("CREATE ROLE intelligence_policy_test; GRANT SELECT ON orin_intelligence_state TO intelligence_policy_test");
+  const unscoped = await db.transaction(async (tx) => {
+    await tx.query("SET LOCAL ROLE intelligence_policy_test");
+    return tx.query("SELECT key FROM orin_intelligence_state");
+  });
+  assert.equal(unscoped.rows.length, 0);
+  const scoped = await db.transaction(async (tx) => {
+    await tx.query("SET LOCAL ROLE intelligence_policy_test");
+    await tx.query("SELECT set_config('app.orin_intelligence_access', 'authorized', true)");
+    return tx.query("SELECT key FROM orin_intelligence_state");
+  });
+  assert.ok(scoped.rows.some((row) => row.key === "snapshot"));
+});
+
 console.log(`All ${passed} Sorin tests passed`);

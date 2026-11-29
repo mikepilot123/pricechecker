@@ -1,3 +1,5 @@
+import { timingSafeEqual } from "node:crypto";
+import { actOnFinding, intelligenceAllowed, readIntelligence, runIntelligence, saveIntelligenceSettings, unreadIntelligenceCount } from "../lib/orin/intelligence.js";
 import { confirmMoneyChange } from "../lib/orin/change-tools.js";
 import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 // Sorin — the business assistant (lib/orin/). Separate from api/intake.js so
@@ -36,6 +38,23 @@ function readBody(req) {
 
 export default async function handler(req, res) {
   applyCors(req, res);
+  res.setHeader("Cache-Control", "private, no-store");
+  if (req.method === "GET" && (req.query?.job || new URL(req.url || "/", "http://localhost").searchParams.get("job")) === "intelligence") {
+    const expected = process.env.CRON_SECRET ? Buffer.from("Bearer " + process.env.CRON_SECRET) : null;
+    const supplied = Buffer.from(String(req.headers.authorization || ""));
+    if (!expected || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      return res.status(403).json({ ok: false });
+    }
+    if (isReadOnlyDeployment() || orinDisabledByEnvironment()) return res.status(200).json({ ok: true, skipped: true });
+    try {
+      await ensureSchema();
+      await runIntelligence();
+      return res.status(200).json({ ok: true });
+    } catch (err) {
+      console.error("Sorin intelligence scheduled run failed:", err?.message || err);
+      return res.status(500).json({ ok: false });
+    }
+  }
   if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "POST only" });
   // Previews never reach production data through Sorin.
@@ -64,6 +83,32 @@ export default async function handler(req, res) {
     const ciSettings = await getCiSettings();
     const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, allowExpenses: settings.allowExpenses, perms: settings.permissions, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
+
+    if (action.startsWith("intelligence")) {
+      if (!intelligenceAllowed(ctx) || settings.disabledDevices.includes(deviceId)) {
+        return res.status(403).json({ ok: false, error: "Sorin Intelligence requires owner access on an unrestricted business device." });
+      }
+      if (action === "intelligenceStatus") {
+        return res.status(200).json({ ok: true, ...(await readIntelligence(settings, String(body.filter || ""))) });
+      }
+      if (action === "intelligenceSettings") {
+        return res.status(200).json({ ok: true, settings: await saveIntelligenceSettings(body.settings, deviceId) });
+      }
+      if (action === "intelligenceFinding") {
+        const key = await actOnFinding(body.key, body.do, deviceId);
+        if (!key) return res.status(400).json({ ok: false, error: "Finding or action unavailable." });
+        if (body.do === "investigate") {
+          if (orinDisabledByEnvironment()) return res.status(403).json({ ok: false, error: "Sorin is disabled in this environment." });
+          return res.status(200).json({ ok: true, key, ...(await runIntelligence({ manual: true })) });
+        }
+        return res.status(200).json({ ok: true, key });
+      }
+      if (action === "intelligenceRun") {
+        if (orinDisabledByEnvironment()) return res.status(403).json({ ok: false, error: "Sorin is disabled in this environment." });
+        return res.status(200).json({ ok: true, ...(await runIntelligence({ manual: true })) });
+      }
+      return res.status(400).json({ ok: false, error: "Unknown intelligence action." });
+    }
 
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
@@ -95,7 +140,11 @@ export default async function handler(req, res) {
       }
     }
     if (action === "status") {
-      const budget = await budgetStatus(settings);
+      const allowIntelligence = intelligenceAllowed(ctx) && !settings.disabledDevices.includes(deviceId);
+      const [budget, intelligenceUnread] = await Promise.all([
+        budgetStatus(settings),
+        allowIntelligence ? unreadIntelligenceCount(ctx) : undefined,
+      ]);
       purgeOldConversations(settings.retentionDays).catch(() => {});
       return res.status(200).json({
         ok: true,
@@ -104,6 +153,8 @@ export default async function handler(req, res) {
         keyName: apiKeyName(settings),
         provider: settings.provider,
         role,
+        intelligenceAllowed: allowIntelligence,
+        intelligenceUnread,
         ownerPinSet: managed,
         defaultMode: settings.defaultMode,
         advancedAvailable: (role === "owner" || settings.employeeAdvanced) && budget.advancedAllowed,

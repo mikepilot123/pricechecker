@@ -9766,3 +9766,40 @@ body.orin-vm-open { overflow: hidden; }
 .orin-next { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .orin-chip-next { font-size: 0.86rem; padding: 6px 12px; }
 .orin-chip-next::before { content: "→ "; color: var(--orin, #5b3fd9); font-weight: 700; }
+
+.sorin-intel {
+  width: min(1050px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 3vw, 2rem);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 24px 80px #0008;
+}
+.sorin-intel::backdrop { background: #0b1519b8; }
+.sorin-intel-header { display: flex; justify-content: space-between; gap: 1rem; align-items: start; }
+.sorin-intel-header h2 { margin: 0; font-size: clamp(1.45rem, 4vw, 2rem); }
+.sorin-intel-header p, .sorin-intel-meta, .sorin-intel-notice { font-size: .88rem; opacity: .8; }
+.sorin-intel nav, .sorin-intel-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.sorin-intel nav { padding-block: .75rem; border-bottom: 1px solid var(--border); }
+.sorin-intel nav [aria-pressed="true"] { outline: 1px solid var(--orin, #41b6a1); color: var(--orin, #41b6a1); }
+.sorin-intel-notice:empty { display: none; }
+.sorin-intel-content { padding-block: .75rem; }
+.sorin-intel-cards, .sorin-intel-list, .sorin-intel-form { display: grid; gap: .75rem; margin-block: .75rem; }
+.sorin-intel-cards, .sorin-intel-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.sorin-intel-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); }
+.sorin-intel-card { border: 1px solid var(--border); border-radius: 12px; padding: .85rem 1rem; min-width: 0; overflow-wrap: anywhere; }
+.sorin-intel-cards .sorin-intel-card > strong { display: block; font-size: 1.3rem; margin-top: .3rem; }
+.sorin-intel-card h3, .sorin-intel-card p { margin: 0 0 .55rem; }
+.sorin-intel-card details, .sorin-intel-card .sorin-intel-actions { margin-block: .5rem; }
+.sorin-intel label > .text-input { display: block; width: 100%; margin-block: .2rem .5rem; }
+.sorin-intel fieldset { border: 1px solid var(--border); padding: .65rem; }
+.sorin-intel-chart { height: 125px; display: flex; gap: 3px; align-items: end; margin-block: 1rem; border-bottom: 1px solid var(--border); }
+.sorin-intel-chart div { background: #75869a; min-height: 1px; height: var(--height); flex: 1; }
+.sorin-intel-chart div.expected { background: var(--orin, #41b6a1); }
+.sorin-intel-empty { margin-block: 1rem; }
+@media (max-width: 600px) {
+  .sorin-intel { width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); }
+  .sorin-intel-header { flex-wrap: wrap; }
+}

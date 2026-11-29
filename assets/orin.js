@@ -35,7 +35,7 @@
     business_summary: "Calculating the period's figures", outstanding_balances: "Totalling balances owed",
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
-    data_quality: "Checking data quality",
+    data_quality: "Checking data quality", sales_forecast: "Reading the business forecast",
     list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_invoice: "Preparing the invoice", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
   const MODEL_NAMES = { "gpt-5-nano": "GPT-5 nano", "gpt-5-mini": "GPT-5 mini", "gpt-6-luna": "GPT-6 Luna", "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
@@ -80,6 +80,7 @@
   }
 
   let status = null;
+  let intelligence;
   let conversationId = "";
   let busy = null; // AbortController while answering
   let mode = ["auto", "fast", "advanced"].includes(store.get(LS_MODE)) ? store.get(LS_MODE) : "auto";
@@ -186,6 +187,7 @@
               </div>
               <button type="button" class="ghost-btn orin-icon-btn orin-speak-btn" id="orinSpeakBtn" aria-pressed="false" hidden><svg class="icon"><use href="#i-speaker"></use></svg></button>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
+              <button type="button" class="ghost-btn" id="orinIntelligenceBtn" hidden>Intelligence</button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-history-toggle" id="orinHistoryToggle" title="Conversations" aria-label="Conversations"><svg class="icon"><use href="#i-clock"></use></svg></button>
             </div>
@@ -219,6 +221,7 @@
     setSpeakAll(speakAll);
     $("orinNew").addEventListener("click", () => { stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
     $("orinOwner").addEventListener("click", toggleOwner);
+    intelligence = window.RPC_MOUNT_SORIN_INTELLIGENCE?.($("orinIntelligenceBtn"), post, ownerPin);
     $("orinSettingsBtn").addEventListener("click", openSettings);
     $("orinHistoryToggle").addEventListener("click", () => $("orinSidebar").classList.toggle("is-open"));
     let searchTimer;
@@ -253,6 +256,8 @@
     $("orinOwner").classList.toggle("is-on", isOwner);
     $("orinOwner").title = isOwner ? "Owner mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
     $("orinSettingsBtn").hidden = !isOwner;
+    $("orinIntelligenceBtn").hidden = !status?.intelligenceAllowed;
+    if (!status?.intelligenceAllowed) intelligence?.close();
     const adv = document.querySelector('.orin-page [data-mode="advanced"]');
     if (adv) {
       adv.disabled = status ? !status.advancedAvailable : false;
@@ -1520,7 +1525,7 @@
               <p class="orin-fine">GPT-6 Luna is OpenAI's most affordable GPT-6 model. Sorin switches to Gemini when the next OpenAI call would exceed its cumulative US$5 limit (all OpenAI models together). This limit does not reset monthly.</p>
             </div>
             <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
-            <input id="orinSetBudget" class="text-input" type="number" min="0" max="1000" step="1" value="${s.monthlyBudgetUsd}" />
+            <input id="orinSetBudget" class="text-input" type="number" min="0" max="20" step="0.01" value="${s.monthlyBudgetUsd}" />
             <label class="field-label" for="orinSetMode">Default model</label>
             <div class="select-wrap"><select id="orinSetMode" class="text-input select-input">
               ${["auto", "fast", "advanced"].map((m) => `<option value="${m}" ${s.defaultMode === m ? "selected" : ""}>${m === "auto" ? "Auto (recommended)" : m === "fast" ? "Fast" : "Advanced"}</option>`).join("")}
@@ -1595,7 +1600,7 @@
     $("orinSettingsSave").onclick = async () => {
       const budget = Number($("orinSetBudget").value);
       const errEl = $("orinSettingsError");
-      if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
+      if (!Number.isFinite(budget) || budget < 0 || budget > 20) { errEl.textContent = "Enter a budget between US$0 and US$20."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
         await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
@@ -1611,6 +1616,7 @@
       status = await post({ action: "status" });
     } catch (err) {
       status = null;
+      renderOwnerButton();
       $("orinBanner").hidden = false;
       $("orinBanner").className = "orin-banner is-blocking";
       $("orinBanner").innerHTML = `<p>${esc(err.message)}</p>`;
@@ -1621,6 +1627,26 @@
     const vmVoice = document.querySelector(".orin-vm-voice");
     if (vmVoice) vmVoice.textContent = status?.voice?.engine === "gemini" ? status.voice.name + " voice" : "Device voice";
   }
+
+  async function refreshDashboardIntelligence() {
+    const button = $("dashboardIntelligence");
+    if (!button || $("view-dashboard").hidden) return;
+    button.hidden = true;
+    const pin = ownerPin();
+    if (!pin) return;
+    try {
+      const access = await post({ action: "status" });
+      button.hidden = ownerPin() !== pin || !access.intelligenceAllowed;
+      if (!button.hidden) button.textContent = "Sorin Intelligence" + (access.intelligenceUnread ? " (" + access.intelligenceUnread + " unread)" : "");
+    } catch (_) { button.hidden = true; }
+  }
+  window.addEventListener("rpc-enter-dashboard", refreshDashboardIntelligence);
+  window.addEventListener("rpc-owner-mode-change", refreshDashboardIntelligence);
+  window.addEventListener("storage", refreshDashboardIntelligence);
+  $("dashboardIntelligence")?.addEventListener("click", () => {
+    shell();
+    intelligence?.open();
+  });
 
   // ---- Entry --------------------------------------------------------------------
   window.addEventListener("rpc-enter-orin", (e) => {

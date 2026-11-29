@@ -24,6 +24,8 @@ import { refreshContact, refreshAll, listItems, updateItem, dashboard, weeklyRep
 import { summarizeContact, summarizeChanged } from "../lib/ci/ai.js";
 import { loadDemoData } from "../lib/ci/demo.js";
 import { BudgetError } from "../lib/orin/budget.js";
+import { orinDisabledByEnvironment } from "../lib/orin/config.js";
+import { runIntelligence } from "../lib/orin/intelligence.js";
 
 export const maxDuration = 60;
 
@@ -144,7 +146,13 @@ async function dailyJob(req, res) {
   if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(403).json({ ok: false });
   if (isReadOnlyDeployment()) return res.status(200).json({ ok: true, skipped: "preview" });
   await ensureSchema();
-  const report = await runDaily();
+  // The later Customer Intelligence schedule also retries a missed strategic run.
+  const [report] = await Promise.all([
+    runDaily(),
+    orinDisabledByEnvironment() ? null : runIntelligence().catch((err) => {
+      console.error("Sorin intelligence fallback failed:", err?.message || err);
+    }),
+  ]);
   return res.status(200).json({ ok: true, ...report });
 }
 
@@ -186,6 +194,7 @@ function brief(contact) {
 }
 
 async function appAction(req, res) {
+  res.setHeader("Cache-Control", "private, no-store");
   if (isReadOnlyDeployment()) return res.status(403).json({ ok: false, error: "Customer Intelligence is off on preview deployments." });
   const body = readJson(req);
   const denied = checkPin(req, body.pin);
@@ -217,8 +226,10 @@ async function appAction(req, res) {
 
     switch (action) {
       case "dashboard": {
-        const digest = (await sql`SELECT value FROM app_settings WHERE key = 'ci_digest'`)[0]?.value || null;
-        return out({ dashboard: await dashboard({ from: body.from || "", to: body.to || "", channel: CHANNELS.includes(body.channel) ? body.channel : "" }, { canSeeMoney: ctx.canSeeMoney, isOwner }), digest, dataStatus: await dataStatus() });
+        const digest = isOwner && ctx.canSeeMoney
+          ? (await sql`SELECT value FROM app_settings WHERE key = 'ci_digest'`)[0]?.value || null : null;
+        return out({ dashboard: await dashboard({ from: body.from || "", to: body.to || "", channel: CHANNELS.includes(body.channel) ? body.channel : "" }, { canSeeMoney: ctx.canSeeMoney, isOwner }),
+          digest, dataStatus: await dataStatus() });
       }
       case "items": {
         const rows = await listItems({ kind: body.kind || "", status: body.status || "active", priority: body.priority || 0, channel: CHANNELS.includes(body.channel) ? body.channel : "", search: body.search || "", from: body.from || "", to: body.to || "" });

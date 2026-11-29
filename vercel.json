@@ -3,6 +3,7 @@
     { "source": "/mcp", "destination": "/api/mcp" }
   ],
   "crons": [
-    { "path": "/api/meta?job=daily", "schedule": "17 10 * * *" }
+    { "path": "/api/meta?job=daily", "schedule": "17 10 * * *" },
+    { "path": "/api/orin?job=intelligence", "schedule": "45 9 * * *" }
   ]
 }

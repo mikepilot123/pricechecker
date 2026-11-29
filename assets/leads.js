@@ -437,6 +437,12 @@
     }
   }
 
+  window.RPC_OPEN_LEAD_BY_ID = async (id) => {
+    await loadLeads();
+    const lead = leads.find((record) => record.id === id);
+    if (lead) openLeadDetailModal(lead);
+  };
+
   function formPayload() {
     return {
       id: $("leadId")?.value || "",

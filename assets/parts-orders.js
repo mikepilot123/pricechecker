@@ -134,6 +134,11 @@
   }
   // Smart restock (restock.js) records orders itself, then refreshes this list.
   window.RPC_PARTS_ORDERS_RELOAD = loadPartsOrders;
+  window.RPC_OPEN_PARTS_ORDER_BY_ID = async (id) => {
+    if (!PARTS_ORDERS.some((part) => part.id === id)) await loadPartsOrders();
+    const part = PARTS_ORDERS.find((record) => record.id === id);
+    if (part) openPartsOrderForm(part);
+  };
 
   // Shipments that were already sitting at "Pending collection" before this
   // syncing existed (or created some other way that skipped it) never got
