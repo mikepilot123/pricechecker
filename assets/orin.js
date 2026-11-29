@@ -1747,53 +1747,20 @@
 
 
   // ---- Sorin's mascot (the shortcut) -----------------------------------------------
-  // A small pixel-art Sorin: cloud head with a terminal screen for a face, drawn
-  // as SVG squares so it stays crisp at any size. Parts are grouped so CSS can
-  // animate them (bob, blinking cursor, blinking eye, waving arm, dangling legs).
-  const BOT_ROWS = [
-    "......KKKK...KKK....",
-    "....KKLLLLK.KLLBK...",
-    "..KKLLBBBBBKLBBBBK..",
-    ".KLLBBBBBBBBBBBBBBK.",
-    "KLBBBBBBBBBBBBBBBBBK",
-    "KBBSSSSSSSSSSSSSSBBK",
-    "KBSSSSSSSSSSSSSSSSBK",
-    "KBSSCCSSSSSSSSSSSSBK",
-    "KBSSSCCSSSSSSSSSSSBK",
-    "KBSSCCSSSSSCCCSSSSBK",
-    "KBBSSSSSSSSSSSSSSBBK",
-    "KDBBBBBBBBBBBBBBBBDK",
-    ".KDDBBBBBBBBBBBBDDK.",
-    "..KKKKKBBBBBBKKKKK..",
-    "....KLBBBBBBBBBK....",
-    "..KKBBWBBBBBBBBBKK..",
-    ".KBKBBBWBWWWBBBBKBK.",
-    ".KBKBBWBBBBBBBBBKBK.",
-    ".KKKDBBBBBBBBBBDKKK.",
-    "....KDDBBKKBBDDK....",
-    ".....KBBK..KBBK.....",
-    ".....KKKK..KKKK.....",
-  ];
-  const BOT_COLORS = { K: "#1a1d4f", L: "#8aa2ff", B: "#4f6ff0", D: "#3450c4", S: "#141838", C: "#7ff0ff", W: "#e3eaff" };
-  function botPart(r, c) {
-    if (r === 9 && c >= 11 && c <= 13) return "cursor";
-    if (r >= 7 && r <= 9 && c >= 4 && c <= 6 && BOT_ROWS[r][c] === "C") return "eye";
-    if (r <= 12) return "head";
-    if (r >= 20) return "legs";
-    if (r >= 15 && r <= 18 && c <= 3) return "arm-l";
-    if (r >= 15 && r <= 18 && c >= 16) return "arm-r";
-    return "body";
-  }
+  // Circular Sorin mark, with a friendly face and a softly animated sparkle.
   function mascotSvg() {
-    const parts = { head: [], eye: [], cursor: [], body: [], "arm-l": [], "arm-r": [], legs: [] };
-    BOT_ROWS.forEach((row, r) => [...row].forEach((ch, c) => {
-      if (ch === ".") return;
-      parts[botPart(r, c)].push(`<rect x="${c}" y="${r}" width="1.02" height="1.02" fill="${BOT_COLORS[ch]}"/>`);
-    }));
-    const g = (name) => `<g class="sorin-bot-${name}">${parts[name].join("")}</g>`;
     return `<span class="sorin-bot-shadow" aria-hidden="true"></span>
-      <svg class="sorin-bot" viewBox="0 0 20 22" shape-rendering="crispEdges" aria-hidden="true">
-        <g class="sorin-bot-all">${g("legs")}${g("arm-l")}${g("arm-r")}${g("body")}<g class="sorin-bot-top">${g("head")}${g("eye")}${g("cursor")}</g></g>
+      <svg class="sorin-bot" viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="sorinAvatarGradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#5943db"/><stop offset="1" stop-color="#927ef5"/></linearGradient></defs>
+        <g class="sorin-bot-all">
+          <circle cx="32" cy="32" r="31" fill="url(#sorinAvatarGradient)"/>
+          <g fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="32" cy="33" r="13"/>
+            <g class="sorin-bot-eye"><path d="M24 32l4-4 4 4m0 0 4-4 4 4"/><path d="M22 33q5 7 10 0 5 7 10 0"/></g>
+            <path d="M28 39q4 4 8 0"/>
+          </g>
+          <path class="sorin-bot-cursor" fill="white" d="M45 10l1.4 3.6L50 15l-3.6 1.4L45 20l-1.4-3.6L40 15l3.6-1.4z"/>
+        </g>
       </svg>`;
   }
 
