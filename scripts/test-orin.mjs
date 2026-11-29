@@ -194,6 +194,29 @@ await test("metrics: profit only over repairs whose cost is known; unknown cost 
   assert.equal(w.waitingOnParts[0].id, r4.id);
 });
 
+await test("metrics: total invoiced is summed from invoices dated in each period, picked up or not", async () => {
+  const { createInvoice } = await import("../lib/invoices.js");
+  const day = (offset) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
+  // A 7-day period ending today; the comparison is the 7 days before it.
+  const from = day(-6), to = day(0);
+  await createInvoice({ billTo: { name: "Now A (test)" }, items: [{ description: "Screen", qty: 1, rate: 500 }], invoiceDate: day(-1), paymentMade: 200 });
+  await createInvoice({ billTo: { name: "Now B (test)" }, items: [{ description: "Battery", qty: 2, rate: 150 }], invoiceDate: day(0) });
+  await createInvoice({ billTo: { name: "Before A (test)" }, items: [{ description: "Port", qty: 1, rate: 400 }], invoiceDate: day(-8) });
+  await createInvoice({ billTo: { name: "Before B (test)" }, items: [{ description: "Software", qty: 1, rate: 250.5 }], invoiceDate: day(-13) });
+  await createInvoice({ billTo: { name: "Older (test)" }, items: [{ description: "Old", qty: 1, rate: 999 }], invoiceDate: day(-20) });
+  const s = await metrics.businessSummary({ from, to });
+  assert.equal(s.invoiced.current.count, 2);
+  assert.equal(s.invoiced.current.total, 800, "500 + 2 × 150");
+  assert.equal(s.invoiced.current.paid, 200);
+  assert.equal(s.invoiced.current.outstanding, 600);
+  assert.equal(s.invoiced.previous.total, 650.5, "400 + 250.50 in the 7 days before");
+  assert.equal(s.changes.invoiced.absolute, 149.5);
+  assert.ok(s.notes.some((n) => /'invoiced' is the total of all invoices/.test(n)));
+  const hidden = await metrics.businessSummary({ from, to, includeMoney: false });
+  assert.equal(hidden.invoiced, undefined, "no money figures when accounting is hidden");
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
+});
+
 // ---- Permissions ----------------------------------------------------------------
 await test("staff get operational tools only; owner tools follow device sections", async () => {
   const staffTools = toolsFor(staffCtx).map((t) => t.name);
@@ -1729,6 +1752,47 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
   delete process.env.EMAIL_DRY_RUN;
 });
 
+await test("owner PIN: Sorin settings can change it — owner session plus the current PIN typed again", async () => {
+  const { verifyOwnerPin, ownerPinSource } = await import("../lib/owner-pin.js");
+  const change = (body, credential = ownerCredential) => call(orinApi, { action: "setOwnerPin", ...body }, credential);
+  const settings = await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential);
+  assert.equal(settings.payload.ownerPinSource, "app", "the settings screen knows where the PIN lives");
+
+  // Refused: staff, no owner session, wrong current PIN, too short, same as before, same as the team PIN.
+  assert.equal((await change({ currentOwnerPin: "9876", newOwnerPin: "5555" }, staffCredential)).status, 403);
+  assert.equal((await change({ currentOwnerPin: "9876", newOwnerPin: "5555" })).status, 403, "an owner session is needed too");
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "0000", newOwnerPin: "5555" })).payload.error, /current owner PIN is wrong/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "123" })).payload.error, /at least 4/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "9876" })).payload.error, /same as the current/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "1234" })).payload.error, /different PIN from the team PIN/);
+  assert.equal(await verifyOwnerPin("9876"), true, "nothing changed by the refused attempts");
+
+  // Changed: the new PIN works, the old one stops, and an old owner session is signed out.
+  const done = await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "5555" });
+  assert.equal(done.payload.ok, true, done.payload.error);
+  assert.equal(await verifyOwnerPin("5555"), true);
+  assert.equal(await verifyOwnerPin("9876"), false);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.ownerPinRejected, true);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "5555" }, ownerCredential)).payload.ok, true);
+
+  // A PIN set on the server can only be changed there.
+  process.env.OWNER_PIN = "7777";
+  assert.match((await change({ ownerPin: "7777", currentOwnerPin: "7777", newOwnerPin: "8888" })).payload.error, /set on the server/);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "7777" }, ownerCredential)).payload.ownerPinSource, "server");
+  delete process.env.OWNER_PIN;
+
+  // First-time creation: no PIN yet → anyone signed in on a device can create it once, never replace it this way.
+  await db.exec("DELETE FROM app_settings WHERE key = 'owner_pin'");
+  assert.equal(await ownerPinSource(), "");
+  const created = await change({ newOwnerPin: "4321" }, staffCredential);
+  assert.equal(created.payload.ok, true, created.payload.error);
+  assert.equal(created.payload.created, true);
+  assert.equal(await verifyOwnerPin("4321"), true);
+  assert.equal((await change({ newOwnerPin: "1111" }, staffCredential)).status, 403, "now that one exists, replacing it needs the owner");
+  assert.equal(await verifyOwnerPin("4321"), true);
+  await call(intake, { action: "setOwnerPin", ownerPin: "4321", newOwnerPin: "9876" }, ownerCredential); // restore for any later tests
+});
+
 await test("owner can edit an existing invoice directly without changing payments or repair links", async () => {
   const { createInvoice, getInvoiceById, updateInvoice } = await import("../lib/invoices.js");
   const inv = await createInvoice({ billTo: { name: "Edit Fake (test)", email: "old@example.test" }, items: [{ description: "Case", qty: 1, rate: 100 }], paymentMade: 20 });
@@ -1750,6 +1814,7 @@ await test("owner can edit an existing invoice directly without changing payment
   const linked = await createInvoice({ billTo: { name: "Linked Edit Fake (test)" }, items: [{ description: "Repair", rate: 100 }], ticketIds: [r1.id] });
   assert.equal((await runTool("edit_invoice", { invoice: linked.number, lineEdits: [{ line: 1, rate: 150 }] }, ctx)).isError, true);
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%';");
+
 });
 
 await test("supplier emails: Gmail linked read-only, Gemini finds orders, checked and converted to TTD, matched to expenses", async () => {
