@@ -2052,4 +2052,33 @@ await test("follow-ups keep the records the last answer used (\"please change th
   await db.query("DELETE FROM expenses WHERE vendor LIKE '%Refstest'");
 });
 
+await test("a struggling quick model hands the question to the Advanced model (once, where allowed)", async () => {
+  await reset();
+  const owner = { ...ownerCtx, hidden: [], perms: config.normalizeOrinSettings({}).permissions };
+  const s = await config.getOrinSettings();
+  const events = [];
+  // Quick model looks, then says it can't find them → the question goes to Advanced, which answers.
+  script = [{ tools: [{ name: "find_expenses", input: { query: "zz-nothing-here" } }] }, { text: "I can't locate those expenses now." }, { text: "Here are the four expenses." }];
+  const r = await agent.askOrin({ question: "please change the dates of the last expenses", ctx: owner, emit: (e) => events.push(e) });
+  assert.equal(r.tier, "advanced");
+  assert.equal(r.answer, "Here are the four expenses.", "the struggling attempt is replaced, not kept");
+  assert.ok(events.some((e) => e.type === "restart"));
+  assert.equal(seen.at(-1).model, s.models.advanced);
+  assert.match(JSON.stringify(seen.at(-1).messages), /A quicker model tried this question and struggled/);
+  assert.match(r.reason, /moved up to the Advanced model/);
+  // Not for staff without Advanced, and not for a normal answer.
+  script = [{ tools: [{ name: "search_repairs", input: { query: "zz-nothing-here" } }] }, { text: "I couldn't find that repair." }];
+  const staff = await agent.askOrin({ question: "where is the zz repair", ctx: staffCtx });
+  assert.equal(staff.tier, "fast");
+  script = [{ text: "I found the four linked expenses." }];
+  assert.equal((await agent.askOrin({ question: "what's due today", ctx: owner })).tier, "fast");
+  // Only once: if Advanced also struggles, its answer stands.
+  script = [{ tools: [{ name: "find_expenses", input: { query: "zz" } }] }, { text: "No matching expenses." }, { text: "No matching expenses either." }];
+  const twice = await agent.askOrin({ question: "find the zz expenses", ctx: owner });
+  assert.equal(twice.answer, "No matching expenses either.");
+  // What counts as struggling.
+  for (const t of ["I can't locate those expenses now.", "No matching expenses found for those IDs; I can't update dates", "The search found 0 results for repairId.", "I wasn't able to find them."]) assert.ok(agent.STRUGGLE.test(t), t);
+  for (const t of ["I found the four linked expenses.", "The four date-update cards are ready to review and save.", "Nothing is due today."]) assert.ok(!agent.STRUGGLE.test(t), t);
+});
+
 console.log(`All ${passed} Sorin tests passed`);

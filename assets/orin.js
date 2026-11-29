@@ -422,6 +422,7 @@
           const event = JSON.parse(line);
           if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
+          else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
           else if (event.type === "done") meta = { ...meta, ...event };
@@ -437,6 +438,7 @@
       answerEl.insertAdjacentHTML("beforeend", nextChipsHtml(next));
       answerEl.dataset.raw = answerText;
       for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
+      addSaveAll(answerEl);
       if (!spoken && speakAll && answerText.trim()) speak(answerText, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) {
         status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted };
@@ -1420,7 +1422,9 @@
       <p class="orin-error" data-x-error hidden></p>
       <div class="orin-note-actions"><button type="button" class="ghost-btn" data-x-cancel>Discard</button><button type="button" class="primary-btn" data-x-save>${isUpdate ? "Save change" : "Save expense"}</button></div>`;
     card.querySelector("[data-x-cancel]").onclick = () => { card.outerHTML = `<p class="orin-note">${isUpdate ? "Change discarded — the expense is unchanged." : "Expense discarded — nothing was saved."}</p>`; };
-    card.querySelector("[data-x-save]").onclick = async () => {
+    // Returns true once saved (Save all waits on each card in turn).
+    const save = card.saveDraft = async () => {
+      if (!card.isConnected) return true;
       const err = card.querySelector("[data-x-error]");
       const btn = card.querySelector("[data-x-save]");
       const val = (k) => card.querySelector(`[data-x="${k}"]`).value;
@@ -1430,15 +1434,54 @@
       try {
         const r = await post({ action: isUpdate ? "saveExpenseUpdate" : "saveExpense", draft: { id: d.id, ...(isUpdate ? { updatedAt: d.updatedAt } : {}), repairId: d.repairId || "", amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
         card.outerHTML = `<p class="orin-note-saved">✓ ${isUpdate ? "Expense updated" : "Expense saved"}: TT$${esc(Number(r.expense.amount).toLocaleString("en-US", { minimumFractionDigits: 2 }))} · ${esc(r.expense.category)}${r.expense.vendor ? " · " + esc(r.expense.vendor) : ""} · ${esc(r.expense.date)}. ${isUpdate ? "Accounting and Cash on hand are updated." : "It's in Accounting and has come off Cash on hand."}</p>`;
-        window.RPC_TOAST?.(isUpdate ? "Expense updated." : "Expense saved.", { tone: "success" });
+        if (!card.dataset.bulk) window.RPC_TOAST?.(isUpdate ? "Expense updated." : "Expense saved.", { tone: "success" });
+        return true;
       } catch (e) {
         err.textContent = e.message || "The expense couldn't be saved.";
         err.hidden = false;
         btn.disabled = false;
         btn.textContent = isUpdate ? "Save change" : "Save expense";
+        return false;
       }
     };
+    card.querySelector("[data-x-save]").onclick = save;
+    card.classList.add("orin-expense-draft");
     return card;
+  }
+
+  // Several expense cards in one answer: one tap saves them all, each exactly as
+  // its card shows (edits made on a card are kept). Each is still saved through
+  // its own card, one after another, so a card that fails keeps its error and
+  // can be fixed and saved on its own.
+  function addSaveAll(answerEl) {
+    const cards = () => [...answerEl.querySelectorAll(".orin-expense-draft")].filter((c) => c.isConnected && c.saveDraft);
+    if (cards().length < 2) return;
+    const bar = document.createElement("div");
+    bar.className = "orin-save-all";
+    const n = cards().length;
+    const isUpdate = cards().every((c) => c.querySelector("[data-x-save]")?.textContent.includes("change"));
+    bar.innerHTML = `<button type="button" class="primary-btn">${isUpdate ? `Save all ${n} changes` : `Save all ${n} expenses`}</button><span class="orin-fine" role="status">Saves every card below exactly as shown.</span>`;
+    const first = cards()[0];
+    first.parentNode.insertBefore(bar, first);
+    const btn = bar.querySelector("button");
+    const msg = bar.querySelector("[role=status]");
+    btn.onclick = async () => {
+      btn.disabled = true;
+      let saved = 0, failed = 0;
+      for (const card of cards()) {
+        card.dataset.bulk = "1";
+        msg.textContent = `Saving ${saved + failed + 1} of ${n}…`;
+        if (await card.saveDraft()) saved++; else { failed++; delete card.dataset.bulk; }
+      }
+      if (!failed) {
+        bar.outerHTML = `<p class="orin-note-saved">✓ All ${n} saved.</p>`;
+        window.RPC_TOAST?.(`${saved} expense${saved === 1 ? "" : "s"} saved.`, { tone: "success" });
+      } else {
+        msg.textContent = `${saved} saved, ${failed} couldn't be — see the card${failed === 1 ? "" : "s"} below.`;
+        btn.disabled = false;
+        btn.textContent = "Try the rest again";
+      }
+    };
   }
 
   // In voice mode the card goes into the chat thread behind the voice screen; Sorin says it's waiting.
