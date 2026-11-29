@@ -2430,7 +2430,7 @@
           </section>
 
           <section class="form-step" data-form-step="2" hidden>
-            <div class="form-step-heading"><p class="form-section-label">Step 2</p><h4>Device and repair</h4><p>Choose the device, then select what needs attention.</p></div>
+            <div class="form-step-heading"><p class="form-section-label">Step 2</p><h4>Device and repair</h4><p>Enter the device details and select what needs attention.</p></div>
             <div class="form-grid">
               <div class="form-field form-field-full">
                 <label class="field-label" for="fDevice">Device *</label>
@@ -2439,6 +2439,10 @@
                   <button type="button" id="openFDeviceDropdown" class="device-dropdown-btn" aria-label="Show devices"><svg class="icon"><use href="#i-chevron-down"></use></svg></button>
                   <div id="fDeviceDropdown" class="device-dropdown" role="listbox" hidden></div>
                 </div>
+              </div>
+              <div class="form-field form-field-full" id="fDeviceColorField">
+                <label class="field-label" for="fDeviceColor">Device color (optional)</label>
+                <input id="fDeviceColor" class="text-input" type="text" maxlength="80" placeholder="e.g. Midnight Blue" />
               </div>
               <div class="form-field form-field-full">
                 <label class="field-label">Issues *</label>
@@ -2969,7 +2973,7 @@
   <script defer src="assets/inventory.js?v=less-compute-1"></script>
   <script defer src="assets/repair-type-inference.js?v=repair-type-inference-1"></script>
   <script defer src="assets/repair-invoice-sync.js?v=payment-sync-2"></script>
-  <script defer src="assets/intake.js?v=owner-pending-1"></script>
+  <script defer src="assets/intake.js?v=device-color-1"></script>
   <script defer src="assets/invoice.js?v=sorin-review-3"></script>
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
