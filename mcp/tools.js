@@ -1,28 +1,14 @@
 import { z } from "zod";
 import { ensureSchema } from "../lib/db.js";
-import {
-  addInventoryItem,
-  adjustInventoryItem,
-  listInventory,
-  stockPartsOrderToInventory,
-} from "../lib/inventory.js";
-import {
-  addPartsOrder,
-  getPartsOrder,
-  searchPartsOrders,
-  updatePartsOrder,
-} from "../lib/parts-orders.js";
-import {
-  addTicket,
-  getTicketById,
-  searchTickets,
-  TICKET_STATUSES,
-  updateTicket,
-} from "../lib/tickets.js";
+import { listInventory } from "../lib/inventory.js";
+import { getPartsOrder, searchPartsOrders } from "../lib/parts-orders.js";
+import { getTicketById, searchTickets, TICKET_STATUSES } from "../lib/tickets.js";
 import { getCustomerById, searchCustomers } from "../lib/customers.js";
 import { listPriceModels } from "../lib/prices.js";
+import { runReadOnly } from "../lib/deployment.js";
 import { fail, ok, runTool } from "./errors.js";
 import { logMcp } from "./logging.js";
+import { registerInsightTools, registerSearchAndFetch } from "./read-tools.js";
 import {
   clampLimit,
   currency,
@@ -37,19 +23,30 @@ import {
 
 const limitSchema = z.number().int().min(1).max(40).optional();
 
-function writeLog(actor, tool, recordId, result) {
-  const payload = result?.structuredContent || {};
-  logMcp({
-    actor,
-    tool,
-    recordId: recordId || payload.id || payload.partsOrder?.id || null,
-    write: true,
-    ok: payload.ok !== false && !result?.isError,
-    error: payload.error || null,
-  });
+/**
+ * The connector is read-only. Every tool must be declared read-only, and each
+ * call runs inside runReadOnly(), so the database itself refuses any write.
+ * Wraps server.registerTool so a write tool can't be added by mistake.
+ */
+export function readOnlyServer(server, actor) {
+  const register = server.registerTool.bind(server);
+  return {
+    registerTool(name, config, handler) {
+      const a = config.annotations || {};
+      if (a.readOnlyHint !== true || a.destructiveHint !== false) {
+        throw new Error(`MCP tool ${name} must be read-only (readOnlyHint: true, destructiveHint: false)`);
+      }
+      return register(name, config, (...args) => runReadOnly(async () => {
+        const result = await handler(...args);
+        const payload = result?.structuredContent || {};
+        logMcp({ actor, tool: name, write: false, ok: payload.ok !== false && !result?.isError, error: payload.error || null });
+        return result;
+      }));
+    },
+  };
 }
 
-function findInventoryItem(inventory, { itemKey, query }) {
+export function findInventoryItem(inventory, { itemKey, query }) {
   const items = inventory.items || [];
   if (itemKey) {
     return items.find((item) => item.key === itemKey) || null;
@@ -60,9 +57,11 @@ function findInventoryItem(inventory, { itemKey, query }) {
   return matches.length === 1 ? matches[0] : { matches };
 }
 
-export function registerTools(server, { actor = "mcp-connector" } = {}) {
-  const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
-  const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+export const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+export function registerTools(mcpServer, { actor = "mcp-connector" } = {}) {
+  const server = readOnlyServer(mcpServer, actor);
+  const read = READ;
 
   server.registerTool("search_inventory", {
     title: "Search inventory",
@@ -149,17 +148,6 @@ export function registerTools(server, { actor = "mcp-connector" } = {}) {
     await ensureSchema();
     const rows = await searchPartsOrders({ query: query || "", limit: clampLimit(limit, 10) });
     return ok({ count: rows.length, orders: rows.map(summarizePartsOrder) });
-  }));
-
-  server.registerTool("get_unreceived_order_items", {
-    title: "Get unreceived order items",
-    description: "Same as get_incoming_parts: supplier order lines not yet received into the shop.",
-    inputSchema: { query: z.string().optional(), limit: limitSchema },
-    annotations: read,
-  }, async ({ query, limit }) => runTool("get_unreceived_order_items", async () => {
-    await ensureSchema();
-    const rows = await searchPartsOrders({ query: query || "", unreceivedOnly: true, limit: clampLimit(limit, 25) });
-    return ok({ count: rows.length, items: rows.map(summarizePartsOrder) });
   }));
 
   server.registerTool("search_supplier_parts", {
@@ -344,25 +332,6 @@ export function registerTools(server, { actor = "mcp-connector" } = {}) {
     return ok({ retailPrice, cost, profit, marginPercent, markupPercent, currency: currency() });
   });
 
-  server.registerTool("get_previous_price", {
-    title: "Get previous repair price",
-    description: "Return the most recent quoted repair cost matching a device or issue.",
-    inputSchema: { query: z.string().min(1) },
-    annotations: read,
-  }, async ({ query }) => runTool("get_previous_price", async () => {
-    await ensureSchema();
-    const ticket = (await searchTickets({ query, limit: 20 })).find((row) => money(row.repairCost) != null);
-    if (!ticket) return fail("item_not_found", "No previous priced repair found");
-    return ok({
-      id: ticket.id,
-      device: ticket.device,
-      issues: ticket.issues,
-      price: money(ticket.repairCost),
-      currency: currency(),
-      created: ticket.created,
-    });
-  }));
-
   server.registerTool("get_average_price_for_part", {
     title: "Get average repair price",
     description: "Average previous repair quotes matching a device or part/issue query.",
@@ -426,162 +395,6 @@ export function registerTools(server, { actor = "mcp-connector" } = {}) {
     return ok({ count: repairs.length, repairs });
   }));
 
-  server.registerTool("add_inventory_item", {
-    title: "Add inventory item",
-    description: "Create a new inventory sheet row in an existing section (SCREENS, BATTERIES, TOOLS, etc.). Does not delete items.",
-    inputSchema: {
-      section: z.string().min(1),
-      item: z.string().min(1),
-      quality: z.string().optional(),
-      quantity: z.number().int().min(0),
-    },
-    annotations: write,
-  }, async (args) => {
-    const result = await runTool("add_inventory_item", async () => {
-      const inventory = await addInventoryItem(args);
-      const created = (inventory.items || []).find((candidate) =>
-        candidate.section === String(args.section).trim().toUpperCase() &&
-        candidate.item.toLowerCase() === String(args.item).trim().toLowerCase() &&
-        String(candidate.quality || "").toLowerCase() === String(args.quality || "").trim().toLowerCase()
-      );
-      return ok({ item: created ? summarizeInventoryItem(created) : null });
-    });
-    writeLog(actor, "add_inventory_item", result.structuredContent?.item?.key, result);
-    return result;
-  });
-
-  server.registerTool("update_inventory_item", {
-    title: "Update inventory quantity",
-    description: "Adjust an existing inventory item quantity by a whole-number delta (positive restock, negative deduct). Cannot delete rows.",
-    inputSchema: {
-      itemKey: z.string().min(1),
-      delta: z.number().int(),
-    },
-    annotations: write,
-  }, async ({ itemKey, delta }) => {
-    const result = await runTool("update_inventory_item", async () => {
-      if (!Number.isInteger(delta) || delta === 0) return fail("invalid_input", "delta must be a non-zero whole number");
-      const movement = await adjustInventoryItem(itemKey, delta, { reason: "MCP inventory update" });
-      return ok({ movement });
-    });
-    writeLog(actor, "update_inventory_item", itemKey, result);
-    return result;
-  });
-
-  server.registerTool("add_supplier_order", {
-    title: "Add supplier order",
-    description: "Add a supplier parts-order line. Use for recording a new purchase. Status defaults to ordered.",
-    inputSchema: {
-      part: z.string().min(1),
-      vendor: z.string().optional(),
-      quantity: z.number().int().positive().optional(),
-      unitCost: z.number().nonnegative().optional(),
-      status: z.enum(["ordered", "arrived", "backordered", "cancelled"]).optional(),
-      shipmentName: z.string().optional(),
-      notes: z.string().optional(),
-      ticketId: z.string().optional(),
-    },
-    annotations: write,
-  }, async (args) => {
-    const result = await runTool("add_supplier_order", async () => {
-      await ensureSchema();
-      const order = await addPartsOrder(args);
-      return ok({ order: summarizePartsOrder(order) });
-    });
-    writeLog(actor, "add_supplier_order", result.structuredContent?.order?.id, result);
-    return result;
-  });
-
-  server.registerTool("mark_part_received", {
-    title: "Mark part received",
-    description: "Mark a supplier parts-order line as arrived/received. Does not add it to inventory; use add_parts_order_to_inventory for that.",
-    inputSchema: { id: z.string().min(1) },
-    annotations: write,
-  }, async ({ id }) => {
-    const result = await runTool("mark_part_received", async () => {
-      await ensureSchema();
-      const order = await updatePartsOrder({ id, status: "arrived" });
-      return ok({ order: summarizePartsOrder(order) });
-    });
-    writeLog(actor, "mark_part_received", id, result);
-    return result;
-  });
-
-  server.registerTool("add_parts_order_to_inventory", {
-    title: "Add parts order to inventory",
-    description: "Add a received/unreceived supplier order into inventory by increasing an existing itemKey or creating a new sheet row.",
-    inputSchema: {
-      partsOrderId: z.string().min(1),
-      itemKey: z.string().optional(),
-      section: z.string().optional(),
-      item: z.string().optional(),
-      quality: z.string().optional(),
-    },
-    annotations: write,
-  }, async (args) => {
-    const result = await runTool("add_parts_order_to_inventory", async () => {
-      await ensureSchema();
-      if (!args.itemKey && !args.item) return fail("invalid_input", "Pass itemKey for an existing item, or section and item to create one");
-      const stocked = await stockPartsOrderToInventory(args);
-      return ok({
-        alreadyStocked: Boolean(stocked.alreadyStocked),
-        partsOrder: summarizePartsOrder(stocked.partsOrder),
-        movement: stocked.movement || null,
-      });
-    });
-    writeLog(actor, "add_parts_order_to_inventory", args.partsOrderId, result);
-    return result;
-  });
-
-  server.registerTool("create_repair_quote", {
-    title: "Create repair quote",
-    description: "Create a new repair ticket with a quoted repair cost. Status defaults to Received. Does not delete anything.",
-    inputSchema: {
-      device: z.string().min(1),
-      issues: z.string().min(1),
-      repairCost: z.number().nonnegative().optional(),
-      customerName: z.string().optional(),
-      phone: z.string().optional(),
-      notes: z.string().optional(),
-      status: z.string().optional(),
-    },
-    annotations: write,
-  }, async (args) => {
-    const result = await runTool("create_repair_quote", async () => {
-      await ensureSchema();
-      if (args.status && !TICKET_STATUSES.includes(args.status)) {
-        return fail("invalid_input", "Unknown repair status. Use one of: " + TICKET_STATUSES.join(", "));
-      }
-      const ticket = await addTicket({
-        device: args.device,
-        issues: args.issues,
-        repairCost: args.repairCost == null ? undefined : String(args.repairCost),
-        customerName: args.customerName || "",
-        phone: args.phone || "",
-        notes: args.notes || "",
-        status: args.status || "Received",
-      });
-      return ok({ repair: summarizeTicket(ticket) });
-    });
-    writeLog(actor, "create_repair_quote", result.structuredContent?.repair?.id, result);
-    return result;
-  });
-
-  server.registerTool("update_repair_status", {
-    title: "Update repair status",
-    description: "Update a repair ticket status using the shop's existing status list. Does not delete tickets.",
-    inputSchema: { id: z.string().min(1), status: z.string().min(1) },
-    annotations: write,
-  }, async ({ id, status }) => {
-    const result = await runTool("update_repair_status", async () => {
-      await ensureSchema();
-      if (!TICKET_STATUSES.includes(status)) {
-        return fail("invalid_input", "Unknown repair status. Use one of: " + TICKET_STATUSES.join(", "));
-      }
-      const ticket = await updateTicket({ id, status });
-      return ok({ repair: summarizeTicket(ticket) });
-    });
-    writeLog(actor, "update_repair_status", id, result);
-    return result;
-  });
+  registerInsightTools(server);
+  registerSearchAndFetch(server);
 }
