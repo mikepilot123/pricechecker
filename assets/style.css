@@ -9720,3 +9720,45 @@ body.orin-vm-open { overflow: hidden; }
 .orin-perm-row .select-wrap { flex: 0 0 150px; }
 .orin-perms-sub { display: grid; gap: 8px; margin-left: 28px; padding-left: 10px; border-left: 2px solid var(--border); }
 .orin-perms-sub.is-disabled { opacity: 0.5; }
+
+/* ---- Sorin shortcut: pixel mascot (replaces the round button) ------------- */
+.orin-fab {
+  width: 64px; height: 78px; border-radius: 12px; background: none; box-shadow: none;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  display: block; padding: 0; overflow: visible;
+}
+.orin-fab:hover { transform: none; box-shadow: none; }
+.orin-fab:active { transform: none; }
+.orin-fab.is-dragging { cursor: grabbing; z-index: 160; }
+.sorin-bot { position: absolute; left: 4px; top: 0; width: 56px; height: 62px; overflow: visible; image-rendering: pixelated;
+  filter: drop-shadow(0 2px 0 rgba(26, 29, 79, 0.18)); transform-origin: 50% 90%; transform: rotate(var(--sorin-tilt, 0deg)); transition: transform 0.12s ease; }
+.sorin-bot-shadow { position: absolute; left: 50%; bottom: 4px; width: 34px; height: 7px; margin-left: -17px; border-radius: 50%;
+  background: rgba(15, 23, 42, 0.2); filter: blur(1px); animation: sorin-shadow 1.4s steps(2, jump-none) infinite; }
+.sorin-bot-all { animation: sorin-bob 1.4s steps(2, jump-none) infinite; }
+.sorin-bot-cursor { animation: sorin-cursor 1s steps(1) infinite; }
+.sorin-bot-eye { transform-box: fill-box; transform-origin: 50% 50%; animation: sorin-blink 4.6s steps(1) infinite; }
+.sorin-bot-arm-r { animation: sorin-wave 7s steps(1) infinite; }
+.sorin-bot-top { animation: sorin-nod 7s steps(1) infinite; }
+@keyframes sorin-bob { from { transform: translateY(0); } to { transform: translateY(-1px); } }
+@keyframes sorin-shadow { from { transform: scaleX(1); opacity: 1; } to { transform: scaleX(0.85); opacity: 0.75; } }
+@keyframes sorin-cursor { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes sorin-blink { 0%, 93% { transform: scaleY(1); } 94%, 97% { transform: scaleY(0.25); } 98%, 100% { transform: scaleY(1); } }
+/* Every few seconds he waves: the right arm pops up twice. */
+@keyframes sorin-wave { 0%, 78% { transform: translateY(0); } 80% { transform: translate(1px, -3px); } 84% { transform: translate(1px, -2px); } 88% { transform: translate(1px, -3px); } 92%, 100% { transform: translateY(0); } }
+@keyframes sorin-nod { 0%, 78% { transform: translateX(0); } 80%, 90% { transform: translateX(0.5px); } 92%, 100% { transform: translateX(0); } }
+/* Hover: a happy hop. Tap: a quick jump as the chat opens. */
+.orin-fab:hover .sorin-bot-all { animation-duration: 0.5s; }
+.orin-fab.is-hello .sorin-bot { animation: sorin-jump 0.5s steps(4) 1; }
+@keyframes sorin-jump { 0% { translate: 0 0; } 40% { translate: 0 -10px; } 70% { translate: 0 -4px; } 100% { translate: 0 0; } }
+/* Picked up: legs dangle, arms up, shadow stays on the ground (smaller). */
+.orin-fab.is-dragging .sorin-bot { translate: 0 -8px; }
+.orin-fab.is-dragging .sorin-bot-legs { animation: sorin-dangle 0.3s steps(2, jump-none) infinite; }
+.orin-fab.is-dragging .sorin-bot-arm-l, .orin-fab.is-dragging .sorin-bot-arm-r { transform: translateY(-3px); animation: none; }
+.orin-fab.is-dragging .sorin-bot-shadow { transform: scale(0.6); opacity: 0.5; animation: none; }
+.orin-fab.is-landing .sorin-bot { animation: sorin-land 0.35s steps(3) 1; }
+@keyframes sorin-dangle { from { transform: translateX(0); } to { transform: translateX(0.6px); } }
+@keyframes sorin-land { 0% { scale: 1.08 0.9; } 60% { scale: 0.96 1.05; } 100% { scale: 1 1; } }
+.orin-fab:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .sorin-bot-all, .sorin-bot-cursor, .sorin-bot-eye, .sorin-bot-arm-r, .sorin-bot-top, .sorin-bot-shadow, .orin-fab .sorin-bot { animation: none !important; }
+}

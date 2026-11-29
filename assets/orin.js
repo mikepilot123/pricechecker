@@ -1541,6 +1541,133 @@
     syncShortcut();
   }
 
+
+  // ---- Sorin's mascot (the shortcut) -----------------------------------------------
+  // A small pixel-art Sorin: cloud head with a terminal screen for a face, drawn
+  // as SVG squares so it stays crisp at any size. Parts are grouped so CSS can
+  // animate them (bob, blinking cursor, blinking eye, waving arm, dangling legs).
+  const BOT_ROWS = [
+    "......KKKK...KKK....",
+    "....KKLLLLK.KLLBK...",
+    "..KKLLBBBBBKLBBBBK..",
+    ".KLLBBBBBBBBBBBBBBK.",
+    "KLBBBBBBBBBBBBBBBBBK",
+    "KBBSSSSSSSSSSSSSSBBK",
+    "KBSSSSSSSSSSSSSSSSBK",
+    "KBSSCCSSSSSSSSSSSSBK",
+    "KBSSSCCSSSSSSSSSSSBK",
+    "KBSSCCSSSSSCCCSSSSBK",
+    "KBBSSSSSSSSSSSSSSBBK",
+    "KDBBBBBBBBBBBBBBBBDK",
+    ".KDDBBBBBBBBBBBBDDK.",
+    "..KKKKKBBBBBBKKKKK..",
+    "....KLBBBBBBBBBK....",
+    "..KKBBWBBBBBBBBBKK..",
+    ".KBKBBBWBWWWBBBBKBK.",
+    ".KBKBBWBBBBBBBBBKBK.",
+    ".KKKDBBBBBBBBBBDKKK.",
+    "....KDDBBKKBBDDK....",
+    ".....KBBK..KBBK.....",
+    ".....KKKK..KKKK.....",
+  ];
+  const BOT_COLORS = { K: "#1a1d4f", L: "#8aa2ff", B: "#4f6ff0", D: "#3450c4", S: "#141838", C: "#7ff0ff", W: "#e3eaff" };
+  function botPart(r, c) {
+    if (r === 9 && c >= 11 && c <= 13) return "cursor";
+    if (r >= 7 && r <= 9 && c >= 4 && c <= 6 && BOT_ROWS[r][c] === "C") return "eye";
+    if (r <= 12) return "head";
+    if (r >= 20) return "legs";
+    if (r >= 15 && r <= 18 && c <= 3) return "arm-l";
+    if (r >= 15 && r <= 18 && c >= 16) return "arm-r";
+    return "body";
+  }
+  function mascotSvg() {
+    const parts = { head: [], eye: [], cursor: [], body: [], "arm-l": [], "arm-r": [], legs: [] };
+    BOT_ROWS.forEach((row, r) => [...row].forEach((ch, c) => {
+      if (ch === ".") return;
+      parts[botPart(r, c)].push(`<rect x="${c}" y="${r}" width="1.02" height="1.02" fill="${BOT_COLORS[ch]}"/>`);
+    }));
+    const g = (name) => `<g class="sorin-bot-${name}">${parts[name].join("")}</g>`;
+    return `<span class="sorin-bot-shadow" aria-hidden="true"></span>
+      <svg class="sorin-bot" viewBox="0 0 20 22" shape-rendering="crispEdges" aria-hidden="true">
+        <g class="sorin-bot-all">${g("legs")}${g("arm-l")}${g("arm-r")}${g("body")}<g class="sorin-bot-top">${g("head")}${g("eye")}${g("cursor")}</g></g>
+      </svg>`;
+  }
+
+  // ---- Dragging the shortcut ---------------------------------------------------------
+  // Drag Sorin anywhere; a tap (no movement) still opens the chat. The spot is
+  // remembered on this device, as a fraction of the screen so it survives rotation.
+  const LS_FAB_POS = "rpc_sorin_fab_pos";
+  function fabBounds(fab) {
+    const nav = document.getElementById("bottomNav");
+    const navTop = nav && nav.getClientRects().length && getComputedStyle(nav).display !== "none" ? nav.getBoundingClientRect().top : window.innerHeight;
+    return { minX: 6, minY: 6, maxX: window.innerWidth - fab.offsetWidth - 6, maxY: navTop - fab.offsetHeight - 6 };
+  }
+  function placeFab(fab, left, top) {
+    const b = fabBounds(fab);
+    const x = Math.max(b.minX, Math.min(b.maxX, left));
+    const y = Math.max(b.minY, Math.min(b.maxY, top));
+    fab.style.left = x + "px";
+    fab.style.top = y + "px";
+    fab.style.right = "auto";
+    fab.style.bottom = "auto";
+    return { x, y };
+  }
+  function restoreFabPosition(fab) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(LS_FAB_POS) || "null"); } catch (_) { saved = null; }
+    if (!saved || !Number.isFinite(saved.fx) || !Number.isFinite(saved.fy)) {
+      ["left", "top", "right", "bottom"].forEach((k) => { fab.style[k] = ""; });
+      return;
+    }
+    placeFab(fab, saved.fx * window.innerWidth, saved.fy * window.innerHeight);
+  }
+  function makeDraggable(fab, onTap) {
+    let drag = null;
+    let suppressClick = false;
+    fab.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const r = fab.getBoundingClientRect();
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, left: r.left, top: r.top, moved: false };
+      // Hold on to the pointer from the start, so a quick flick can't leave him behind.
+      try { fab.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    fab.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      if (!drag.moved) {
+        if (Math.hypot(dx, dy) < 6) return;
+        drag.moved = true;
+        fab.classList.add("is-dragging");
+      }
+      const p = placeFab(fab, drag.left + dx, drag.top + dy);
+      // Lean the way he's being pulled.
+      fab.style.setProperty("--sorin-tilt", Math.max(-12, Math.min(12, (e.movementX || 0) * 1.5)) + "deg");
+      drag.last = p;
+    });
+    const end = (e) => {
+      if (!drag || (e && e.pointerId !== drag.id)) return;
+      if (drag.moved) {
+        suppressClick = true;
+        fab.classList.remove("is-dragging");
+        fab.classList.add("is-landing");
+        setTimeout(() => fab.classList.remove("is-landing"), 400);
+        fab.style.setProperty("--sorin-tilt", "0deg");
+        if (drag.last) {
+          try { localStorage.setItem(LS_FAB_POS, JSON.stringify({ fx: drag.last.x / window.innerWidth, fy: drag.last.y / window.innerHeight })); } catch (_) {}
+        }
+      }
+      drag = null;
+    };
+    fab.addEventListener("pointerup", end);
+    fab.addEventListener("pointercancel", end);
+    fab.addEventListener("click", (e) => {
+      if (suppressClick) { suppressClick = false; e.preventDefault(); return; }
+      onTap();
+    });
+    // Double-click / double-tap-hold isn't needed: keyboard users press Enter (a normal button).
+    window.addEventListener("resize", () => { if (!fab.hidden) restoreFabPosition(fab); });
+  }
+
   // ---- Shortcut: a floating Sorin button, bottom right, on every page ---------
   // Tap: opens the Sorin chat in a panel over the current page (voice is the
   // mic button in the chat).
@@ -1554,9 +1681,12 @@
     const label = "Chat with Sorin";
     fab.title = label;
     fab.setAttribute("aria-label", label);
-    fab.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>`;
-    fab.addEventListener("click", () => {
+    fab.title = label + " — drag to move";
+    fab.innerHTML = mascotSvg();
+    makeDraggable(fab, () => {
       unlockSpeech();
+      fab.classList.add("is-hello");
+      setTimeout(() => fab.classList.remove("is-hello"), 600);
       openDock();
     });
     document.body.appendChild(fab);
@@ -1570,7 +1700,10 @@
     const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
     const allowed = !!credential() && !!navBtn && !navBtn.hidden;
     if (!allowed) closeDock();
+    const wasHidden = fab.hidden;
     fab.hidden = !allowed || window.RPC_CURRENT_VIEW === "orin" || !!voiceMode || isDocked();
+    // Its size is only known once shown; place it where it was left.
+    if (wasHidden && !fab.hidden) requestAnimationFrame(() => restoreFabPosition(fab));
   }
   window.addEventListener("rpc-view-change", syncShortcut);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installShortcut);
