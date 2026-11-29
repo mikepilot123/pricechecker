@@ -321,6 +321,25 @@
     chips.slice(Math.max(2, 6 - list.length)).forEach((c) => c.remove());
   }
 
+  // Scrolls the chat so `el` is visible: all of it when it fits (its bottom
+  // just above the composer), otherwise from its top. Only the chat scrolls.
+  function revealInThread(el, until = el) {
+    const thread = $("orinThread");
+    if (!thread || !el) return;
+    requestAnimationFrame(() => {
+      const t = thread.getBoundingClientRect();
+      const a = el.getBoundingClientRect();
+      const b = (until || el).getBoundingClientRect();
+      const r = { top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom), height: Math.max(a.bottom, b.bottom) - Math.min(a.top, b.top) };
+      const showTop = thread.scrollTop + (r.top - t.top) - 12;
+      const showBottom = thread.scrollTop + (r.bottom - t.bottom) + 16;
+      const target = r.height + 28 <= t.height ? Math.max(thread.scrollTop, showBottom) : showTop;
+      thread.scrollTo({ top: Math.max(0, Math.min(target, showTop)), behavior: "smooth" });
+      el.classList.add("orin-attention");
+      setTimeout(() => el.classList.remove("orin-attention"), 1600);
+    });
+  }
+
   function addMessage(role, html, extraClass = "") {
     const thread = $("orinThread");
     thread.querySelector(".orin-empty")?.remove();
@@ -439,6 +458,9 @@
       answerEl.dataset.raw = answerText;
       for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
       addSaveAll(answerEl);
+      // Something needs the person (a card to save, Save all): bring it into view.
+      const needsYou = answerEl.querySelector(".orin-save-all, .orin-expense-card");
+      if (needsYou) revealInThread(needsYou, answerEl.querySelector(".orin-expense-card"));
       if (!spoken && speakAll && answerText.trim()) speak(answerText, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) {
         status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted };
