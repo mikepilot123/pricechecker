@@ -372,7 +372,12 @@
           ${data.items.length ? `<section><h4>Follow-ups, commitments & opportunities</h4>${data.items.map((i) => itemRow({ ...i, customer: "", contactId: "", demo: i.is_demo })).join("")}</section>` : ""}
           <section><h4>Repairs</h4>
             ${data.tickets.length ? `<ul class="ci-list-plain">${data.tickets.map((t) => `<li><a href="#" class="orin-repair-link" data-repair="${esc(t.id)}">Repair #${esc(t.id)}</a> — ${esc(t.device)} · ${esc(t.issues)} · <strong>${esc(t.status)}</strong>${t.price != null ? ` · ${esc(money(t.price))} (paid ${esc(money(t.paid))})` : ""} · ${esc(when(t.createdAt))}</li>`).join("")}</ul>` : empty("No repairs linked yet.")}
-            <form class="ci-link-form" data-ci-link-form><input class="text-input" name="ticket" placeholder="Link to repair # (e.g. TMX0ABC123)" /><button type="submit" class="ghost-btn">Link</button></form>
+            <form class="ci-link-form" data-ci-link-form>
+              <input type="search" class="text-input" name="ticket" aria-label="Search for a repair to link" placeholder="Client name, device or repair number" autocomplete="off" maxlength="80" />
+              <button type="submit" class="ghost-btn">Link</button>
+            </form>
+            <p class="orin-fine" data-ci-repair-status role="status" hidden></p>
+            <ul class="ci-repair-results" data-ci-repair-results aria-label="Matching repairs" hidden></ul>
           </section>
           <section><h4>Conversation</h4><div class="ci-timeline">${timeline || empty("No messages.")}</div></section>
         </div>
@@ -383,11 +388,81 @@
         </div></div>
       </div>`;
     el.querySelector(".ci-timeline")?.lastElementChild?.scrollIntoView({ block: "end" });
-    el.querySelector("[data-ci-link-form]")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const ticket = e.target.ticket.value.trim();
-      if (!ticket) return;
-      try { await post({ action: "link", contactId: c.id, ticketId: ticket }); openConversation(c.id); load(); } catch (err) { toast(err.message); }
+    bindRepairSearch(el, c.id);
+  }
+
+  function bindRepairSearch(drawer, contactId) {
+    const form = drawer.querySelector("[data-ci-link-form]");
+    const input = form.elements.ticket;
+    const submit = form.querySelector("button");
+    const results = drawer.querySelector("[data-ci-repair-results]");
+    const feedback = drawer.querySelector("[data-ci-repair-status]");
+    let timer;
+    let request = 0;
+    let selectedId = "";
+    const showFeedback = (message) => {
+      feedback.textContent = message;
+      feedback.hidden = !message;
+    };
+    const clearResults = () => {
+      results.replaceChildren();
+      results.hidden = true;
+      showFeedback("");
+    };
+
+    input.addEventListener("input", () => {
+      selectedId = "";
+      clearTimeout(timer);
+      clearResults();
+      const current = ++request;
+      const query = input.value.trim();
+      if (query.replace(/^#/, "").length < 2) return;
+      timer = setTimeout(async () => {
+        if (!form.isConnected || drawer.hidden) return;
+        showFeedback("Searching repairs…");
+        try {
+          const { repairs } = await post({ action: "searchRepairs", query });
+          if (current !== request || !form.isConnected || drawer.hidden) return;
+          for (const repair of repairs) {
+            const item = document.createElement("li");
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "ghost-btn";
+            button.textContent = [repair.customerName, repair.device, "#" + repair.id, repair.status].filter(Boolean).join(" · ");
+            button.addEventListener("click", () => {
+              selectedId = repair.id;
+              input.value = button.textContent;
+              clearResults();
+              submit.focus();
+            });
+            item.appendChild(button);
+            results.appendChild(item);
+          }
+          results.hidden = !repairs.length;
+          showFeedback(repairs.length ? "" : "No matching repairs.");
+        } catch (err) {
+          if (current === request && form.isConnected && !drawer.hidden) showFeedback(err.message);
+        }
+      }, 250);
+    });
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const ticket = selectedId || input.value.trim();
+      if (!ticket || submit.disabled) return;
+      clearTimeout(timer);
+      request++;
+      clearResults();
+      submit.disabled = true;
+      try {
+        await post({ action: "link", contactId, ticketId: ticket });
+        if (form.isConnected && !drawer.hidden && drawer.dataset.contact === contactId) await openConversation(contactId);
+        load();
+      } catch (err) {
+        showFeedback(err.message);
+      } finally {
+        submit.disabled = false;
+      }
     });
   }
 

@@ -9666,7 +9666,10 @@ body.orin-vm-open { overflow: hidden; }
 .ci-msg-in { justify-self: start; background: var(--bg-soft); border-bottom-left-radius: 4px; }
 .ci-msg-out { justify-self: end; background: var(--orin-soft); color: var(--orin-ink); border-bottom-right-radius: 4px; }
 .ci-link-form { display: flex; gap: 8px; margin-top: 8px; }
-.ci-link-form .text-input { flex: 1; }
+.ci-link-form .text-input { flex: 1; min-width: 0; }
+.ci-repair-results { display: grid; gap: 5px; margin: 6px 0 0; padding: 0; list-style: none; }
+.ci-repair-results[hidden] { display: none; }
+.ci-repair-results button { width: 100%; text-align: left; }
 .ci-settings-panel { max-width: 720px; }
 .ci-settings-body { display: grid; gap: 18px; }
 .ci-settings-body h4 { margin: 0 0 8px; }

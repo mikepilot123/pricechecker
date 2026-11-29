@@ -7,6 +7,7 @@
 //                                     owner settings and Meta connections
 // Read-only towards customers: nothing here sends a message to anyone.
 import { applyCors, checkPin, checkOwnerPin, deviceIdForCredential } from "../lib/security.js";
+import { searchTickets } from "../lib/tickets.js";
 import { ensureSchema, sql } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
@@ -260,6 +261,12 @@ async function appAction(req, res) {
       }
       case "contacts": return out({ contacts: (await listContacts({ status: body.status || "", search: body.search || "" })).map(brief) });
       case "search": return out({ contacts: (await findContacts(String(body.query || ""), { limit: 20 })).map(brief) });
+      case "searchRepairs": {
+        const query = String(body.query || "").slice(0, 80).replace(/[%_\\]/g, "").trim().replace(/^#/, "").trim();
+        if (query.length < 2) return out({ repairs: [] });
+        const tickets = await searchTickets({ query, limit: 8 });
+        return out({ repairs: tickets.map(({ id, customerName, device, status }) => ({ id, customerName, device, status })) });
+      }
       case "link": {
         await linkContact(String(body.contactId || ""), { customerPhone: body.customerPhone || "", ticketId: String(body.ticketId || "").replace(/^#/, "").toUpperCase(), reject: !!body.reject }, ctx);
         await refreshContact(String(body.contactId || ""), { settings });
