@@ -692,12 +692,27 @@ await test("owner analysis goes to Sonnet with the refusal fallback enabled", as
   assert.equal(JSON.parse(seen[1].messages.at(-1).content[0].content).totals.grossProfitOnKnownCost, 350);
 });
 
-await test("a runaway tool loop stops at the per-question limit", async () => {
-  script = Array.from({ length: 10 }, () => ({ tools: [{ name: "work_in_progress" }] }));
+await test("Sorin answers with collected results when it reaches the lookup limit", async () => {
+  script = [
+    ...Array.from({ length: 6 }, () => ({ tools: [{ name: "work_in_progress" }] })),
+    { text: "Here is what I found in the repair records." },
+  ];
+  seen.length = 0;
+  const result = await agent.askOrin({ question: "What is waiting on parts?", mode: "fast", ctx: staffCtx });
+  assert.equal(seen.length, 7);
+  assert.equal(result.toolsUsed.length, 6);
+  assert.equal(seen[6].tools.length, 0, "the final call cannot request more tools");
+  assert.match(seen[6].messages.at(-1).content, /lookups.*work_in_progress/);
+  assert.equal(result.answer, "Here is what I found in the repair records.");
+});
+
+await test("Sorin never executes a seventh lookup even if the final model call asks for one", async () => {
+  script = Array.from({ length: 7 }, () => ({ tools: [{ name: "work_in_progress" }] }));
   seen.length = 0;
   const result = await agent.askOrin({ question: "status", mode: "fast", ctx: staffCtx });
-  assert.equal(seen.length, 6, "Fast: at most 6 model calls");
-  assert.match(result.answer, /stopped after 6 lookups/);
+  assert.equal(seen.length, 7);
+  assert.equal(result.toolsUsed.length, 6);
+  assert.match(result.answer, /couldn't finish the answer/);
 });
 
 await test("if Anthropic can't be reached, the reservation is released and nothing else breaks", async () => {
@@ -1106,7 +1121,7 @@ await test("OpenAI uses the cheaper model for fast chat, streams tool calls, and
     assert.equal(body.model, "gpt-5-nano");
     assert.equal(body.store, false);
     assert.equal(body.max_completion_tokens, 2000);
-    const choices = calls.length === 1
+    const choices = calls.length % 2 === 1
       ? [
         { delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: "work_in_progress", arguments: "{" } }] } },
         { delta: { tool_calls: [{ index: 0, function: { arguments: "}" } }] }, finish_reason: "tool_calls" },
@@ -1126,6 +1141,12 @@ await test("OpenAI uses the cheaper model for fast chat, streams tool calls, and
     assert.deepEqual(result.toolsUsed, ["work_in_progress"]);
     assert.equal(calls[1].messages.at(-1).tool_call_id, "call_1");
     assert.equal(result.costUsd, 0.00029);
+    await config.saveOrinSettings({ limits: { fast: { maxRounds: 1 } } });
+    const limited = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    assert.equal(limited.answer, "Here are the waiting repairs.");
+    assert.deepEqual(limited.toolsUsed, ["work_in_progress"]);
+    assert.equal(calls[3].tools, undefined);
+    assert.match(calls[3].messages.at(-1).content, /lookups.*work_in_progress/);
   } finally {
     globalThis.fetch = originalFetch;
     delete process.env.OPENAI_API_KEY;
