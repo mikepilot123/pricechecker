@@ -288,6 +288,24 @@ await test("permissions: staff need the owner's permission; money and profit fol
   assert.equal((await app({ action: "deleteConversation", contactId: "x" }, staff)).status, 403);
 });
 
+await test("repair link suggestions find a repair by client, device or number and respect access", async () => {
+  for (const query of ["Tanya Fake", "iPhone 12", "#" + existing.id]) {
+    const result = await asOwner({ action: "searchRepairs", query });
+    const match = result.payload.repairs.find((repair) => repair.id === existing.id);
+    assert.ok(match, query);
+    assert.deepEqual(Object.keys(match).sort(), ["customerName", "device", "id", "status"]);
+  }
+  for (const query of ["%_", "missing-repair-test-query"]) {
+    assert.deepEqual((await asOwner({ action: "searchRepairs", query })).payload.repairs, []);
+  }
+  await asOwner({ action: "saveSettings", settings: { allowedDevices: [] } });
+  try {
+    assert.equal((await app({ action: "searchRepairs", query: "iPhone 12" }, staff)).status, 403);
+  } finally {
+    await asOwner({ action: "saveSettings", settings: { allowedDevices: [staffDevice] } });
+  }
+});
+
 await test("Sorin's tools: conversation lookup is redacted, permission-checked and cites messages", async () => {
   await store.ingestMessages([{ channel: "whatsapp", contactExternalId: "18685550199", phone: "18685550199", externalId: "pin-msg", direction: "in", sentAt: new Date(), body: "my passcode is 7788 if you need it" }]);
   const ctx = { role: "employee", hidden: [], deviceId: staffDevice, canSeeMoney: true, ciAllowed: true };
