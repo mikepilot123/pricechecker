@@ -2023,4 +2023,33 @@ await test("find expenses: several names at once, the linked repair's customer a
   await db.query("DELETE FROM tickets WHERE id = $1", [rep.id]);
 });
 
+await test("follow-ups keep the records the last answer used (\"please change them\")", async () => {
+  await reset();
+  const { addExpense } = await import("../lib/expenses.js");
+  const { recordRefs } = await import("../lib/orin/refs.js");
+  const day = new Date().toISOString().slice(0, 10);
+  const e1 = await addExpense({ date: day, category: "Other", vendor: "Ingram Refstest", amount: 400, notes: "x" });
+  const e2 = await addExpense({ date: day, category: "Other", vendor: "Sandra Refstest", amount: 200, notes: "x" });
+  const owner = { ...ownerCtx, hidden: [], perms: config.normalizeOrinSettings({}).permissions };
+  script = [{ tools: [{ name: "find_expenses", input: { query: "ingram, sandra refstest" } }] }, { text: "I found the two expenses." }];
+  const first = await agent.askOrin({ question: "find the expenses for ingram and sandra refstest", ctx: owner });
+  script = [{ text: "Drafting the changes." }];
+  await agent.askOrin({ question: "please change them", conversationId: first.conversationId, ctx: owner });
+  const sent = JSON.stringify(seen.at(-1).messages);
+  assert.ok(sent.includes(`expense ${e1.id} — Ingram Refstest · 400`), "the follow-up carries the first expense id");
+  assert.ok(sent.includes(`expense ${e2.id} — Sandra Refstest · 200`));
+  assert.match(sent, /Records this answer used — ids for follow-ups/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /use those ids directly/);
+  // Saved once with the answer (so the replay is identical turn to turn), and never sent to the browser.
+  const conv = await call(orinApi, { action: "conversation", id: first.conversationId, ownerPin: "9876" }, ownerCredential);
+  assert.ok(!JSON.stringify(conv.payload).includes("Records this answer used") && !JSON.stringify(conv.payload.messages.map((m) => m.meta)).includes("refs"));
+  // The line itself: repairs, invoices, drafts skipped, capped.
+  const line = recordRefs([{ result: JSON.stringify({ repairs: [{ id: "TMX1", customer: "Ann", device: "iPhone 12", status: "Repaired" }], invoice: { number: "INV-000123", customer: "Bob" }, changeDraft: { id: "nope", vendor: "x", amount: 1 } }) }]);
+  assert.match(line, /repair TMX1 — Ann · iPhone 12 · Repaired/);
+  assert.match(line, /invoice INV-000123 — Bob/);
+  assert.ok(!line.includes("nope"));
+  assert.equal(recordRefs([{ result: "not json" }]), "");
+  await db.query("DELETE FROM expenses WHERE vendor LIKE '%Refstest'");
+});
+
 console.log(`All ${passed} Sorin tests passed`);
