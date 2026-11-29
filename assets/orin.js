@@ -203,7 +203,12 @@
       </section>`;
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
     $("orinInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        // Nothing typed and an expense card is waiting: Enter saves it (or Save all).
+        if (!$("orinInput").value.trim() && saveWaitingCards()) return;
+        send();
+      }
     });
     $("orinInput").addEventListener("input", autosize);
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
@@ -1440,7 +1445,7 @@
         <label><span>Paid to</span><input class="text-input" data-x="vendor" maxlength="80" value="${esc(d.vendor)}" placeholder="Supplier or shop" /></label>
         <label class="orin-expense-wide"><span>Notes</span><input class="text-input" data-x="notes" maxlength="300" value="${esc(d.notes)}" /></label>
       </div>
-      <p class="orin-fine">${isUpdate ? "Saving updates this expense in Accounting and Cash on hand." : "Saving takes this out of Cash on hand, like any expense added in Accounting."}</p>
+      <p class="orin-fine">${isUpdate ? "Saving updates this expense in Accounting and Cash on hand." : "Saving takes this out of Cash on hand, like any expense added in Accounting."} <span class="orin-kbd-hint">Press <kbd>Enter</kbd> to save.</span></p>
       <p class="orin-error" data-x-error hidden></p>
       <div class="orin-note-actions"><button type="button" class="ghost-btn" data-x-cancel>Discard</button><button type="button" class="primary-btn" data-x-save>${isUpdate ? "Save change" : "Save expense"}</button></div>`;
     card.querySelector("[data-x-cancel]").onclick = () => { card.outerHTML = `<p class="orin-note">${isUpdate ? "Change discarded — the expense is unchanged." : "Expense discarded — nothing was saved."}</p>`; };
@@ -1467,6 +1472,12 @@
       }
     };
     card.querySelector("[data-x-save]").onclick = save;
+    // Enter in any field of the card saves it (Shift+Enter is left alone).
+    card.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.target.closest("button")) return;
+      e.preventDefault();
+      if (!card.querySelector("[data-x-save]").disabled) save();
+    });
     card.classList.add("orin-expense-draft");
     return card;
   }
@@ -1475,6 +1486,17 @@
   // its card shows (edits made on a card are kept). Each is still saved through
   // its own card, one after another, so a card that fails keeps its error and
   // can be fixed and saved on its own.
+  // The newest answer's waiting expense cards: Save all if there are several, else the one card.
+  function saveWaitingCards() {
+    const last = [...document.querySelectorAll("#orinThread .orin-msg-assistant")].pop();
+    if (!last) return false;
+    const all = last.querySelector(".orin-save-all button:not(:disabled)");
+    if (all) { all.click(); return true; }
+    const one = last.querySelector(".orin-expense-draft [data-x-save]:not(:disabled)");
+    if (one) { one.click(); return true; }
+    return false;
+  }
+
   function addSaveAll(answerEl) {
     const cards = () => [...answerEl.querySelectorAll(".orin-expense-draft")].filter((c) => c.isConnected && c.saveDraft);
     if (cards().length < 2) return;
@@ -1482,7 +1504,7 @@
     bar.className = "orin-save-all";
     const n = cards().length;
     const isUpdate = cards().every((c) => c.querySelector("[data-x-save]")?.textContent.includes("change"));
-    bar.innerHTML = `<button type="button" class="primary-btn">${isUpdate ? `Save all ${n} changes` : `Save all ${n} expenses`}</button><span class="orin-fine" role="status">Saves every card below exactly as shown.</span>`;
+    bar.innerHTML = `<button type="button" class="primary-btn">${isUpdate ? `Save all ${n} changes` : `Save all ${n} expenses`}</button><span class="orin-fine" role="status">Saves every card below exactly as shown. <span class="orin-kbd-hint">Or press <kbd>Enter</kbd>.</span></span>`;
     const first = cards()[0];
     first.parentNode.insertBefore(bar, first);
     const btn = bar.querySelector("button");
