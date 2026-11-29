@@ -424,6 +424,19 @@ How it works:
 - A draft's id is the expense id, so tapping Save twice can't record it twice. Amount must be > 0 and ≤ TT$1,000,000; the date can't be in the future or over a year old.
 - Sorin can't delete expenses, and can't mark cash as reclaimable.
 
+### What Sorin can change (permissions)
+
+- Sorin settings → **What Sorin can change** (`settings.permissions`, owner only):
+  - **Notes:** `repairNotes`, `leadNotes`, each `"everyone" | "owner" | "off"`. "Owner only" needs an owner session; it also covers the chat's Save as note (`status.canSaveNote`).
+  - **Expenses** (owner sessions only, always draft-and-confirm): `addExpenses`, `editExpenses`, then, under changing, `editWithdrawals` and `editSupplierCosts`, plus `linkRepairs`.
+- Enforced in four places:
+  - the tools offered to the model (`toolPermitted`, `tool.perm`);
+  - the drafts (`buildDraft` / `buildUpdateDraft`);
+  - the Save actions (`saveNote` / `saveExpense` / `saveExpenseUpdate`), so a card prepared before a switch changed is refused;
+  - Live voice tools, which use the same checks.
+- The preamble tells Sorin what's off, so it can say where to allow it.
+- The older `allowNotes` / `allowExpenses` switches are still accepted. They are derived from the permissions.
+
 ### Expenses linked to a repair
 
 - Any expense can be linked to the repair it was spent on (`expenses.ticket_id`, migration 059; a repair's supplier cost is linked through `tickets.parts_check_expense_id` and can't be moved to another repair). The Expenses tab shows, on each linked expense, the repair, what was charged (price less refunds), everything spent on that repair, and the profit; the repair window lists the other linked expenses with the total profit.

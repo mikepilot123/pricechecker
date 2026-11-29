@@ -524,6 +524,67 @@ await test("expenses: linking an expense to a repair shows that repair's spend a
   await wipeTestExpenses();
 });
 
+await test("permissions: the owner chooses what Sorin can change, and every path follows it", async () => {
+  await reset();
+  const config = await import("../lib/orin/config.js");
+  // Defaults allow everything; the older on/off switches still map onto permissions.
+  const d = config.normalizeOrinSettings({});
+  assert.deepEqual(d.permissions, { repairNotes: "everyone", leadNotes: "everyone", addExpenses: true, editExpenses: true, editWithdrawals: true, editSupplierCosts: true, linkRepairs: true });
+  const legacy = config.normalizeOrinSettings({ allowNotes: false, allowExpenses: false });
+  assert.equal(legacy.permissions.repairNotes, "off");
+  assert.equal(legacy.permissions.linkRepairs, false);
+  assert.equal(config.may({ repairNotes: "owner" }, "repairNotes", "employee"), false);
+  assert.equal(config.may({ repairNotes: "owner" }, "repairNotes", "owner"), true);
+
+  const save = (permissions) => call(orinApi, { action: "saveSettings", settings: { permissions }, ownerPin: "9876" }, ownerCredential);
+  const settingsNow = async () => (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.settings;
+  // Staff can't change them.
+  assert.equal((await call(orinApi, { action: "saveSettings", settings: { permissions: { addExpenses: false } } }, staffCredential)).status, 403);
+
+  // Repair notes: owner only → staff lose the tool and the Save as note button; the owner keeps them.
+  await save({ repairNotes: "owner" });
+  let s = await settingsNow();
+  assert.equal(s.permissions.repairNotes, "owner");
+  assert.equal(s.permissions.leadNotes, "everyone", "a partial save keeps the rest");
+  const staffP = { ...staffCtx, perms: s.permissions };
+  const ownerP = { ...ownerCtx, hidden: [], perms: s.permissions };
+  const toolNames = (c) => toolsFor(c).map((t) => t.name);
+  assert.ok(!toolNames(staffP).includes("add_repair_note"));
+  assert.ok(toolNames(staffP).includes("add_lead_note"));
+  assert.ok(toolNames(ownerP).includes("add_repair_note"));
+  assert.equal((await call(orinApi, { action: "status" }, staffCredential)).payload.canSaveNote, false);
+  assert.equal((await call(orinApi, { action: "status", ownerPin: "9876" }, ownerCredential)).payload.canSaveNote, true);
+  assert.match((await call(orinApi, { action: "saveNote", repair: "#" + r1.id, note: "x" }, staffCredential)).payload.error, /Only the owner/);
+  assert.match(agent.preamble(staffP, null), /adding notes to repairs \(owner only/);
+
+  // Expenses: each switch closes its own path.
+  await save({ repairNotes: "everyone", addExpenses: false, editWithdrawals: false, editSupplierCosts: false, linkRepairs: false });
+  s = await settingsNow();
+  const o = { ...ownerCtx, hidden: [], perms: s.permissions };
+  assert.ok(!toolNames(o).includes("draft_expense"), "adding is off");
+  assert.ok(toolNames(o).includes("draft_expense_update"), "changing is still on");
+  assert.match((await call(orinApi, { action: "saveExpense", draft: { id: "ESRN" + "A".repeat(20), amount: 5, category: "Parts" }, ownerPin: "9876" }, ownerCredential)).payload.error, /Adding expenses from Sorin is switched off/);
+  const tx = (await call(intake, { action: "addBankTransaction", kind: "withdrawal", accountType: "cash", amount: 60, category: "Perm (test)", notes: "x (sorin test)", ownerPin: "9876" }, ownerCredential)).payload.transaction;
+  assert.match((await runTool("draft_expense_update", { expenseId: tx.expenseId, amount: 50 }, o)).content, /withdrawal is switched off/);
+  const plain = (await call(intake, { action: "addExpense", date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Perm (test)", amount: 20, ownerPin: "9876" }, ownerCredential)).payload.expense;
+  assert.match((await runTool("draft_expense_update", { expenseId: plain.id, repairId: r1.id }, o)).content, /Linking expenses to repairs is switched off/);
+  const okDraft = JSON.parse((await runTool("draft_expense_update", { expenseId: plain.id, amount: 25 }, o)).content).expenseDraft;
+  assert.ok(okDraft, "an ordinary change still works");
+  // The save path checks too (a card prepared before the switch changed).
+  assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: { id: plain.id, updatedAt: okDraft.updatedAt, amount: 25, date: okDraft.date, category: "Parts", vendor: "Perm (test)", notes: "", repairId: r1.id }, ownerPin: "9876" }, ownerCredential)).payload.error, /Linking expenses to repairs is switched off/);
+  assert.match(agent.preamble(o, null), /adding new expenses; changing expenses that come from a bank\/cash withdrawal; changing repair supplier costs; linking expenses to repairs/);
+  // Changing off entirely.
+  await save({ editExpenses: false });
+  s = await settingsNow();
+  assert.ok(!toolNames({ ...o, perms: s.permissions }).includes("draft_expense_update"));
+  assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: { id: plain.id }, ownerPin: "9876" }, ownerCredential)).payload.error, /Changing expenses from Sorin is switched off/);
+
+  await save(d.permissions);
+  await db.query("DELETE FROM bank_transactions WHERE id = $1", [tx.id]);
+  await db.exec("DELETE FROM expenses WHERE vendor = 'Perm (test)' OR id LIKE 'BANKEXP_%'");
+  await wipeTestExpenses();
+});
+
 // ---- The conversation loop ---------------------------------------------------
 await test("Sorin answers with a tool lookup, streams the text, and settles every call", async () => {
   await reset();

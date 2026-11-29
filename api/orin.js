@@ -10,7 +10,7 @@ import { ensureSchema } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden } from "../lib/devices.js";
-import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain } from "../lib/orin/config.js";
+import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain, may } from "../lib/orin/config.js";
 import { budgetStatus, usageBreakdown, BudgetError } from "../lib/orin/budget.js";
 import { askOrin, hasApiKey, apiKeyName } from "../lib/orin/agent.js";
 import { listConversations, getMessages, ownsConversation, deleteConversation, purgeOldConversations } from "../lib/orin/store.js";
@@ -59,7 +59,7 @@ export default async function handler(req, res) {
       role = "owner";
     }
     const ciSettings = await getCiSettings();
-    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, allowExpenses: settings.allowExpenses, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
+    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, allowExpenses: settings.allowExpenses, perms: settings.permissions, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
 
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
@@ -69,7 +69,7 @@ export default async function handler(req, res) {
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }
@@ -94,6 +94,9 @@ export default async function handler(req, res) {
         advancedAvailable: (role === "owner" || settings.employeeAdvanced) && budget.advancedAllowed,
         allowNotes: settings.allowNotes,
         allowExpenses: settings.allowExpenses,
+        // What this session may do (the chat's "Save as note" follows canSaveNote).
+        canSaveNote: may(settings.permissions, "repairNotes", role),
+        permissions: settings.permissions,
         // Staff see the budget's state, not its figures.
         budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
         models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] },
@@ -131,7 +134,9 @@ export default async function handler(req, res) {
       }
     }
     if (action === "saveNote") {
-      if (!settings.allowNotes) return res.status(200).json({ ok: false, error: "Saving notes from Sorin is switched off in Sorin settings." });
+      if (!may(settings.permissions, "repairNotes", role)) {
+        return res.status(200).json({ ok: false, error: settings.permissions.repairNotes === "owner" ? "Only the owner can save repair notes from Sorin (Sorin settings)." : "Saving notes from Sorin is switched off in Sorin settings." });
+      }
       const result = await saveNoteFromChat({ repair: body.repair, note: body.note });
       if (result.error) return res.status(200).json({ ok: false, error: result.error });
       return res.status(200).json({ ok: true, ...result });
@@ -139,10 +144,10 @@ export default async function handler(req, res) {
     if (action === "saveExpenseUpdate") {
       // The owner's tap on an edit card: same guards as saving a new expense.
       if (ownerOnly()) return;
-      if (!settings.allowExpenses) return res.status(200).json({ ok: false, error: "Expenses from Sorin are switched off in Sorin settings." });
+      if (!settings.permissions.editExpenses) return res.status(200).json({ ok: false, error: "Changing expenses from Sorin is switched off in Sorin settings." });
       if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting isn't available on this device." });
       try {
-        const expense = await saveExpenseUpdate(body.draft);
+        const expense = await saveExpenseUpdate(body.draft, settings.permissions);
         return res.status(200).json({ ok: true, expense: { id: expense.id, date: expense.date, category: expense.category, vendor: expense.vendor, amount: expense.amount } });
       } catch (err) {
         return res.status(200).json({ ok: false, error: err.message || "The expense couldn't be changed." });
@@ -151,10 +156,10 @@ export default async function handler(req, res) {
     if (action === "saveExpense") {
       // The owner's tap on a draft card: owner PIN, Accounting visible on this device, setting on.
       if (ownerOnly()) return;
-      if (!settings.allowExpenses) return res.status(200).json({ ok: false, error: "Expenses from Sorin are switched off in Sorin settings." });
+      if (!settings.permissions.addExpenses) return res.status(200).json({ ok: false, error: "Adding expenses from Sorin is switched off in Sorin settings." });
       if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting isn't available on this device." });
       try {
-        const expense = await saveExpenseDraft(body.draft);
+        const expense = await saveExpenseDraft(body.draft, settings.permissions);
         return res.status(200).json({ ok: true, expense: { id: expense.id, date: expense.date, category: expense.category, vendor: expense.vendor, amount: expense.amount } });
       } catch (err) {
         return res.status(200).json({ ok: false, error: err.message || "The expense couldn't be saved." });

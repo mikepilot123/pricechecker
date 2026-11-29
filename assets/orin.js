@@ -257,7 +257,7 @@
       <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}</span>
       <button type="button" class="orin-copy" data-copy>Copy</button>
       ${synth ? `<button type="button" class="orin-copy" data-speak>Listen</button>` : ""}
-      ${status?.allowNotes !== false ? `<button type="button" class="orin-copy" data-save-note>Save as note</button>` : ""}
+      ${(status?.canSaveNote ?? status?.allowNotes) !== false ? `<button type="button" class="orin-copy" data-save-note>Save as note</button>` : ""}
     </div>`;
   }
 
@@ -1334,6 +1334,10 @@
       document.body.appendChild(modal);
       modal.addEventListener("click", (e) => { if (e.target === modal || e.target.closest("[data-orin-close]")) modal.hidden = true; });
     }
+    const perms = s.permissions || {};
+    const noteSelect = (key, title, hint) => `<div class="orin-perm-row"><label for="orinPerm_${key}"><strong>${esc(title)}</strong><small>${esc(hint)}</small></label>
+      <span class="select-wrap"><select class="text-input select-input" id="orinPerm_${key}">${[["everyone", "Everyone"], ["owner", "Owner only"], ["off", "Off"]].map(([v, l]) => `<option value="${v}" ${(perms[key] || "everyone") === v ? "selected" : ""}>${l}</option>`).join("")}</select></span></div>`;
+    const permToggle = (key, title, hint) => `<label class="reclaim-toggle"><input type="checkbox" id="orinPerm_${key}" ${perms[key] !== false ? "checked" : ""} /><span><strong>${esc(title)}</strong><small>${esc(hint)}</small></span></label>`;
     modal.innerHTML = `
       <div class="modal-panel orin-settings-panel" role="dialog" aria-modal="true" aria-labelledby="orinSettingsTitle">
         <div class="modal-header"><div><p class="modal-eyebrow">Sorin</p><h3 id="orinSettingsTitle">Settings &amp; usage</h3></div>
@@ -1380,8 +1384,21 @@
             <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
-            <label class="reclaim-toggle"><input type="checkbox" id="orinSetNotes" ${s.allowNotes ? "checked" : ""} /><span><strong>Sorin may add notes</strong><small>When asked, Sorin adds internal notes to repairs and leads, starting "Sorin:". It can't edit or delete notes or change anything else.</small></span></label>
-            <label class="reclaim-toggle"><input type="checkbox" id="orinSetExpenses" ${s.allowExpenses ? "checked" : ""} /><span><strong>Sorin may prepare and change expenses</strong><small>You ask; Sorin fills in an expense card, or a change to an existing expense, showing old and new values. Nothing is saved until you tap Save.</small></span></label>
+            <section class="orin-perms" aria-labelledby="orinPermsTitle">
+              <h4 id="orinPermsTitle">What Sorin can change</h4>
+              <p class="orin-fine">Sorin only changes what's allowed here, and only when someone asks. It can't delete anything, and expenses are never saved until the owner taps Save on the card.</p>
+              <p class="orin-perms-group">Notes</p>
+              ${noteSelect("repairNotes", "Add notes to repairs", "Internal notes, starting \"Sorin:\" — also the chat's Save as note.")}
+              ${noteSelect("leadNotes", "Add notes to leads", "Notes on enquiries in Leads.")}
+              <p class="orin-perms-group">Expenses <small>(owner only — you confirm each one)</small></p>
+              ${permToggle("addExpenses", "Prepare new expenses", "Sorin fills in an expense card for you to check and save.")}
+              ${permToggle("editExpenses", "Change existing expenses", "Amount, date, category, who was paid or notes — shown as old → new.")}
+              <div class="orin-perms-sub" id="orinPermsEditSub">
+                ${permToggle("editWithdrawals", "Including expenses from bank or cash withdrawals", "Saving also changes the withdrawal on the Bank account page.")}
+                ${permToggle("editSupplierCosts", "Including repair supplier costs", "Saving also updates that repair's Supplier cost.")}
+              </div>
+              ${permToggle("linkRepairs", "Link expenses to repairs", "So the repair's spend and profit include them.")}
+            </section>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
             <p class="orin-fine">Models: ${esc((s.provider === "gemini" ? s.geminiModels.fast : [s.models.fast]).map(modelName).join(" → "))} (Fast) · ${esc((s.provider === "gemini" ? s.geminiModels.advanced : [s.models.advanced]).map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
@@ -1412,13 +1429,26 @@
         btn.innerHTML = label;
       }
     };
+    // The two "Including …" switches only apply while changing expenses is allowed.
+    const syncPermSub = () => {
+      const on = $("orinPerm_editExpenses").checked;
+      $("orinPermsEditSub").classList.toggle("is-disabled", !on);
+      $("orinPermsEditSub").querySelectorAll("input").forEach((i) => { i.disabled = !on; });
+    };
+    $("orinPerm_editExpenses").onchange = syncPermSub;
+    syncPermSub();
+    const readPermissions = () => ({
+      repairNotes: $("orinPerm_repairNotes").value,
+      leadNotes: $("orinPerm_leadNotes").value,
+      ...Object.fromEntries(["addExpenses", "editExpenses", "editWithdrawals", "editSupplierCosts", "linkRepairs"].map((k) => [k, $("orinPerm_" + k).checked])),
+    });
     $("orinSettingsSave").onclick = async () => {
       const budget = Number($("orinSetBudget").value);
       const errEl = $("orinSettingsError");
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, allowNotes: $("orinSetNotes").checked, allowExpenses: $("orinSetExpenses").checked, voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();
