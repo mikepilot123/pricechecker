@@ -2240,4 +2240,65 @@ await test("supplier emails: a 'has been Shipped!' email with the total in its P
   setGmailFetch(null); gemini.setGeminiFetch(null);
 });
 
+await test("supplier emails: asking about a supplier by name searches Gmail for it (even unlisted, months back) and adds it", async () => {
+  const { setGmailFetch } = await import("../lib/gmail-link.js");
+  const { encrypt } = await import("../lib/email.js");
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client.apps.googleusercontent.com"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  await db.query("INSERT INTO app_settings (key, value) VALUES ('gmail_link', $1::jsonb)", [JSON.stringify({ refresh: encrypt("rt1"), email: "shop@example.test", connectedAt: new Date().toISOString() })]);
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }] } });
+  const day = 864e5, now = Date.now(), enc = (t) => Buffer.from(t).toString("base64url");
+  const mail = (id, ago, from, subject, text) => ({ id, internalDate: String(now - ago * day), payload: { mimeType: "text/plain", headers: [{ name: "From", value: from }, { name: "Subject", value: subject }], body: { data: enc(text) } } });
+  const msgs = {
+    p1: mail("p1", 33, "Phone Lcd Parts <sales@phonelcdparts.com>", "PLP - Invoice for your PhoneLCDParts order", "Thanks for choosing PhoneLCDParts. Invoice INV-1246 for order 1246. Total: $318.40"),
+    p2: mail("p2", 87, "Phone Lcd Parts <sales@phonelcdparts.com>", "PLP - Invoice for your PhoneLCDParts order", "Thanks for choosing PhoneLCDParts. Invoice INV-1234 for order 1234. Total: $95.00"),
+    p3: mail("p3", 16, "Phone Lcd Parts <sales@phonelcdparts.com>", "PLP - Return Label", "Your return label has been generated."),
+  };
+  const queries = [];
+  setGmailFetch(async (u) => {
+    const url = String(u), json = (v) => ({ ok: true, status: 200, json: async () => v });
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return json({ access_token: "at1" });
+    if (url.includes("/messages?")) {
+      const q = new URL(url).searchParams.get("q"); queries.push(q);
+      return json({ messages: /phone lcd parts/.test(q) || /phonelcdparts/.test(q) ? [{ id: "p3" }, { id: "p1" }, { id: "p2" }] : [] });
+    }
+    return json(msgs[decodeURIComponent(url.split("/messages/")[1].split("?")[0])]);
+  });
+  gemini.setGeminiFetch(async (_u, init) => {
+    const p = JSON.parse(init.body).contents[0].parts[0].text;
+    const n = (p.match(/Invoice INV-(\d+) for order/) || [])[1];
+    const reply = n ? { isOrder: true, orderNumber: n, currency: "USD", total: n === "1246" ? 318.4 : 95, orderDate: "", items: "LCDs" } : { isOrder: false };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] }) };
+  });
+  const o = { ...ownerCtx, hidden: [] };
+  const r = JSON.parse((await runTool("supplier_orders", { supplier: "Phone LCD Parts" }, o)).content);
+  // Searched by name (sender name, the name run together, the subject), 120 days back, not sent mail.
+  assert.match(queries.at(-1), /from:"phone lcd parts"/);
+  assert.match(queries.at(-1), /from:phonelcdparts/);
+  assert.match(queries.at(-1), /newer_than:120d/);
+  assert.match(queries.at(-1), /-in:sent/);
+  assert.equal(r.scan.found, 3);
+  assert.equal(r.scan.newOrders, 2, "both invoices — one 33 days old, one 87 days old");
+  assert.deepEqual(r.orders.map((x) => [x.supplier, x.orderNumber, x.amountTtd]).sort(), [["Phone LCD Parts", "1234", 665], ["Phone LCD Parts", "1246", 2228.8]]);
+  assert.ok(r.recentEmails.some((e) => /Return Label/.test(e.subject) && e.outcome === "not an order"));
+  // Added to the supplier list, so the regular checks search it from now on.
+  assert.deepEqual(r.scan.addedSupplier, { name: "Phone LCD Parts", sender: "phonelcdparts.com" });
+  const sm = (await config.getOrinSettings()).supplierMail;
+  assert.deepEqual(sm.suppliers.map((x) => x.sender), ["mobilesentrix.com", "phonelcdparts.com"]);
+  // The regular check searches each supplier on its own.
+  queries.length = 0;
+  const { scanSupplierMail } = await import("../lib/orin/supplier-orders.js");
+  await scanSupplierMail(await config.getOrinSettings(), { force: true });
+  assert.deepEqual(queries.map((q) => q.match(/from:\(([^)]+)\)/)[1]), ["mobilesentrix.com", "phonelcdparts.com"]);
+  // A name that finds nothing says so, and adds nothing.
+  const none = JSON.parse((await runTool("supplier_orders", { supplier: "Injured Gadgets" }, o)).content);
+  assert.equal(none.scan.found, 0);
+  assert.equal(none.scan.addedSupplier, null);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /call supplier_orders with supplier set to that name/);
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }] } });
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  setGmailFetch(null); gemini.setGeminiFetch(null);
+});
+
 console.log(`All ${passed} Sorin tests passed`);
