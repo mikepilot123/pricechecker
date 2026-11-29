@@ -488,3 +488,13 @@ Tool calls recheck role, settings and device access. New edits also require an e
   - OpenAI requests carry a `prompt_cache_key` per conversation (a hash), so follow-ups reach the cache that holds the earlier turns. Claude uses automatic `cache_control`; Gemini caches implicitly.
 - The usage panel in Sorin settings shows the month's cache reuse ("Reused from the AI's prompt cache").
 >>>>>>> origin/main
+
+## Invoices from Sorin
+
+- **`draft_invoice`** (permission `createInvoice`, Invoices group, owner only, default owner): the owner asks ("invoice Lorenzo's iPad", "bill Marcus for a screen protector and a case"); Sorin finds the repair, then prepares a card showing the customer, each line and the total. Nothing is created until the owner taps **Create invoice** (`action: "saveMoneyChange"`, the same signed, device-bound, 30-minute draft as repair prices).
+  - Two ways in: `repairIds` bills each repair (device and issues at its recorded price) to that repair's customer; or give the customer and lines (description, qty, rate in TTD). Lines override repair pricing.
+  - What a repair has already paid (its own record) is carried onto the invoice as the payment made — Sorin never records a payment.
+  - A repair that already has an invoice is refused (nothing is billed twice); Sorin can't send, email, edit or delete invoices — those stay on the Invoices page.
+  - Created through the app's own `createInvoice` (sequential invoice number, the standard notes, Zoho sync if connected), with a request id so tapping Create twice returns the same invoice. The card then shows the number and a link.
+  - Needs the device to show invoice figures; the confirm re-checks owner session, permission and device.
+- "invoice …", "bill …", "make/generate/issue/raise …" now count as requests to change something (`CHANGE_REQUEST`), so the edit tools are offered; questions about invoices still only read.

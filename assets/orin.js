@@ -36,7 +36,7 @@
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
     data_quality: "Checking data quality",
-    list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
+    list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_invoice: "Preparing the invoice", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
   const MODEL_NAMES = { "gpt-5-nano": "GPT-5 nano", "gpt-5-mini": "GPT-5 mini", "gpt-6-luna": "GPT-6 Luna", "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
   // "gemini-3.6-flash" → "Gemini 3.6 Flash"; "gemini-3.5-flash-lite" → "Gemini 3.5 Flash Lite".
@@ -1226,7 +1226,7 @@
     card.innerHTML = `
       <p class="field-label">${esc(draft.title)}</p>
       <ul class="ci-list-plain">${draft.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
-      <button type="button" class="btn-primary">Save change</button>
+      <button type="button" class="btn-primary">${esc(draft.button || "Save change")}</button>
       <p class="field-error" role="status" hidden></p>`;
     const button = card.querySelector("button");
     const feedback = card.querySelector("[role=status]");
@@ -1234,8 +1234,14 @@
       feedback.hidden = true;
       button.disabled = true;
       try {
-        await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
-        button.textContent = "Saved";
+        const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
+        if (record?.number) {
+          // An invoice: show its number with a link to open it.
+          const url = `${location.origin}/api/invoice?token=${encodeURIComponent(record.token)}`;
+          button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> created — <a href="${esc(url)}" target="_blank" rel="noopener">open it</a>. Balance due TT$${Number(record.balanceDue || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}.` }));
+        } else {
+          button.textContent = "Saved";
+        }
       } catch (err) {
         feedback.textContent = err.message;
         feedback.hidden = false;

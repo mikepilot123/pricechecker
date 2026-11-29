@@ -1428,4 +1428,77 @@ await test("price, sales status and bank drafts require a current owner confirma
   assert.equal((await listBankTransactions()).length, before + 1);
 });
 
+await test("invoices: Sorin drafts one, the owner confirms it, and it's created once", async () => {
+  const { addTicket } = await import("../lib/tickets.js");
+  const { getInvoiceForTicket, listInvoices } = await import("../lib/invoices.js");
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { createInvoice: "owner" } };
+  const ticket = await addTicket({ customerName: "Invoice Fake (test)", phone: "8680009911", device: "iPad 10", issues: "Screen Cracked / Broken", repairCost: 900 });
+  await db.query("UPDATE tickets SET amount_paid = 200 WHERE id = $1", [ticket.id]);
+  const draftOf = async (input, c = ctx) => runTool("draft_invoice", input, c);
+  const save = (draft) => call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+  const before = (await listInvoices()).length;
+
+  // From a repair: bills it at its price to its customer, carrying what it has paid; saves nothing yet.
+  const r = await draftOf({ repairIds: [ticket.id] });
+  assert.equal(r.isError, false, r.content);
+  const draft = JSON.parse(r.content).changeDraft;
+  assert.equal(draft.button, "Create invoice");
+  assert.match(draft.lines.join("\n"), /For Invoice Fake \(test\) · 8680009911/);
+  assert.match(draft.lines.join("\n"), /iPad 10 Repair — Screen Cracked \/ Broken · TT\$900\.00/);
+  assert.match(draft.lines.join("\n"), /Total TT\$900\.00 · already paid TT\$200\.00 · balance TT\$700\.00/);
+  assert.equal((await listInvoices()).length, before, "a draft creates nothing");
+
+  // Guards: owner only, Accounting-style section hidden, permission off, tampering.
+  assert.match((await draftOf({ repairIds: [ticket.id] }, { ...staffCtx, perms: { createInvoice: "owner" } })).content, /Not permitted/);
+  assert.match((await draftOf({ repairIds: [ticket.id] }, { ...ctx, hidden: ["invoiceFigures"] })).content, /Not permitted/);
+  assert.match((await draftOf({ repairIds: [ticket.id] }, { ...ctx, perms: { createInvoice: "off" } })).content, /Not permitted/);
+  assert.ok(!toolsFor({ ...ctx, perms: { createInvoice: "off" } }).some((t) => t.name === "draft_invoice"));
+  assert.equal((await save({ ...draft, payload: draft.payload.replace("8680009911", "8680009912").replace(ticket.id, "NOPE") })).payload.ok, false, "a changed payload doesn't verify");
+  await config.saveOrinSettings({ permissions: { createInvoice: "off" } });
+  assert.match((await save(draft)).payload.error, /not permitted/);
+  await config.saveOrinSettings({ permissions: { createInvoice: "owner" } });
+  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).status, 403, "staff can't confirm");
+
+  // Confirm: one invoice, linked to the repair, with the recorded payment; tapping again returns the same one.
+  const first = await save(draft);
+  assert.equal(first.payload.ok, true, first.payload.error);
+  assert.match(first.payload.record.number, /^INV/);
+  assert.equal(first.payload.record.balanceDue, 700);
+  assert.ok(first.payload.record.token);
+  const second = await save(draft);
+  assert.equal(second.payload.record.id, first.payload.record.id);
+  assert.equal((await listInvoices()).length, before + 1, "created once");
+  const invoice = await getInvoiceForTicket(ticket.id);
+  assert.equal(invoice.id, first.payload.record.id);
+  assert.equal(invoice.total, 900);
+  assert.equal(invoice.paymentMade, 200);
+  assert.equal(invoice.billTo.name, "Invoice Fake (test)");
+
+  // That repair can't be invoiced again.
+  assert.match((await draftOf({ repairIds: [ticket.id] })).content, /already has invoice/);
+  // From lines: customer and lines given; a missing customer, no lines, or an unknown repair is refused clearly.
+  const lines = await draftOf({ billTo: { name: "Walk In (test)", phone: "8680009913" }, items: [{ description: "Screen protector", rate: 50, qty: 2 }, { description: "Case", rate: 75.5 }] });
+  assert.equal(lines.isError, false, lines.content);
+  assert.match(JSON.parse(lines.content).changeDraft.lines.join("\n"), /Total TT\$175\.50/);
+  const made = await save(JSON.parse(lines.content).changeDraft);
+  assert.equal(made.payload.ok, true, made.payload.error);
+  assert.equal(made.payload.record.total, 175.5);
+  assert.match((await draftOf({ items: [{ description: "x", rate: 5 }] })).content, /customer's name/);
+  assert.match((await draftOf({ billTo: { name: "Nobody" } })).content, /at least one line/);
+  assert.match((await draftOf({ repairIds: ["NOPE999"] })).content, /no repair #NOPE999/);
+
+  // Natural ways of asking count as a request to change something; questions about invoices don't.
+  const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
+  for (const q of ["Invoice Lorenzo's iPad", "create an invoice for Lorenzo", "Can you invoice Lorenzo for the iPad?", "make an invoice for Marcus", "bill Lorenzo for the screen", "please generate an invoice for repair #X", "Raise an invoice for Marcus"]) assert.ok(CHANGE_REQUEST.test(q), q);
+  for (const q of ["What did Lorenzo's invoice say?", "How many invoices did we make?", "Which invoices are unpaid?"]) assert.ok(!CHANGE_REQUEST.test(q), q);
+
+  // Sorin is told how to use it, and can't send or edit invoices.
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_invoice/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /can't send, email, edit or delete invoices/);
+  const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
+  assert.ok(catalog.some((p) => p.key === "createInvoice" && p.group === "Invoices" && p.ownerOnly));
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
+  await db.query("DELETE FROM tickets WHERE id = $1", [ticket.id]);
+});
+
 console.log(`All ${passed} Sorin tests passed`);
