@@ -9769,3 +9769,9 @@ body.orin-vm-open { overflow: hidden; }
 .orin-next { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .orin-chip-next { font-size: 0.86rem; padding: 6px 12px; }
 .orin-chip-next::before { content: "→ "; color: var(--orin, #5b3fd9); font-weight: 700; }
+
+/* Invoice email action uses the platform blue, not Sorin purple. */
+.orin-invoice-send { background: var(--accent); border-color: var(--accent); color: #fff; }
+.orin-invoice-send:hover:not(:disabled) { filter: brightness(0.92); }
+.orin-invoice-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.orin-invoice-send[hidden] { display: none; }
