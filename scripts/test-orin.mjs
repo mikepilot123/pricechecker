@@ -194,6 +194,29 @@ await test("metrics: profit only over repairs whose cost is known; unknown cost 
   assert.equal(w.waitingOnParts[0].id, r4.id);
 });
 
+await test("metrics: total invoiced is summed from invoices dated in each period, picked up or not", async () => {
+  const { createInvoice } = await import("../lib/invoices.js");
+  const day = (offset) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
+  // A 7-day period ending today; the comparison is the 7 days before it.
+  const from = day(-6), to = day(0);
+  await createInvoice({ billTo: { name: "Now A (test)" }, items: [{ description: "Screen", qty: 1, rate: 500 }], invoiceDate: day(-1), paymentMade: 200 });
+  await createInvoice({ billTo: { name: "Now B (test)" }, items: [{ description: "Battery", qty: 2, rate: 150 }], invoiceDate: day(0) });
+  await createInvoice({ billTo: { name: "Before A (test)" }, items: [{ description: "Port", qty: 1, rate: 400 }], invoiceDate: day(-8) });
+  await createInvoice({ billTo: { name: "Before B (test)" }, items: [{ description: "Software", qty: 1, rate: 250.5 }], invoiceDate: day(-13) });
+  await createInvoice({ billTo: { name: "Older (test)" }, items: [{ description: "Old", qty: 1, rate: 999 }], invoiceDate: day(-20) });
+  const s = await metrics.businessSummary({ from, to });
+  assert.equal(s.invoiced.current.count, 2);
+  assert.equal(s.invoiced.current.total, 800, "500 + 2 × 150");
+  assert.equal(s.invoiced.current.paid, 200);
+  assert.equal(s.invoiced.current.outstanding, 600);
+  assert.equal(s.invoiced.previous.total, 650.5, "400 + 250.50 in the 7 days before");
+  assert.equal(s.changes.invoiced.absolute, 149.5);
+  assert.ok(s.notes.some((n) => /'invoiced' is the total of all invoices/.test(n)));
+  const hidden = await metrics.businessSummary({ from, to, includeMoney: false });
+  assert.equal(hidden.invoiced, undefined, "no money figures when accounting is hidden");
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
+});
+
 // ---- Permissions ----------------------------------------------------------------
 await test("staff get operational tools only; owner tools follow device sections", async () => {
   const staffTools = toolsFor(staffCtx).map((t) => t.name);
