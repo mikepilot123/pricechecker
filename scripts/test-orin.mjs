@@ -1760,6 +1760,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client";
   process.env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
   process.env.CRON_SECRET = "cron-test";
+  process.env.PUBLIC_APP_URL = "https://app.test";
   const owner = (body) => call(orinApi, { ownerPin: "9876", ...body }, ownerCredential);
   const getCall = async (query, headers = {}) => {
     let payload; let status = 200; let html = "";
@@ -1800,7 +1801,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
     if (u.startsWith("https://oauth2.googleapis.com/revoke")) { revoked++; return json({}); }
     assert.ok(/^Bearer at[12]$/.test(init.headers?.Authorization), "Gmail calls carry the access token");
     if (u.endsWith("/profile")) return json({ emailAddress: "shop@example.test" });
-    if (u.includes("/messages?")) { assert.match(decodeURIComponent(u), /from:\(mobilesentrix\.com\) newer_than:14d/); return json({ messages: Object.keys(messages).map((id) => ({ id })) }); }
+    if (u.includes("/messages?")) { assert.match(decodeURIComponent(u.replace(/\+/g, " ")), /from:\(mobilesentrix\.com\) newer_than:14d/); return json({ messages: Object.keys(messages).map((id) => ({ id })) }); }
     const id = decodeURIComponent(u.split("/messages/")[1].split("?")[0]);
     return json(messages[id]);
   });
@@ -1921,7 +1922,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   assert.equal((await gmailStatus()).connected, false);
 
   await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link'); DELETE FROM expenses WHERE vendor = 'Mobilesentrix'");
-  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET; delete process.env.CRON_SECRET;
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET; delete process.env.CRON_SECRET; delete process.env.PUBLIC_APP_URL;
   setGmailFetch(null); gemini.setGeminiFetch(null);
 });
 

@@ -9710,6 +9710,11 @@ body.orin-vm-open { overflow: hidden; }
 /* Sorin settings: what Sorin can change */
 .orin-perms { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--bg-soft); }
 .orin-perms h4 { margin: 0; font-size: 1rem; }
+.expense-suggested { margin: 10px 0; padding: 10px 12px; border: 1px dashed var(--accent, #5b4bd1); border-radius: 12px; background: color-mix(in srgb, var(--accent, #5b4bd1) 6%, transparent); }
+.expense-suggested .field-label { margin: 0 0 6px; }
+.expense-suggested-tag { font-weight: 400; font-size: 0.75rem; color: var(--text-dim); }
+.expense-suggested-row { border-style: dashed; }
+.orin-supplier-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
 .orin-perms-group { margin: 6px 0 0; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); }
 .orin-perms-group small { font-weight: 400; letter-spacing: 0; text-transform: none; }
 .orin-perm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

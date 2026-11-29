@@ -623,6 +623,75 @@
     else console.warn(message);
   }
 
+  // ---- Suggested expenses: supplier orders Sorin found in the owner's email ----------
+  // Owner mode only (the same 12-hour owner PIN as Sorin and Pending expenses).
+  // Nothing is saved from here: "Review & add" opens the normal expense form,
+  // filled in, and the owner taps Save as usual.
+  const SORIN_URL = INTAKE_URL.replace("/api/intake", "/api/orin");
+  const LS_OWNER_PIN = "rpc_parts_owner_pin";
+  const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
+  let supplierSuggestions = [];
+  function ownerPinValue() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LS_OWNER_PIN) || "null");
+      if (saved && saved.pin && Date.now() - Number(saved.at) < OWNER_PIN_TTL_MS) return String(saved.pin);
+    } catch (_) { /* ignore */ }
+    return "";
+  }
+  async function sorinCall(payload) {
+    const res = await fetch(SORIN_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ pin: pin(), ownerPin: ownerPinValue(), ...payload }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) throw new Error(data.error || "HTTP " + res.status);
+    return data;
+  }
+  function renderSupplierSuggestions() {
+    const box = $("expenseSuggested");
+    if (!box) return;
+    if (!supplierSuggestions.length) { box.hidden = true; box.innerHTML = ""; return; }
+    box.innerHTML = `<p class="field-label">Suggested <span class="expense-suggested-tag">from your supplier emails · needs your OK</span></p>` +
+      supplierSuggestions.map((o) => `
+        <article class="ops-row expense-row expense-suggested-row">
+          <div>
+            <strong>${esc(o.suggestion.category)} · ${expenseMoney(o.suggestion.amount)}</strong>
+            <p>${esc(o.suggestion.vendor)} · ${esc(o.suggestion.notes)}</p>
+            <small>${esc(formatDate(o.suggestion.date))} · not in your expenses yet</small>
+          </div>
+          <div class="ops-row-actions">
+            <button type="button" class="primary-btn" data-suggest-add="${esc(o.key)}">Review &amp; add</button>
+            <button type="button" class="danger-text" data-suggest-dismiss="${esc(o.key)}">Dismiss</button>
+          </div>
+        </article>`).join("");
+    box.hidden = false;
+  }
+  async function loadSupplierSuggestions() {
+    if (!$("expenseSuggested")) return;
+    if (!ownerPinValue() || window.RPC_DEVICE_ACCESS?.isHidden("accounting")) { supplierSuggestions = []; renderSupplierSuggestions(); return; }
+    try {
+      await sorinCall({ action: "supplierScan" }).catch(() => null); // the server checks at most every 10 minutes
+      supplierSuggestions = (await sorinCall({ action: "supplierOrders" })).orders || [];
+    } catch (_) { supplierSuggestions = []; }
+    renderSupplierSuggestions();
+  }
+  async function handleSuggestedClick(event) {
+    const add = event.target.closest("[data-suggest-add]");
+    const dismiss = event.target.closest("[data-suggest-dismiss]");
+    if (add) {
+      const order = supplierSuggestions.find((o) => o.key === add.dataset.suggestAdd);
+      if (!order) return;
+      openNewExpenseForm();
+      const s = order.suggestion;
+      $("expenseDate").value = s.date;
+      $("expenseCategory").value = s.category;
+      $("expenseVendor").value = s.vendor;
+      $("expenseAmount").value = s.amount;
+      $("expenseNotes").value = s.notes;
+    } else if (dismiss) {
+      if (!confirm("Dismiss this suggestion? It won't be suggested again.")) return;
+      try { supplierSuggestions = (await sorinCall({ action: "supplierDismiss", key: dismiss.dataset.suggestDismiss })).orders || []; } catch (_) { /* keep the list */ }
+      renderSupplierSuggestions();
+    }
+  }
+
   let expensesLoadInFlight = null;
   function loadExpenses() {
     if (expensesLoadInFlight) return expensesLoadInFlight;
@@ -633,6 +702,7 @@
         setRepairSpend(data.repairs, true);
         await migrateLegacyExpenses();
         renderExpenses();
+        loadSupplierSuggestions();
       } catch (err) {
         console.warn("Couldn't sync expenses:", err);
         notifyExpenseError("Couldn't sync expenses — showing this device's last saved copy.");
@@ -719,6 +789,8 @@
     });
 
     $("expenseList")?.addEventListener("click", handleExpenseListClick);
+    $("expenseSuggested")?.addEventListener("click", handleSuggestedClick);
+    window.addEventListener("rpc-owner-mode-change", loadSupplierSuggestions);
     $("expenseReclaimList")?.addEventListener("click", handleExpenseListClick);
     $("expenseCategoryChips")?.addEventListener("click", handleExpenseChipClick);
 
@@ -801,6 +873,8 @@
   function closeExpenseForm() {
     $("expenseFormModal").hidden = true;
     editingExpenseId = null;
+    // A suggestion that was just saved as an expense drops off the list.
+    if (supplierSuggestions.length) setTimeout(loadSupplierSuggestions, 600);
   }
 
   async function saveExpenseForm() {

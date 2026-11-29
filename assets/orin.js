@@ -297,10 +297,21 @@
   // counts them). Owner and staff get different ones. The page / time-of-day
   // questions stay underneath, trimmed so there are never more than six chips.
   let liveRequest = 0;
+  // Owner: check the linked Gmail for supplier orders now and then (the server
+  // skips it if it checked in the last 10 minutes, or Gmail isn't linked). New
+  // orders show up in "Needs your attention".
+  let lastSupplierScan = 0;
+  function scanSupplierMail(role) {
+    if (role !== "owner" || Date.now() - lastSupplierScan < 10 * 60 * 1000) return;
+    lastSupplierScan = Date.now();
+    post({ action: "supplierScan" }).then((r) => { if (r.newOrders > 0) loadLiveSuggestions(role); }).catch(() => {});
+  }
+
   async function loadLiveSuggestions(role) {
     const mine = ++liveRequest;
     let list = [];
     try { list = (await post({ action: "suggestions" })).suggestions || []; } catch (_) { return; }
+    scanSupplierMail(role);
     const box = $("orinLive");
     if (mine !== liveRequest || !box || !list.length || (status?.role === "owner" ? "owner" : "employee") !== role) return;
     box.innerHTML = `<p class="orin-live-title">${role === "owner" ? "Needs your attention" : "Needs doing"}</p>
@@ -1582,8 +1593,8 @@
   async function openSettings() {
     let data;
     try {
-      const [s, u] = await Promise.all([post({ action: "getSettings" }), post({ action: "usage" })]);
-      data = { ...s, ...u };
+      const [s, u, g] = await Promise.all([post({ action: "getSettings" }), post({ action: "usage" }), post({ action: "gmailStatus" }).catch(() => ({ gmail: null }))]);
+      data = { ...s, ...u, gmail: g.gmail };
     } catch (err) { window.RPC_TOAST?.("Couldn't load Sorin settings: " + err.message); return; }
     const s = data.settings;
     const b = data.budget;
@@ -1667,6 +1678,22 @@
             <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
+            <section class="orin-supplier" aria-labelledby="orinSupplierTitle">
+              <h4 id="orinSupplierTitle">Supplier emails</h4>
+              <p class="orin-fine">Link your Gmail (read-only) and Sorin spots order emails from your suppliers, converts the total to TTD and checks whether the expense is recorded. It suggests the expense — nothing is saved until you confirm. Owner mode only.</p>
+              ${!data.gmail ? `<p class="orin-fine">Gmail status isn't available on this device.</p>`
+                : !data.gmail.configured ? `<p class="orin-fine"><strong>Not set up on the server yet.</strong> The Google sign-in app (GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET) hasn't been added, so Connect is unavailable.</p>`
+                : data.gmail.connected ? `<p class="orin-fine">✓ Connected to <strong>${esc(data.gmail.email || "Gmail")}</strong> (read-only).</p>
+                    <div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinSupplierScan">Check now</button> <button type="button" class="ghost-btn" id="orinGmailOff">Disconnect Gmail</button></div>`
+                : `<div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinGmailConnect">Connect Gmail</button></div>`}
+              <p class="orin-fine" id="orinSupplierMsg" role="status" hidden></p>
+              <label class="reclaim-toggle"><input type="checkbox" id="orinSupEnabled" ${s.supplierMail?.enabled ? "checked" : ""} /><span><strong>Look for supplier orders</strong><small>Checks when you open owner mode (at most every 10 minutes) and once a day.</small></span></label>
+              <label class="field-label" for="orinSupSenders">Supplier email domains <small>(comma separated)</small></label>
+              <input id="orinSupSenders" class="text-input" type="text" value="${esc((s.supplierMail?.senders || []).join(", "))}" placeholder="mobilesentrix.com" />
+              <label class="field-label" for="orinSupRate">US$ → TT$ rate</label>
+              <input id="orinSupRate" class="text-input" type="number" min="0.01" max="1000" step="0.01" value="${esc(s.supplierMail?.rate ?? 7)}" />
+              <p class="orin-fine">Saved with the Save button below. Gemini (free tier) reads each supplier email with phone numbers and email addresses removed.</p>
+            </section>
             <section class="orin-perms" aria-labelledby="orinPermsTitle">
               <h4 id="orinPermsTitle">What Sorin can change</h4>
               <p class="orin-fine">Sorin applies allowed routine edits when asked. Financial changes require an owner to save the draft.</p>
@@ -1682,6 +1709,26 @@
         </div></div>
       </div>`;
     modal.hidden = false;
+    const supMsg = (text) => { const el = $("orinSupplierMsg"); el.textContent = text; el.hidden = !text; };
+    if ($("orinGmailConnect")) $("orinGmailConnect").onclick = async () => {
+      try {
+        const { url } = await post({ action: "gmailConnect" });
+        window.open(url, "_blank", "noopener");
+        supMsg("Approve on the Google page that opened, then reopen Sorin settings to see it connected.");
+      } catch (err) { supMsg(err.message); }
+    };
+    if ($("orinGmailOff")) $("orinGmailOff").onclick = async () => {
+      if (!confirm("Disconnect Gmail? Sorin will stop reading supplier emails.")) return;
+      try { await post({ action: "gmailDisconnect" }); modal.hidden = true; window.RPC_TOAST?.("Gmail disconnected.", { tone: "info" }); } catch (err) { supMsg(err.message); }
+    };
+    if ($("orinSupplierScan")) $("orinSupplierScan").onclick = async () => {
+      supMsg("Checking…");
+      try {
+        const r = await post({ action: "supplierScan", force: true });
+        supMsg(r.skipped ? (r.message || "Nothing to check: " + r.skipped + ".") : `Checked ${r.scanned} new email${r.scanned === 1 ? "" : "s"} — ${r.newOrders} new order${r.newOrders === 1 ? "" : "s"} found.`);
+        if (r.newOrders > 0) lastSupplierScan = 0;
+      } catch (err) { supMsg(err.message); }
+    };
     $("orinSetProvider").addEventListener("change", () => { $("orinOpenAiModels").hidden = $("orinSetProvider").value !== "openai"; });
     $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
     $("orinVoiceSample").onclick = async () => {
@@ -1724,7 +1771,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, supplierMail: { enabled: $("orinSupEnabled").checked, senders: $("orinSupSenders").value, rate: Number($("orinSupRate").value) || 7 }, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();

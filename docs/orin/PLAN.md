@@ -511,3 +511,7 @@ Tool calls recheck role, settings and device access. New edits also require an e
 - **Nothing is sent until the owner taps Send email.** The card is a signed, device-bound draft (30 minutes), like the other money drafts; the address and wording sent are exactly what the card showed.
 - **On Send:** the server renders the invoice PDF, attaches it, links to it, sends through `sendInvoiceMail` and logs it on the invoice (`via: "Sorin"`, with the request id). A second tap finds that log entry and doesn't send again.
 - **Refused clearly:** no mailbox linked (points to Settings → Email), no email on the invoice (Sorin asks for it), unknown invoice. Sorin still can't edit, delete or WhatsApp invoices.
+
+## Supplier order emails
+
+See [SUPPLIER-EMAILS.md](SUPPLIER-EMAILS.md): read-only Gmail link, Gemini reads supplier order emails, USD × rate = TTD, matched to expenses, suggested (never auto-saved) as an owner prompt button and in Accounting → Expenses → Suggested. Tool: `supplier_orders`.
