@@ -567,6 +567,20 @@
         <button type="button" id="expenseNewBtn" class="primary-btn"><svg class="icon"><use href="#i-plus"></use></svg>Add expense</button>
       </div>
 
+      <div class="expense-period" id="expensePeriod">
+        <div id="expensePeriodType" class="filter-chips expense-period-type" role="tablist" aria-label="Show expenses by">
+          <button type="button" class="chip" role="tab" data-expense-period="day">Daily</button>
+          <button type="button" class="chip active" role="tab" aria-selected="true" data-expense-period="month">Monthly</button>
+          <button type="button" class="chip" role="tab" data-expense-period="quarter">Quarterly</button>
+          <button type="button" class="chip" role="tab" data-expense-period="all">All time</button>
+        </div>
+        <div class="expense-period-nav" id="expensePeriodNav">
+          <button type="button" class="ghost-btn expense-period-step" id="expensePeriodPrev" aria-label="Previous period">‹</button>
+          <span class="select-wrap"><select id="expensePeriodSelect" class="text-input select-input" aria-label="Choose the period"></select></span>
+          <button type="button" class="ghost-btn expense-period-step" id="expensePeriodNext" aria-label="Next period">›</button>
+        </div>
+      </div>
+
       <div id="expenseCategoryChips" class="filter-chips expense-category-chips" role="tablist" aria-label="Filter by category"></div>
 
       <div class="leads-heading-row expenses-heading-row">
@@ -2959,7 +2973,7 @@
   <script defer src="assets/invoice.js?v=sorin-review-3"></script>
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
-  <script defer src="assets/dashboard.js?v=supplier-sug-1"></script>
+  <script defer src="assets/dashboard.js?v=expense-period-1"></script>
   <script defer src="assets/appointments.js?v=less-compute-1"></script>
   <script defer src="assets/leads.js?v=device-search-1"></script>
   <script defer src="assets/parts-checker.js?v=parts-checker-12"></script>

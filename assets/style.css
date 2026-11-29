@@ -9710,6 +9710,13 @@ body.orin-vm-open { overflow: hidden; }
 /* Sorin settings: what Sorin can change */
 .orin-perms { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--bg-soft); }
 .orin-perms h4 { margin: 0; font-size: 1rem; }
+.expense-period { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 8px 0 4px; }
+.expense-period-nav { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 340px; }
+.expense-period-nav[hidden] { display: none; }
+.expense-period-nav .select-wrap { flex: 1; min-width: 0; }
+.expense-period-step { flex: none; width: 40px; height: 40px; padding: 0; font-size: 1.3rem; line-height: 1; }
+.expense-period-step:disabled { opacity: 0.4; cursor: default; }
+@media (max-width: 600px) { .expense-period-nav { flex-basis: 100%; } }
 .expense-suggested { margin: 10px 0; padding: 10px 12px; border: 1px dashed var(--accent, #5b4bd1); border-radius: 12px; background: color-mix(in srgb, var(--accent, #5b4bd1) 6%, transparent); }
 .expense-suggested .field-label { margin: 0 0 6px; }
 .expense-suggested-tag { font-weight: 400; font-size: 0.75rem; color: var(--text-dim); }
