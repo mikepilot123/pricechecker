@@ -1,3 +1,5 @@
+import { confirmMoneyChange } from "../lib/orin/change-tools.js";
+import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 // Sorin — the business assistant (lib/orin/). Separate from api/intake.js so
 // nothing in the rest of the app depends on it: if Anthropic is down, the
 // budget is spent or Sorin is switched off, only this endpoint says so.
@@ -65,7 +67,7 @@ export default async function handler(req, res) {
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, settings, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") } });
+      return res.status(200).json({ ok: true, settings, permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") } });
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
@@ -142,10 +144,19 @@ export default async function handler(req, res) {
       if (result.error) return res.status(200).json({ ok: false, error: result.error });
       return res.status(200).json({ ok: true, ...result });
     }
+    if (action === "saveMoneyChange") {
+      if (ownerOnly()) return;
+      try {
+        const record = await confirmMoneyChange(body.draft, ctx);
+        return res.status(200).json({ ok: true, record });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: err.message });
+      }
+    }
     if (action === "saveExpenseUpdate") {
       // The owner's tap on an edit card: same guards as saving a new expense.
       if (ownerOnly()) return;
-      if (!settings.permissions.editExpenses) return res.status(200).json({ ok: false, error: "Changing expenses from Sorin is switched off in Sorin settings." });
+      if (!may(settings.permissions, "editExpenses", role)) return res.status(200).json({ ok: false, error: "Changing expenses from Sorin is switched off in Sorin settings." });
       if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting isn't available on this device." });
       try {
         const expense = await saveExpenseUpdate(body.draft, settings.permissions);
@@ -157,7 +168,7 @@ export default async function handler(req, res) {
     if (action === "saveExpense") {
       // The owner's tap on a draft card: owner PIN, Accounting visible on this device, setting on.
       if (ownerOnly()) return;
-      if (!settings.permissions.addExpenses) return res.status(200).json({ ok: false, error: "Adding expenses from Sorin is switched off in Sorin settings." });
+      if (!may(settings.permissions, "addExpenses", role)) return res.status(200).json({ ok: false, error: "Adding expenses from Sorin is switched off in Sorin settings." });
       if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting isn't available on this device." });
       try {
         const expense = await saveExpenseDraft(body.draft, settings.permissions);

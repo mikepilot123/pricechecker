@@ -332,7 +332,7 @@
           if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
-          else if (event.type === "expenseDraft") drafts.push(event.draft);
+          else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
           else if (event.type === "done") meta = { ...meta, ...event };
           else if (event.type === "error") throw new Error(event.message);
         }
@@ -341,7 +341,7 @@
       answerEl.querySelector(".orin-working")?.remove();
       answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
       answerEl.dataset.raw = raw;
-      for (const d of drafts) answerEl.appendChild(expenseCard(d));
+      for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
       if (!spoken && speakAll && raw.trim()) speak(raw, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) { status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted }; renderBanner(); }
       loadConversations();
@@ -668,7 +668,14 @@
       results = calls.map((c) => ({ id: c.id, name: c.name, response: { error: err.message || "The lookup failed." } }));
     }
     if (vm.live !== live) return;
-    for (const r of results) if (r.response?.expenseDraft) showLiveExpenseDraft(r.response.expenseDraft);
+    for (const r of results) {
+      if (r.response?.expenseDraft) showLiveExpenseDraft(r.response.expenseDraft);
+      if (r.response?.changeDraft) {
+        const el = addMessage("assistant", "");
+        el.appendChild(moneyChangeCard(r.response.changeDraft));
+        window.RPC_TOAST?.("A change is waiting for your confirmation in the Sorin chat.");
+      }
+    }
     liveSend(vm, { toolResponse: { functionResponses: results } });
     if (vm.state === "thinking") setVoiceState("thinking");
   }
@@ -1124,6 +1131,31 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) { stopListening(); stopSpeaking(); } });
   window.addEventListener("rpc-view-change", (e) => { if (e.detail !== "orin") { stopListening(); stopSpeaking(); } });
 
+  function moneyChangeCard(draft) {
+    const card = document.createElement("div");
+    card.className = "orin-expense-card";
+    card.innerHTML = `
+      <p class="field-label">${esc(draft.title)}</p>
+      <ul class="ci-list-plain">${draft.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
+      <button type="button" class="btn-primary">Save change</button>
+      <p class="field-error" role="status" hidden></p>`;
+    const button = card.querySelector("button");
+    const feedback = card.querySelector("[role=status]");
+    button.onclick = async () => {
+      feedback.hidden = true;
+      button.disabled = true;
+      try {
+        await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
+        button.textContent = "Saved";
+      } catch (err) {
+        feedback.textContent = err.message;
+        feedback.hidden = false;
+        button.disabled = false;
+      }
+    };
+    return card;
+  }
+
   // ---- Expenses Sorin prepared: nothing is saved until the owner taps Save ----------
   function expenseCard(d) {
     const card = document.createElement("div");
@@ -1335,10 +1367,23 @@
       document.body.appendChild(modal);
       modal.addEventListener("click", (e) => { if (e.target === modal || e.target.closest("[data-orin-close]")) modal.hidden = true; });
     }
-    const perms = s.permissions || {};
-    const noteSelect = (key, title, hint) => `<div class="orin-perm-row"><label for="orinPerm_${key}"><strong>${esc(title)}</strong><small>${esc(hint)}</small></label>
-      <span class="select-wrap"><select class="text-input select-input" id="orinPerm_${key}">${[["everyone", "Everyone"], ["owner", "Owner only"], ["off", "Off"]].map(([v, l]) => `<option value="${v}" ${(perms[key] || "everyone") === v ? "selected" : ""}>${l}</option>`).join("")}</select></span></div>`;
-    const permToggle = (key, title, hint) => `<label class="reclaim-toggle"><input type="checkbox" id="orinPerm_${key}" ${perms[key] !== false ? "checked" : ""} /><span><strong>${esc(title)}</strong><small>${esc(hint)}</small></span></label>`;
+    const catalog = data.permissionCatalog || [];
+    const levels = [["everyone", "Everyone"], ["owner", "Owner only"], ["off", "Off"]];
+    const groups = new Map();
+    for (const permission of catalog) {
+      if (!groups.has(permission.group)) groups.set(permission.group, []);
+      groups.get(permission.group).push(permission);
+    }
+    const permissionRow = (permission) => {
+      const { key, label, hint, parent, ownerOnly } = permission;
+      const level = s.permissions?.[key] ?? permission.default;
+      const id = "orinPerm_" + esc(key);
+      const control = ownerOnly
+        ? `<label class="reclaim-toggle"><input type="checkbox" id="${id}" ${level === "owner" ? "checked" : ""} /><span><strong>${esc(label)}</strong><small>${esc(hint)} Owner only.</small></span></label>`
+        : `<div class="orin-perm-row"><label for="${id}"><strong>${esc(label)}</strong><small>${esc(hint)}</small></label>
+          <span class="select-wrap"><select class="text-input select-input" id="${id}">${levels.map(([value, title]) => `<option value="${value}" ${value === level ? "selected" : ""}>${title}</option>`).join("")}</select></span></div>`;
+      return parent ? `<div class="orin-perms-sub" id="${id}_row">${control}</div>` : control;
+    };
     modal.innerHTML = `
       <div class="modal-panel orin-settings-panel" role="dialog" aria-modal="true" aria-labelledby="orinSettingsTitle">
         <div class="modal-header"><div><p class="modal-eyebrow">Sorin</p><h3 id="orinSettingsTitle">Settings &amp; usage</h3></div>
@@ -1390,18 +1435,8 @@
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
             <section class="orin-perms" aria-labelledby="orinPermsTitle">
               <h4 id="orinPermsTitle">What Sorin can change</h4>
-              <p class="orin-fine">Sorin only changes what's allowed here, and only when someone asks. It can't delete anything, and expenses are never saved until the owner taps Save on the card.</p>
-              <p class="orin-perms-group">Notes</p>
-              ${noteSelect("repairNotes", "Add notes to repairs", "Internal notes, starting \"Sorin:\" — also the chat's Save as note.")}
-              ${noteSelect("leadNotes", "Add notes to leads", "Notes on enquiries in Leads.")}
-              <p class="orin-perms-group">Expenses <small>(owner only — you confirm each one)</small></p>
-              ${permToggle("addExpenses", "Prepare new expenses", "Sorin fills in an expense card for you to check and save.")}
-              ${permToggle("editExpenses", "Change existing expenses", "Amount, date, category, who was paid or notes — shown as old → new.")}
-              <div class="orin-perms-sub" id="orinPermsEditSub">
-                ${permToggle("editWithdrawals", "Including expenses from bank or cash withdrawals", "Saving also changes the withdrawal on the Bank account page.")}
-                ${permToggle("editSupplierCosts", "Including repair supplier costs", "Saving also updates that repair's Supplier cost.")}
-              </div>
-              ${permToggle("linkRepairs", "Link expenses to repairs", "So the repair's spend and profit include them.")}
+              <p class="orin-fine">Sorin applies allowed routine edits when asked. Financial changes require an owner to save the draft.</p>
+              ${[...groups].map(([group, permissions]) => `<p class="orin-perms-group">${esc(group)}</p>${permissions.map(permissionRow).join("")}`).join("")}
             </section>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
             <p class="orin-fine">Models: ${esc(models.fast.map(modelName).join(" → "))} (Fast) · ${esc(models.advanced.map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
@@ -1433,19 +1468,22 @@
         btn.innerHTML = label;
       }
     };
-    // The two "Including …" switches only apply while changing expenses is allowed.
-    const syncPermSub = () => {
-      const on = $("orinPerm_editExpenses").checked;
-      $("orinPermsEditSub").classList.toggle("is-disabled", !on);
-      $("orinPermsEditSub").querySelectorAll("input").forEach((i) => { i.disabled = !on; });
+    const readPermission = (key) => {
+      const input = $("orinPerm_" + key);
+      return input.type === "checkbox" ? (input.checked ? "owner" : "off") : input.value;
     };
-    $("orinPerm_editExpenses").onchange = syncPermSub;
+    const syncPermSub = () => {
+      for (const { key, parent } of catalog) {
+        if (!parent) continue;
+        const parentInput = $("orinPerm_" + parent);
+        const disabled = parentInput.disabled || readPermission(parent) === "off";
+        $("orinPerm_" + key).disabled = disabled;
+        $("orinPerm_" + key + "_row").classList.toggle("is-disabled", disabled);
+      }
+    };
+    for (const { key } of catalog) $("orinPerm_" + key).onchange = syncPermSub;
     syncPermSub();
-    const readPermissions = () => ({
-      repairNotes: $("orinPerm_repairNotes").value,
-      leadNotes: $("orinPerm_leadNotes").value,
-      ...Object.fromEntries(["addExpenses", "editExpenses", "editWithdrawals", "editSupplierCosts", "linkRepairs"].map((k) => [k, $("orinPerm_" + k).checked])),
-    });
+    const readPermissions = () => Object.fromEntries(catalog.map(({ key }) => [key, readPermission(key)]));
     $("orinSettingsSave").onclick = async () => {
       const budget = Number($("orinSetBudget").value);
       const errEl = $("orinSettingsError");

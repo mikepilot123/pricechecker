@@ -426,16 +426,19 @@ How it works:
 
 ### What Sorin can change (permissions)
 
-- Sorin settings → **What Sorin can change** (`settings.permissions`, owner only):
-  - **Notes:** `repairNotes`, `leadNotes`, each `"everyone" | "owner" | "off"`. "Owner only" needs an owner session; it also covers the chat's Save as note (`status.canSaveNote`).
-  - **Expenses** (owner sessions only, always draft-and-confirm): `addExpenses`, `editExpenses`, then, under changing, `editWithdrawals` and `editSupplierCosts`, plus `linkRepairs`.
-- Enforced in four places:
-  - the tools offered to the model (`toolPermitted`, `tool.perm`);
-  - the drafts (`buildDraft` / `buildUpdateDraft`);
-  - the Save actions (`saveNote` / `saveExpense` / `saveExpenseUpdate`), so a card prepared before a switch changed is refused;
-  - Live voice tools, which use the same checks.
-- The preamble tells Sorin what's off, so it can say where to allow it.
-- The older `allowNotes` / `allowExpenses` switches are still accepted. They are derived from the permissions.
+The owner manages permissions in **Sorin → Settings & usage → What Sorin can change**. The catalog in `lib/orin/permissions.js` drives the settings, tool access and chat instructions. Routine permissions offer **Everyone**, **Owner only** and **Off**. Owner-only permissions have an on/off switch.
+
+| Group | Permissions | Save behavior |
+| --- | --- | --- |
+| Notes | `repairNotes`, `leadNotes` | Add on request. Repair notes also control **Save as note**. |
+| Repairs | `repairStatus`, `repairTechnician`, `repairDueDate`, `repairDetails`, `repairPrice` | Routine edits apply on request. Price changes and transitions into or out of Picked Up require owner confirmation because they can change recorded sales. |
+| Appointments | `addAppointment`, `updateAppointment` | Book, reschedule, update or cancel on request. |
+| Reminders | `addReminder`, `updateReminder` | Create, update or complete staff reminders on request. Automatic and financial reminders are managed through their original workflow. |
+| Leads | `addLead`, `updateLead` | Create or edit details, status and follow-up date on request. Quote amounts require owner confirmation. |
+| Parts orders | `updatePartsOrder` | Update status on devices with Parts orders access. |
+| Expenses & money | `addExpenses`, `editExpenses`, `editWithdrawals`, `editSupplierCosts`, `linkRepairs`, `bankTransaction` | Owner-only, with confirmation. Withdrawal and supplier cost controls depend on `editExpenses`. Cash and bank entries are off by default and record transactions that already happened. |
+
+Tool calls recheck role, settings and device access. New edits also require an explicit request from the person, in both text and voice. Financial drafts use a signed payload tied to the owner device. Save rechecks current permissions and rejects stale repair or lead drafts. Retrying a bank draft uses the same transaction ID. The legacy `allowNotes` and `allowExpenses` settings and stored boolean values are still accepted.
 
 ### Expenses linked to a repair
 

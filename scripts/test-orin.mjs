@@ -202,7 +202,7 @@ await test("staff get operational tools only; owner tools follow device sections
   assert.ok(staffTools.includes("search_repairs"));
   const restrictedOwner = toolsFor({ ...ownerCtx, hidden: ["accounting"] }).map((t) => t.name);
   assert.ok(!restrictedOwner.includes("expense_breakdown") && restrictedOwner.includes("business_summary"));
-  assert.equal(toolsFor(ownerCtx).length, ORIN_TOOLS.length);
+  assert.equal(toolsFor(ownerCtx).length, ORIN_TOOLS.length - 1, "bank transactions default to off");
 });
 
 await test("a tool the model wasn't given is refused when called; inputs are validated", async () => {
@@ -527,12 +527,15 @@ await test("expenses: linking an expense to a repair shows that repair's spend a
 await test("permissions: the owner chooses what Sorin can change, and every path follows it", async () => {
   await reset();
   const config = await import("../lib/orin/config.js");
-  // Defaults allow everything; the older on/off switches still map onto permissions.
+  // Older on/off switches still map onto the catalog levels.
   const d = config.normalizeOrinSettings({});
-  assert.deepEqual(d.permissions, { repairNotes: "everyone", leadNotes: "everyone", addExpenses: true, editExpenses: true, editWithdrawals: true, editSupplierCosts: true, linkRepairs: true });
+  assert.equal(d.permissions.repairNotes, "everyone");
+  assert.equal(d.permissions.addExpenses, "owner");
+  assert.equal(d.permissions.bankTransaction, "off");
+  assert.equal(d.permissions.repairPrice, "owner");
   const legacy = config.normalizeOrinSettings({ allowNotes: false, allowExpenses: false });
   assert.equal(legacy.permissions.repairNotes, "off");
-  assert.equal(legacy.permissions.linkRepairs, false);
+  assert.equal(legacy.permissions.linkRepairs, "off");
   assert.equal(config.may({ repairNotes: "owner" }, "repairNotes", "employee"), false);
   assert.equal(config.may({ repairNotes: "owner" }, "repairNotes", "owner"), true);
 
@@ -555,7 +558,7 @@ await test("permissions: the owner chooses what Sorin can change, and every path
   assert.equal((await call(orinApi, { action: "status" }, staffCredential)).payload.canSaveNote, false);
   assert.equal((await call(orinApi, { action: "status", ownerPin: "9876" }, ownerCredential)).payload.canSaveNote, true);
   assert.match((await call(orinApi, { action: "saveNote", repair: "#" + r1.id, note: "x" }, staffCredential)).payload.error, /Only the owner/);
-  assert.match(agent.preamble(staffP, null), /adding notes to repairs \(owner only/);
+  assert.match(agent.preamble(staffP, null), /Add notes to repairs/);
 
   // Expenses: each switch closes its own path.
   await save({ repairNotes: "everyone", addExpenses: false, editWithdrawals: false, editSupplierCosts: false, linkRepairs: false });
@@ -572,7 +575,7 @@ await test("permissions: the owner chooses what Sorin can change, and every path
   assert.ok(okDraft, "an ordinary change still works");
   // The save path checks too (a card prepared before the switch changed).
   assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: { id: plain.id, updatedAt: okDraft.updatedAt, amount: 25, date: okDraft.date, category: "Parts", vendor: "Perm (test)", notes: "", repairId: r1.id }, ownerPin: "9876" }, ownerCredential)).payload.error, /Linking expenses to repairs is switched off/);
-  assert.match(agent.preamble(o, null), /adding new expenses; changing expenses that come from a bank\/cash withdrawal; changing repair supplier costs; linking expenses to repairs/);
+  assert.match(agent.preamble(o, null), /Prepare new expenses.*bank or cash withdrawals.*repair supplier costs.*Link expenses to repairs/);
   // Changing off entirely.
   await save({ editExpenses: false });
   s = await settingsNow();
@@ -1097,6 +1100,93 @@ await test("the OpenAI cutoff includes prior months and pending requests, then r
     globalThis.fetch = originalFetch;
     delete process.env.OPENAI_API_KEY;
   }
+});
+
+await test("expanded edit tools respect their catalog levels and require a user request", async () => {
+  await reset();
+  const { CHANGE_TOOLS } = await import("../lib/orin/change-tools.js");
+  const { permissionDef } = await import("../lib/orin/permissions.js");
+  for (const tool of CHANGE_TOOLS) {
+    const visible = (role, level) => toolsFor({ role, hidden: [], perms: { [tool.perm]: level } }).some(({ name }) => name === tool.name);
+    assert.equal(visible("owner", "off"), false, tool.name);
+    assert.equal(visible("owner", "owner"), true, tool.name);
+    assert.equal(visible("employee", "owner"), false, tool.name);
+    assert.equal(visible("employee", "everyone"), !(permissionDef(tool.perm).ownerOnly || tool.access.owner), tool.name);
+    assert.match((await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } })).content, /Ask explicitly/);
+  }
+  assert.equal(config.may({ editExpenses: false }, "editWithdrawals", "owner"), false);
+});
+
+await test("Sorin applies routine edits and rejects disabled, financial, or unrelated fields", async () => {
+  const { addTicket, getTicketById, addTechnician } = await import("../lib/tickets.js");
+  const { listAppointments } = await import("../lib/appointments.js");
+  const { listReminders } = await import("../lib/reminders.js");
+  const { listLeads } = await import("../lib/leads.js");
+  const { addPartsOrder, getPartsOrder } = await import("../lib/parts-orders.js");
+  const ticket = await addTicket({ customerName: "Sorin permission test", device: "Test phone", repairCost: 25 });
+  const technician = (await addTechnician({ name: "Sorin test technician" })).find((row) => row.name === "Sorin test technician");
+  const ctx = { ...ownerCtx, changeIntent: true };
+  async function apply(name, input) {
+    const result = await runTool(name, input, ctx);
+    assert.equal(result.isError, false, result.content);
+    return JSON.parse(result.content);
+  }
+  assert.match((await runTool("set_repair_status", { id: ticket.id, status: "In Progress" }, { ...ctx, perms: { repairStatus: "off" } })).content, /Not permitted/);
+  await apply("set_repair_status", { id: ticket.id, status: "In Progress" });
+  await apply("set_repair_technician", { id: ticket.id, technician: technician.name });
+  await apply("set_repair_due_date", { id: ticket.id, repairDueDate: "2030-01-02" });
+  await apply("update_repair_details", { id: ticket.id, issues: "Battery check" });
+  assert.match((await runTool("update_repair_details", { id: ticket.id, repairCost: 999 }, ctx)).content, /Invalid input/);
+  const current = await getTicketById(ticket.id);
+  assert.equal(current.status, "In Progress");
+  assert.equal(current.technician, technician.name);
+  assert.equal(current.repairDueDate, "2030-01-02");
+  assert.equal(current.issues, "Battery check");
+  assert.equal(Number(current.repairCost), 25);
+  const booking = await apply("book_appointment", { client: "Sorin booking", date: "2030-01-02", time: "09:30" });
+  await apply("update_appointment", { id: booking.id, time: "10:00", status: "completed" });
+  assert.equal((await listAppointments()).find((row) => row.id === booking.id).time, "10:00");
+  const reminder = await apply("create_reminder", { title: "Sorin reminder" });
+  await apply("update_reminder", { id: reminder.id, done: true });
+  assert.equal((await listReminders()).find((row) => row.id === reminder.id).done, true);
+  const lead = await apply("create_lead", { customerName: "Sorin lead" });
+  await apply("update_lead", { id: lead.id, status: "Contacted" });
+  assert.equal((await listLeads()).find((row) => row.id === lead.id).status, "Contacted");
+  const part = await addPartsOrder({ part: "Sorin test part", quantity: 1, unitCost: 0 });
+  await apply("set_parts_order_status", { id: part.id, status: "arrived" });
+  assert.equal((await getPartsOrder(part.id)).status, "arrived");
+});
+
+await test("price, sales status and bank drafts require a current owner confirmation", async () => {
+  const { addTicket, getTicketById, updateTicket } = await import("../lib/tickets.js");
+  const { listBankTransactions } = await import("../lib/bank-transactions.js");
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { bankTransaction: "owner" } };
+  const ticket = await addTicket({ customerName: "Sorin money test", device: "Test phone", repairCost: 25 });
+  const draft = async (name, input) => {
+    const result = await runTool(name, input, ctx);
+    assert.equal(result.isError, false, result.content);
+    return JSON.parse(result.content).changeDraft;
+  };
+  const save = (draft) => call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+  const price = await draft("draft_repair_price", { id: ticket.id, repairCost: 100 });
+  assert.equal(Number((await getTicketById(ticket.id)).repairCost), 25);
+  assert.equal((await save({ ...price, payload: price.payload.replace("100", "900") })).payload.ok, false);
+  await config.saveOrinSettings({ permissions: { repairPrice: "off" } });
+  assert.match((await save(price)).payload.error, /not permitted/);
+  await config.saveOrinSettings({ permissions: { repairPrice: "owner", bankTransaction: "owner" } });
+  assert.equal((await save(price)).payload.ok, true);
+  assert.equal(Number((await getTicketById(ticket.id)).repairCost), 100);
+  const pickup = await draft("set_repair_status", { id: ticket.id, status: "Picked Up" });
+  assert.equal((await getTicketById(ticket.id)).status, "Received");
+  await updateTicket({ id: ticket.id, status: "Diagnosing" });
+  assert.match((await save(pickup)).payload.error, /repair changed/);
+  const before = (await listBankTransactions()).length;
+  const bank = await draft("draft_bank_transaction", { accountType: "cash", kind: "withdrawal", occurredAt: "2026-11-24T15:00:00-04:00", amount: 16, category: "Sorin test" });
+  assert.equal((await listBankTransactions()).length, before);
+  const saved = await save(bank);
+  assert.equal(saved.payload.ok, true, saved.payload.error);
+  assert.equal((await save(bank)).payload.record.id, saved.payload.record.id);
+  assert.equal((await listBankTransactions()).length, before + 1);
 });
 
 console.log(`All ${passed} Sorin tests passed`);
