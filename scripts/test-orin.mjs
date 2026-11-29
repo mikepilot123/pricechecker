@@ -2301,4 +2301,25 @@ await test("supplier emails: asking about a supplier by name searches Gmail for 
   setGmailFetch(null); gemini.setGeminiFetch(null);
 });
 
+await test("export_document: a PDF/CSV of a list Sorin looked up, made on the device", async () => {
+  await reset();
+  const r = JSON.parse((await runTool("export_document", { title: "Repairs waiting for parts", subtitle: "As of today", columns: ["Repair", "Customer", "Device", "Days"],
+    rows: [["#TMX1", "Ann  Lee", "iPhone 12", 6], ["#TMX2", "Bob"]], notes: "2 repairs" }, staffCtx)).content);
+  assert.equal(r.exportDocument.title, "Repairs waiting for parts");
+  assert.deepEqual(r.exportDocument.rows, [["#TMX1", "Ann Lee", "iPhone 12", 6], ["#TMX2", "Bob", "", ""]], "cells cleaned, short rows padded");
+  assert.equal(r.exportDocument.landscape, false);
+  assert.match(r.status, /ready to download/);
+  assert.equal(JSON.parse((await runTool("export_document", { title: "x", columns: ["a", "b", "c", "d", "e", "f"], rows: [["1"]] }, staffCtx)).content).exportDocument.landscape, true, "wide tables go landscape");
+  assert.match((await runTool("export_document", { title: "Empty", columns: ["a"], rows: [] }, staffCtx)).content, /no rows/);
+  assert.equal((await runTool("export_document", { title: "x", columns: Array(9).fill("c"), rows: [] }, staffCtx)).isError, true, "at most 8 columns");
+  // In a chat: the page gets the document to offer as a download.
+  const events = [];
+  script = [{ tools: [{ name: "export_document", input: { title: "Expenses — November 2026", columns: ["Date", "Vendor", "Amount"], rows: [["2026-11-28", "Ingram", "400.00"]] } }] }, { text: "Your PDF is ready to download." }];
+  await agent.askOrin({ question: "export this month's expenses as a pdf", ctx: { ...ownerCtx, hidden: [] }, emit: (e) => events.push(e) });
+  const ev = events.find((e) => e.type === "export");
+  assert.ok(ev, "an export event is sent to the page");
+  assert.equal(ev.doc.rows[0][1], "Ingram");
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /call export_document/);
+});
+
 console.log(`All ${passed} Sorin tests passed`);

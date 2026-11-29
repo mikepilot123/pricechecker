@@ -28,6 +28,7 @@
   const setOwnerPin = (pin) => (pin ? store.set(LS_OWNER_PIN, JSON.stringify({ pin, at: Date.now() })) : store.remove(LS_OWNER_PIN));
 
   const TOOL_LABELS = {
+    export_document: "Preparing the PDF",
     search_repairs: "Searching repairs", get_repair: "Reading the repair", work_in_progress: "Checking work in progress",
     customer_history: "Looking up the customer", price_lookup: "Checking prices", inventory_lookup: "Checking stock",
     upcoming_appointments: "Checking appointments", open_reminders: "Checking reminders", leads_overview: "Reviewing leads",
@@ -449,6 +450,7 @@
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
+          else if (event.type === "export") drafts.push(event);
           else if (event.type === "done") meta = { ...meta, ...event };
           else if (event.type === "error") throw new Error(event.message);
         }
@@ -461,7 +463,7 @@
       $("orinThread").querySelectorAll(".orin-next").forEach((el) => el.remove());
       answerEl.insertAdjacentHTML("beforeend", nextChipsHtml(next));
       answerEl.dataset.raw = answerText;
-      for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
+      for (const { type, draft, doc } of drafts) answerEl.appendChild(type === "export" ? exportCard(doc) : type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
       addSaveAll(answerEl);
       // Something needs the person (a card to save, Save all): bring it into view.
       const needsYou = answerEl.querySelector(".orin-save-all, .orin-expense-card");
@@ -1486,6 +1488,88 @@
   // its card shows (edits made on a card are kept). Each is still saved through
   // its own card, one after another, so a card that fails keeps its error and
   // can be fixed and saved on its own.
+  // ---- Files Sorin prepares (PDF / CSV of a list) — made here, on the device ----
+  function loadJsPdf() {
+    if (window.jspdf?.jsPDF) return Promise.resolve(window.jspdf.jsPDF);
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "assets/vendor/jspdf.umd.min.js?v=4.2.1";
+      s.onload = () => (window.jspdf?.jsPDF ? resolve(window.jspdf.jsPDF) : reject(new Error("The PDF maker didn't load.")));
+      s.onerror = () => reject(new Error("The PDF maker couldn't be loaded — check the connection."));
+      document.head.appendChild(s);
+    });
+  }
+  const fileName = (title, ext) => (String(title).replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "sorin-export") + "." + ext;
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  async function buildPdf(doc) {
+    const JsPDF = await loadJsPdf();
+    const pdf = new JsPDF({ unit: "pt", format: "a4", orientation: doc.landscape ? "landscape" : "portrait" });
+    const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), M = 36;
+    const cols = doc.columns, rows = doc.rows.map((r) => r.map((v) => (typeof v === "number" ? v.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(v))));
+    const numeric = cols.map((_, i) => doc.rows.every((r) => typeof r[i] === "number" || /^[-\s]*(TT)?\$?\s*-?[\d,]+(\.\d+)?$/.test(String(r[i]).trim()) || String(r[i]).trim() === ""));
+    // Column widths from content, scaled to the page.
+    pdf.setFontSize(9);
+    const want = cols.map((c, i) => Math.min(220, Math.max(pdf.getTextWidth(c) + 14, ...rows.slice(0, 200).map((r) => pdf.getTextWidth(r[i]) + 14))));
+    const scale = (W - 2 * M) / want.reduce((a, b) => a + b, 0);
+    const widths = want.map((w) => w * scale);
+    const stamp = new Date(doc.createdAt || Date.now()).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    let y = M;
+    const header = () => {
+      pdf.setFillColor(238, 234, 253); pdf.rect(M, y, W - 2 * M, 18, "F");
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(9); pdf.setTextColor(40, 30, 110);
+      let x = M; cols.forEach((c, i) => { pdf.text(c, numeric[i] ? x + widths[i] - 5 : x + 5, y + 12, { align: numeric[i] ? "right" : "left" }); x += widths[i]; });
+      pdf.setFont("helvetica", "normal"); pdf.setTextColor(30, 30, 30); y += 22;
+    };
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(16); pdf.text(doc.title, M, y + 12); y += 22;
+    pdf.setFont("helvetica", "normal"); pdf.setFontSize(10); pdf.setTextColor(96, 112, 134);
+    if (doc.subtitle) { pdf.text(pdf.splitTextToSize(doc.subtitle, W - 2 * M), M, y + 8); y += 16; }
+    pdf.text(`Prepared by Sorin from the shop's records · ${stamp}`, M, y + 8); y += 20;
+    pdf.setTextColor(30, 30, 30);
+    header();
+    rows.forEach((r, ri) => {
+      const lines = r.map((v, i) => pdf.splitTextToSize(v, widths[i] - 10));
+      const h = Math.max(...lines.map((l) => l.length)) * 11 + 6;
+      if (y + h > H - M - 14) { pdf.addPage(); y = M; header(); }
+      if (ri % 2) { pdf.setFillColor(247, 248, 251); pdf.rect(M, y - 2, W - 2 * M, h, "F"); }
+      pdf.setFontSize(9);
+      let x = M; lines.forEach((l, i) => { pdf.text(l, numeric[i] ? x + widths[i] - 5 : x + 5, y + 8, { align: numeric[i] ? "right" : "left" }); x += widths[i]; });
+      y += h;
+    });
+    if (doc.notes) {
+      if (y + 30 > H - M) { pdf.addPage(); y = M; }
+      pdf.setFontSize(10); pdf.setTextColor(60, 60, 60); pdf.text(pdf.splitTextToSize(doc.notes, W - 2 * M), M, y + 16);
+    }
+    const pages = pdf.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) { pdf.setPage(p); pdf.setFontSize(8); pdf.setTextColor(140, 140, 140); pdf.text(`${doc.title} · page ${p} of ${pages}`, W - M, H - 18, { align: "right" }); }
+    return pdf;
+  }
+  function exportCard(doc) {
+    const card = document.createElement("div");
+    card.className = "orin-export-card";
+    card.innerHTML = `<div class="orin-export-icon" aria-hidden="true">PDF</div>
+      <div class="orin-export-body"><strong>${esc(doc.title)}</strong><small>${doc.rows.length} row${doc.rows.length === 1 ? "" : "s"} · ${doc.columns.length} column${doc.columns.length === 1 ? "" : "s"}${doc.subtitle ? " · " + esc(doc.subtitle) : ""}</small></div>
+      <div class="orin-export-actions"><button type="button" class="primary-btn" data-export-pdf>Download PDF</button><button type="button" class="ghost-btn" data-export-csv>CSV</button></div>
+      <p class="field-error" role="status" hidden></p>`;
+    const err = card.querySelector("[role=status]");
+    card.querySelector("[data-export-pdf]").onclick = async (e) => {
+      const btn = e.currentTarget; btn.disabled = true; err.hidden = true;
+      try { const pdf = await buildPdf(doc); saveBlob(pdf.output("blob"), fileName(doc.title, "pdf")); }
+      catch (x) { err.textContent = x.message || "The PDF couldn't be made."; err.hidden = false; }
+      finally { btn.disabled = false; }
+    };
+    card.querySelector("[data-export-csv]").onclick = () => {
+      const q = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+      const csv = [doc.columns, ...doc.rows].map((r) => r.map(q).join(",")).join("\r\n");
+      saveBlob(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }), fileName(doc.title, "csv"));
+    };
+    return card;
+  }
+
   // The newest answer's waiting expense cards: Save all if there are several, else the one card.
   function saveWaitingCards() {
     const last = [...document.querySelectorAll("#orinThread .orin-msg-assistant")].pop();
