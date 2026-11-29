@@ -24,7 +24,7 @@ import { saveNoteFromChat } from "../lib/orin/notes.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
-import { gmailStatus, authUrl, completeLink, disconnectGmail } from "../lib/gmail-link.js";
+import { gmailStatus, authUrl, completeLink, disconnectGmail, saveGoogleCredentials, clearGoogleCredentials } from "../lib/gmail-link.js";
 import { scanSupplierMail, supplierOrders, dismissSupplierOrder } from "../lib/orin/supplier-orders.js";
 
 const publicBase = (req) => (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "");
@@ -104,14 +104,20 @@ export default async function handler(req, res) {
         openaiChoices: Object.entries(OPENAI_MODEL_CHOICES).map(([id, m]) => ({ id, label: m.label, input: m.input, output: m.output })) });
     }
     // Supplier order emails: owner only, and only where this device may see Accounting.
-    if (["gmailStatus", "gmailConnect", "gmailDisconnect", "supplierScan", "supplierOrders", "supplierDismiss"].includes(action)) {
+    if (["gmailStatus", "gmailConnect", "gmailDisconnect", "gmailSaveCredentials", "gmailClearCredentials", "supplierScan", "supplierOrders", "supplierDismiss"].includes(action)) {
       if (ownerOnly()) return;
       if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting is hidden on this device." });
       if (action === "gmailStatus") return res.status(200).json({ ok: true, gmail: await gmailStatus() });
       if (action === "gmailConnect") {
-        try { return res.status(200).json({ ok: true, url: authUrl(publicBase(req), deviceId) }); }
+        try { return res.status(200).json({ ok: true, url: await authUrl(publicBase(req), deviceId) }); }
         catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
       }
+      if (action === "gmailSaveCredentials") {
+        try { await saveGoogleCredentials({ clientId: body.clientId, clientSecret: body.clientSecret }); }
+        catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
+        return res.status(200).json({ ok: true, gmail: await gmailStatus() });
+      }
+      if (action === "gmailClearCredentials") { await clearGoogleCredentials(); return res.status(200).json({ ok: true, gmail: await gmailStatus() }); }
       if (action === "gmailDisconnect") { await disconnectGmail(); return res.status(200).json({ ok: true, gmail: await gmailStatus() }); }
       if (action === "supplierScan") {
         try { return res.status(200).json({ ok: true, ...(await scanSupplierMail(settings, { force: !!body.force })) }); }

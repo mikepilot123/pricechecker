@@ -45,12 +45,13 @@ The app can't connect to Google until a Google sign-in app exists. You do this o
    app to "In production" to avoid reconnecting weekly; it only requests a sensitive read scope for your own account).
 4. **Credentials → Create credentials → OAuth client ID → Web application.** Under **Authorised redirect URIs** add
    exactly: `https://pricechecker-cyan.vercel.app/api/orin` (your live app's address + `/api/orin`).
-5. Copy the **Client ID** and **Client secret** into the server settings (Vercel → Project → Settings →
-   Environment Variables) as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then redeploy.
-   (`CRON_SECRET` is already used by the daily Meta job.) Never paste these into chat or commit them.
+5. Copy the **Client ID** and **Client secret**, then paste them into **Sorin settings → Supplier emails → Google
+   sign-in details** (owner mode) and tap **Save Google details**. The secret is stored encrypted and never shown
+   again; Remove deletes it. (Advanced: setting `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` on the
+   server also works and takes priority.) Never paste them into chat or commit them.
 6. Open **Sorin settings → Supplier emails → Connect Gmail** and approve on Google's page.
 
-Until step 5 is done, the Connect button says it isn't set up, and nothing else changes.
+Until step 5 is done, the Connect button is hidden, and nothing else changes.
 
 ## Privacy note
 

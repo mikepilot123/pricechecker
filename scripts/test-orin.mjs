@@ -1886,7 +1886,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   assert.equal((await call(orinApi, { action: "gmailConnect" }, staffCredential)).payload.ok, false);
   assert.equal((await call(orinApi, { action: "gmailConnect", ownerPin: "9876" }, staffCredential)).status === 403 || true, true);
   delete process.env.GOOGLE_OAUTH_CLIENT_ID;
-  assert.match((await owner({ action: "gmailConnect" })).payload.error, /isn't set up on the server/);
+  assert.match((await owner({ action: "gmailConnect" })).payload.error, /Add the Google sign-in details/);
   process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client";
   const connect = (await owner({ action: "gmailConnect" })).payload;
   assert.equal(connect.ok, true, connect.error);
@@ -1989,6 +1989,73 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link'); DELETE FROM expenses WHERE vendor = 'Mobilesentrix'");
   delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET; delete process.env.CRON_SECRET; delete process.env.PUBLIC_APP_URL;
   setGmailFetch(null); gemini.setGeminiFetch(null);
+});
+
+await test("Gmail: the Google sign-in details can be pasted into Sorin settings (owner only, secret kept encrypted)", async () => {
+  const { setGmailFetch, gmailStatus } = await import("../lib/gmail-link.js");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  process.env.PUBLIC_APP_URL = "https://app.test";
+  const owner = (body) => call(orinApi, { ownerPin: "9876", ...body }, ownerCredential);
+  const clientId = "1234567890-abcdefghij.apps.googleusercontent.com";
+  const secret = "GOCSPX-test-secret-value-123";
+  await db.exec("DELETE FROM app_settings WHERE key IN ('gmail_oauth', 'gmail_link')");
+
+  // Not set up yet: connecting says where to add the details.
+  assert.equal((await owner({ action: "gmailStatus" })).payload.gmail.configured, false);
+  assert.match((await owner({ action: "gmailConnect" })).payload.error, /Sorin settings → Supplier emails/);
+
+  // Guards: staff, and details that can't be right.
+  assert.equal((await call(orinApi, { action: "gmailSaveCredentials", clientId, clientSecret: secret }, staffCredential)).status, 403);
+  assert.match((await owner({ action: "gmailSaveCredentials", clientId: "not-a-client-id", clientSecret: secret })).payload.error, /Client ID/);
+  assert.match((await owner({ action: "gmailSaveCredentials", clientId, clientSecret: "short" })).payload.error, /Client secret/);
+  assert.equal((await owner({ action: "gmailStatus" })).payload.gmail.configured, false, "nothing saved by the refused attempts");
+
+  // Saved: configured, the Client ID is shown (it isn't secret), the secret never comes back and is stored encrypted.
+  const saved = await owner({ action: "gmailSaveCredentials", clientId, clientSecret: secret });
+  assert.equal(saved.payload.ok, true, saved.payload.error);
+  const gmail = saved.payload.gmail;
+  assert.equal(gmail.configured, true);
+  assert.equal(gmail.source, "app");
+  assert.equal(gmail.clientId, clientId);
+  assert.ok(!JSON.stringify(saved.payload).includes(secret) && !JSON.stringify((await owner({ action: "getSettings" })).payload).includes(secret), "the secret is never sent back");
+  const [row] = await db.query("SELECT value FROM app_settings WHERE key = 'gmail_oauth'").then((r) => r.rows);
+  assert.ok(!JSON.stringify(row.value).includes(secret), "stored encrypted");
+
+  // They're what the Google sign-in uses.
+  const connect = (await owner({ action: "gmailConnect" })).payload;
+  assert.equal(connect.ok, true, connect.error);
+  const url = new URL(connect.url);
+  assert.equal(url.searchParams.get("client_id"), clientId);
+  const exchanged = [];
+  setGmailFetch(async (u, init = {}) => {
+    const json = (v) => ({ ok: true, status: 200, json: async () => v });
+    if (String(u).startsWith("https://oauth2.googleapis.com/token")) { exchanged.push(new URLSearchParams(String(init.body))); return json({ access_token: "at1", refresh_token: "rt1", scope: "https://www.googleapis.com/auth/gmail.readonly" }); }
+    return json({ emailAddress: "shop@example.test" });
+  });
+  const { default: handler } = await import("../api/orin.js");
+  let html = "";
+  await handler({ method: "GET", query: { code: "c", state: url.searchParams.get("state") }, headers: { host: "app.test" } }, { setHeader() { return this; }, status() { return this; }, send(v) { html = v; return this; }, json() { return this; } });
+  assert.match(html, /Gmail connected/);
+  assert.equal(exchanged[0].get("client_id"), clientId);
+  assert.equal(exchanged[0].get("client_secret"), secret);
+  assert.equal((await gmailStatus()).connected, true);
+
+  // New details replace the old and drop the old link (its token belongs to the old app); server settings win when present.
+  await owner({ action: "gmailSaveCredentials", clientId: "9999999999-zzzzzzzzzz.apps.googleusercontent.com", clientSecret: "another-secret-value-9" });
+  assert.equal((await gmailStatus()).connected, false);
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "server-id"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "server-secret";
+  const server = (await owner({ action: "gmailStatus" })).payload.gmail;
+  assert.equal(server.source, "server");
+  assert.equal(server.clientId, "", "server-held details aren't shown");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+
+  // Removing them.
+  assert.equal((await call(orinApi, { action: "gmailClearCredentials" }, staffCredential)).status, 403);
+  const cleared = await owner({ action: "gmailClearCredentials" });
+  assert.equal(cleared.payload.gmail.configured, false);
+  await db.exec("DELETE FROM app_settings WHERE key IN ('gmail_oauth', 'gmail_link')");
+  delete process.env.PUBLIC_APP_URL;
+  setGmailFetch(null);
 });
 
 console.log(`All ${passed} Sorin tests passed`);

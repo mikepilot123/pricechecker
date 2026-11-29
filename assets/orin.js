@@ -1699,10 +1699,16 @@
               <h4 id="orinSupplierTitle">Supplier emails</h4>
               <p class="orin-fine">Link your Gmail (read-only) and Sorin spots order emails from your suppliers, converts the total to TTD and checks whether the expense is recorded. It suggests the expense — nothing is saved until you confirm. Owner mode only.</p>
               ${!data.gmail ? `<p class="orin-fine">Gmail status isn't available on this device.</p>`
-                : !data.gmail.configured ? `<p class="orin-fine"><strong>Not set up on the server yet.</strong> The Google sign-in app (GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET) hasn't been added, so Connect is unavailable.</p>`
+                : !data.gmail.configured ? `<p class="orin-fine"><strong>One-time setup:</strong> paste the Client ID and Client secret from the Google sign-in app you created (Google Cloud → Credentials → OAuth client). Its redirect address must be <code>${esc(ORIN_URL)}</code>. The secret is stored encrypted and never shown again.</p>
+                    <label class="field-label" for="orinGoogleId">Google Client ID</label>
+                    <input id="orinGoogleId" class="text-input" type="text" autocomplete="off" spellcheck="false" placeholder="1234567890-abc….apps.googleusercontent.com" />
+                    <label class="field-label" for="orinGoogleSecret">Google Client secret</label>
+                    <input id="orinGoogleSecret" class="text-input" type="password" autocomplete="off" spellcheck="false" />
+                    <div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinGoogleSave">Save Google details</button></div>`
                 : data.gmail.connected ? `<p class="orin-fine">✓ Connected to <strong>${esc(data.gmail.email || "Gmail")}</strong> (read-only).</p>
                     <div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinSupplierScan">Check now</button> <button type="button" class="ghost-btn" id="orinGmailOff">Disconnect Gmail</button></div>`
                 : `<div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinGmailConnect">Connect Gmail</button></div>`}
+              ${data.gmail?.source === "app" ? `<p class="orin-fine">Google sign-in details saved (Client ID ${esc(data.gmail.clientId.slice(0, 12))}…). <button type="button" class="ghost-btn" id="orinGoogleClear">Remove them</button></p>` : ""}
               <p class="orin-fine" id="orinSupplierMsg" role="status" hidden></p>
               <label class="reclaim-toggle"><input type="checkbox" id="orinSupEnabled" ${s.supplierMail?.enabled ? "checked" : ""} /><span><strong>Look for supplier orders</strong><small>Checks when you open owner mode (at most every 10 minutes) and once a day.</small></span></label>
               <label class="field-label" for="orinSupSenders">Supplier email domains <small>(comma separated)</small></label>
@@ -1741,6 +1747,17 @@
       </div>`;
     modal.hidden = false;
     const supMsg = (text) => { const el = $("orinSupplierMsg"); el.textContent = text; el.hidden = !text; };
+    if ($("orinGoogleSave")) $("orinGoogleSave").onclick = async () => {
+      try {
+        await post({ action: "gmailSaveCredentials", clientId: $("orinGoogleId").value, clientSecret: $("orinGoogleSecret").value });
+        modal.hidden = true;
+        window.RPC_TOAST?.("Saved. Reopen Sorin settings and tap Connect Gmail.", { tone: "success" });
+      } catch (err) { supMsg(err.message); }
+    };
+    if ($("orinGoogleClear")) $("orinGoogleClear").onclick = async () => {
+      if (!confirm("Remove the saved Google sign-in details? Gmail will be disconnected.")) return;
+      try { await post({ action: "gmailClearCredentials" }); modal.hidden = true; window.RPC_TOAST?.("Google details removed.", { tone: "info" }); } catch (err) { supMsg(err.message); }
+    };
     if ($("orinGmailConnect")) $("orinGmailConnect").onclick = async () => {
       try {
         const { url } = await post({ action: "gmailConnect" });
