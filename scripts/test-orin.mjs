@@ -1233,37 +1233,56 @@ await test("suggestions: live, from the records — the day's work for staff, mo
   await reset();
   const { liveSuggestions } = await import("../lib/orin/suggestions.js");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Port_of_Spain" }).format(new Date());
-  // One of each situation.
+  // One of each situation the shop actually works through.
+  const { addLead } = await import("../lib/leads.js");
   const ready = await addRepair({ customerName: "Ready Fake (test)", device: "Galaxy S21", issues: "Battery", repairCost: "300" });
-  await db.query("UPDATE tickets SET status = 'Repaired', updated_at = now() - interval '9 days' WHERE id = $1", [ready.id]);
+  await db.query("UPDATE tickets SET status = 'Repaired', updated_at = now() - interval '4 days' WHERE id = $1", [ready.id]);
+  const withAinsley = await addRepair({ customerName: "Ainsley Fake (test)", device: "iPad 9", issues: "Screen Cracked / Broken", repairCost: "700" });
+  await db.query("UPDATE tickets SET status = 'Being Repaired by Ainsley', updated_at = now() - interval '3 days' WHERE id = $1", [withAinsley.id]);
+  const withTyrone = await addRepair({ customerName: "Tyrone Fake (test)", device: "MacBook Air", issues: "Software", repairCost: "500" });
+  await db.query("UPDATE tickets SET status = 'To Be Dropped by Tyrone', updated_at = now() - interval '4 days' WHERE id = $1", [withTyrone.id]);
+  const recentTech = await addRepair({ customerName: "Recent Fake (test)", device: "Pixel 8", issues: "Battery", repairCost: "300" });
+  await db.query("UPDATE tickets SET status = 'Being Repaired by Ainsley', updated_at = now() - interval '1 day' WHERE id = $1", [recentTech.id]);
+  const parts = await addRepair({ customerName: "Parts Fake (test)", device: "Pixel 6", issues: "Charging Port", repairCost: "250" });
+  await db.query("UPDATE tickets SET status = 'Part Ordered', waiting_for_parts_since = now() - interval '6 days' WHERE id = $1", [parts.id]);
+  const notOrdered = await addRepair({ customerName: "Unordered Fake (test)", device: "Moto G", issues: "Screen Cracked / Broken", repairCost: "200" });
+  await db.query("UPDATE tickets SET status = 'Part to be Ordered', waiting_for_parts_since = now() - interval '9 days' WHERE id = $1", [notOrdered.id]);
   const late = await addRepair({ customerName: "Late Fake (test)", device: "iPad 9", issues: "Screen Cracked / Broken", repairCost: "700" });
   await db.query("UPDATE tickets SET status = 'In Progress', repair_due_date = (now() - interval '3 days')::date WHERE id = $1", [late.id]);
-  const parts = await addRepair({ customerName: "Parts Fake (test)", device: "Pixel 6", issues: "Charging Port", repairCost: "250" });
-  await db.query("UPDATE tickets SET status = 'Part to be Ordered' WHERE id = $1", [parts.id]);
   const owes = await addRepair({ customerName: "Owes Fake (test)", device: "iPhone 11", issues: "Battery", repairCost: "400" });
   await db.query("UPDATE tickets SET status = 'Picked Up', picked_up_at = now(), amount_paid = 100, parts_check = 'none' WHERE id = $1", [owes.id]);
   await db.query("INSERT INTO appointments (id, client, date, time, status) VALUES ('ASUGG1', 'Appt Fake (test)', $1, '10:00', 'scheduled')", [today]);
   await db.query("INSERT INTO reminders (id, title, due_at, done) VALUES ('RSUGG1', 'Overdue (test)', now() - interval '1 day', false)");
   await db.query("INSERT INTO ci_items (kind, type, dedupe_key, title, status) VALUES ('followup', 'unanswered', 'sugg-test-1', 'x', 'open')");
   await db.query("INSERT INTO ci_items (kind, type, dedupe_key, title, status, quoted_amount) VALUES ('opportunity', 'quote', 'sugg-test-2', 'y', 'open', 875)");
+  // Chat contacts: one not logged anywhere, one already a lead.
+  await db.query("INSERT INTO comm_contacts (id, channel, external_id, display_name, last_inbound_at) VALUES ('CSUGG1', 'messenger', 'sugg-ext-1', 'Chat Fake (test)', now()), ('CSUGG2', 'messenger', 'sugg-ext-2', 'Logged Fake (test)', now())");
+  await addLead({ customerName: "Logged Fake (test)", phone: "8680008877" });
 
   const keys = (list) => list.map((x) => x.key);
   const staff = await liveSuggestions({ ...staffCtx, ciAllowed: true }, { limit: 20 });
   const owner = await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true }, { limit: 20 });
-  // Staff: the day's work, never money.
-  for (const k of ["readyWeek", "overdue", "toOrder", "appts", "reminders", "unanswered"]) assert.ok(keys(staff).includes(k), "staff: " + k);
-  for (const k of ["owing", "readyMoney", "noCost", "quotes", "lateParts"]) assert.ok(!keys(staff).includes(k), "staff never get " + k);
+  // Staff: the day's work — board techs, customers, suppliers, messages, leads — never money.
+  for (const k of ["boardTech", "unanswered", "unlogged", "supplier", "readyWeek", "appts", "reminders"]) assert.ok(keys(staff).includes(k), "staff: " + k);
+  for (const k of ["owing", "noCost", "quotes", "toOrder", "overdue", "leads", "lateParts"]) assert.ok(!keys(staff).includes(k), "no longer suggested / never for staff: " + k);
+  assert.equal(staff[0].key, "boardTech", "the board techs come first");
   assert.ok(staff.every((x) => !/TT\$|profit|owe/i.test(x.text + x.question)), "no money in staff suggestions");
-  // One repair ready over a week: named, as an action.
-  assert.match(staff.find((x) => x.key === "readyWeek").text, /Ready Fake \(test\)'s Galaxy S21 has been ready over a week — remind them\?/);
-  // Owner: money and decisions first.
-  for (const k of ["owing", "readyMoney", "quotes"]) assert.ok(keys(owner).includes(k), "owner: " + k);
-  assert.ok(!keys(owner).includes("readyWeek") && !keys(owner).includes("appts"));
-  assert.equal(owner[0].key, "owing", "most pressing first");
+  // Board techs: only repairs with 2+ days of silence, grouped by who has them.
+  assert.match(staff[0].text, /2 repairs with the board techs and no update in 2\+ days \(Ainsley 1, Tyrone 1\) — chase them\?/);
+  assert.ok(!/Recent Fake/.test(staff[0].question), "a repair updated yesterday isn't chased");
+  // One repair at a time is named, as an action.
+  assert.match(staff.find((x) => x.key === "supplier").text, /Parts Fake \(test\)'s Pixel 6 has waited 6 days for parts — confirm with the supplier\?/);
+  assert.match(staff.find((x) => x.key === "readyWeek").text, /Ready Fake \(test\)'s Galaxy S21 has been ready 3\+ days — remind them\?/);
+  assert.match(staff.find((x) => x.key === "unlogged").text, /^Chat Fake \(test\) messaged on Messenger and isn't logged as a lead — add them\?/, "a contact who is already a lead isn't suggested");
+  // Owner: the same work, with room kept for money and decisions.
+  for (const k of ["boardTech", "owing", "quotes"]) assert.ok(keys(owner).includes(k), "owner: " + k);
   assert.match(owner.find((x) => x.key === "quotes").text, /went quiet after a TT\$875 quote/);
+  const ownerShort = await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true });
+  assert.ok(keys(ownerShort).includes("owing") && keys(ownerShort).includes("quotes"), "money items survive the default limit");
+  assert.ok(!keys(ownerShort).includes("appts"), "the owner's short list leaves out the small stuff");
   // Hidden sections and Customer Intelligence access are respected.
   const restricted = await liveSuggestions({ ...ownerCtx, hidden: ["invoiceFigures", "accounting", "partsOrders"], ciAllowed: false }, { limit: 20 });
-  for (const k of ["owing", "readyMoney", "noCost", "quotes", "unanswered", "lateParts"]) assert.ok(!keys(restricted).includes(k), "restricted: " + k);
+  for (const k of ["owing", "noCost", "quotes", "unanswered", "unlogged"]) assert.ok(!keys(restricted).includes(k), "restricted: " + k);
   assert.ok((await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true })).length <= 4, "default limit");
 
   // The endpoint: different for owner and staff; nothing when Sorin is off.
@@ -1281,8 +1300,8 @@ await test("suggestions: live, from the records — the day's work for staff, mo
   assert.match(agent.ORIN_SYSTEM_PROMPT, /for a staff member never offer money/);
   assert.match(agent.preamble(staffCtx, { view: "intake", voice: true }), /Don't add a 'Next:' line/);
 
-  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[ready.id, late.id, parts.id, owes.id]]);
-  await db.exec("DELETE FROM appointments WHERE id = 'ASUGG1'; DELETE FROM reminders WHERE id = 'RSUGG1'; DELETE FROM ci_items WHERE dedupe_key LIKE 'sugg-test-%';");
+  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[ready.id, withAinsley.id, withTyrone.id, recentTech.id, parts.id, notOrdered.id, late.id, owes.id]]);
+  await db.exec("DELETE FROM appointments WHERE id = 'ASUGG1'; DELETE FROM reminders WHERE id = 'RSUGG1'; DELETE FROM ci_items WHERE dedupe_key LIKE 'sugg-test-%'; DELETE FROM comm_contacts WHERE id LIKE 'CSUGG%'; DELETE FROM leads WHERE customer_name = 'Logged Fake (test)';");
 });
 
 await test("caching: each request starts exactly like the last one; GPT is asked for prose", async () => {
@@ -1312,7 +1331,7 @@ await test("caching: each request starts exactly like the last one; GPT is asked
     assert.notEqual(bodies[2].prompt_cache_key, a.prompt_cache_key);
     assert.doesNotMatch(a.prompt_cache_key, new RegExp(first.conversationId), "the key is a hash, not the id");
     // GPT is told to write digested prose; the style rule is part of the unchanging start.
-    assert.match(a.messages[0].content, /answer in plain prose/);
+    assert.match(a.messages[0].content, /be brief\. Answer only what was asked and stop/);
     assert.equal(a.messages[0].content, b.messages[0].content);
     // The page never gets the context line back.
     const conv = (await call(orinApi, { action: "conversation", id: first.conversationId }, staffCredential)).payload.messages;
@@ -1324,7 +1343,8 @@ await test("caching: each request starts exactly like the last one; GPT is asked
     delete process.env.OPENAI_API_KEY;
   }
   // Every provider is asked to digest rather than dump.
-  assert.match(agent.ORIN_SYSTEM_PROMPT, /Digest the data rather than dumping it/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Answer exactly what was asked, and stop/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Do NOT add a "what this means" section/);
   assert.doesNotMatch(agent.ORIN_SYSTEM_PROMPT, /Use short paragraphs, bullet points and small tables where they help/);
 
   // The history window moves in steps of 8, so its start stays put for several turns.
