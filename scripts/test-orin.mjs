@@ -1501,4 +1501,22 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   await db.query("DELETE FROM tickets WHERE id = $1", [ticket.id]);
 });
 
+await test("model picker: everyone sees their models; the owner also sees which AI services are set up and can switch", async () => {
+  await reset();
+  const staff = (await call(orinApi, { action: "status" }, staffCredential)).payload;
+  assert.ok(staff.models.fast && staff.models.advanced, "staff get the model names for Auto / Fast / Advanced");
+  assert.equal(staff.providers, undefined, "which services are set up is owner-only");
+  const owner = (await call(orinApi, { action: "status", ownerPin: "9876" }, ownerCredential)).payload;
+  assert.deepEqual(Object.keys(owner.providers).sort(), ["anthropic", "gemini", "openai"]);
+  assert.ok(Object.values(owner.providers).every((v) => typeof v === "boolean"), "booleans only, never a key");
+  // Switching service is the owner's, through the settings endpoint, and the models follow.
+  assert.equal((await call(orinApi, { action: "saveSettings", settings: { provider: "openai" } }, staffCredential)).status, 403);
+  const switched = await call(orinApi, { action: "saveSettings", settings: { provider: "openai" }, ownerPin: "9876" }, ownerCredential);
+  assert.equal(switched.payload.settings.provider, "openai");
+  const after = (await call(orinApi, { action: "status" }, staffCredential)).payload;
+  assert.equal(after.provider, "openai");
+  assert.equal(after.models.fast, config.normalizeOrinSettings({}).openaiModels.fast);
+  await config.saveOrinSettings({ provider: "anthropic" });
+});
+
 console.log(`All ${passed} Sorin tests passed`);

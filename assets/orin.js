@@ -179,11 +179,6 @@
               <div><h2 id="orinTitle">Sorin</h2><p>Your intelligent business assistant</p></div>
             </div>
             <div class="orin-controls">
-              <div class="orin-modes" role="radiogroup" aria-label="Model">
-                <button type="button" role="radio" data-mode="auto" title="Chooses Fast or Advanced for each question">Auto</button>
-                <button type="button" role="radio" data-mode="fast" title="Quick everyday answers">Fast</button>
-                <button type="button" role="radio" data-mode="advanced" title="Deeper analysis">Advanced</button>
-              </div>
               <button type="button" class="ghost-btn orin-icon-btn orin-speak-btn" id="orinSpeakBtn" aria-pressed="false" hidden><svg class="icon"><use href="#i-speaker"></use></svg></button>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
@@ -201,11 +196,22 @@
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
-            <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. It only adds the notes you ask for, and prepares expenses for you to confirm.</p>
+            <div class="orin-foot">
+              <span class="orin-fine">Sorin can be wrong — check figures before acting.</span>
+              <div class="orin-picker" id="orinModel">
+                <button type="button" class="orin-model-btn" id="orinModelBtn" aria-haspopup="menu" aria-expanded="false" title="Choose the model"><span id="orinModelLabel">Auto</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg></button>
+                <div class="orin-model-menu" id="orinModelMenu" role="menu" aria-label="Model" hidden></div>
+              </div>
+            </div>
           </form>
         </div>
       </section>`;
-    view.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    $("orinModelBtn").addEventListener("click", () => toggleModelMenu());
+    $("orinModelMenu").addEventListener("click", onModelMenuClick);
+    // Escape closes the menu first (and not the chat panel around it); a click elsewhere closes it too.
+    $("orinModel").addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("orinModelMenu").hidden) { e.stopPropagation(); closeModelMenu(); $("orinModelBtn").focus(); } });
+    document.addEventListener("click", (e) => { if (!e.target.closest("#orinModel")) closeModelMenu(); });
+    renderModelPicker();
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
     $("orinInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
@@ -238,11 +244,71 @@
   function setMode(next) {
     mode = next;
     store.set(LS_MODE, mode);
-    document.querySelectorAll(".orin-page [data-mode]").forEach((b) => {
-      const on = b.dataset.mode === mode;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-checked", on ? "true" : "false");
-    });
+    renderModelPicker();
+  }
+
+  // ---- Model picker (bottom right of the chat box) ---------------------------------
+  // Mode for everyone (Auto / Fast / Advanced, each showing the model it uses);
+  // the owner can also switch the AI service for everyone from here.
+  const SERVICES = [
+    { id: "gemini", name: "Gemini", hint: "Free — limited questions per day" },
+    { id: "anthropic", name: "Claude", hint: "Paid per use" },
+    { id: "openai", name: "OpenAI", hint: "Paid per use — US$5 cap, then back to Gemini" },
+  ];
+  function renderModelPicker() {
+    const btn = $("orinModelBtn"), menu = $("orinModelMenu");
+    if (!btn || !menu) return;
+    const models = status?.models || {};
+    const advancedOff = status ? !status.advancedAvailable : false;
+    if (advancedOff && mode === "advanced") { mode = "auto"; store.set(LS_MODE, mode); }
+    const label = mode === "auto" ? "Auto" : (models[mode] ? modelName(models[mode]) : mode === "fast" ? "Fast" : "Advanced");
+    $("orinModelLabel").textContent = label;
+    btn.title = `Model: ${mode === "auto" ? "Auto — picks Fast or Advanced for each question" : label}`;
+    const item = (m, title, name, hint, disabled = false) => `<button type="button" role="menuitemradio" class="orin-model-item${mode === m ? " active" : ""}" data-mode="${m}" aria-checked="${mode === m}" ${disabled ? "disabled" : ""}>
+        <span><strong>${title}</strong>${name ? ` <span class="orin-model-name">${esc(name)}</span>` : ""}</span><small>${esc(hint)}</small></button>`;
+    const owner = status?.role === "owner";
+    menu.innerHTML = `
+      <p class="orin-model-head">Model</p>
+      ${item("auto", "Auto", "", "Picks Fast or Advanced for each question")}
+      ${item("fast", "Fast", models.fast ? modelName(models.fast) : "", "Quick everyday answers")}
+      ${item("advanced", "Advanced", models.advanced ? modelName(models.advanced) : "", advancedOff ? "Not available on this device right now" : "Deeper analysis", advancedOff)}
+      ${owner ? `<p class="orin-model-head">AI service <small>applies to everyone</small></p>
+        ${SERVICES.map((s) => {
+          const ready = status?.providers ? status.providers[s.id] !== false : true;
+          return `<button type="button" role="menuitemradio" class="orin-model-item${status?.provider === s.id ? " active" : ""}" data-provider="${s.id}" aria-checked="${status?.provider === s.id}" ${ready ? "" : "disabled"}>
+            <span><strong>${s.name}</strong></span><small>${esc(ready ? s.hint : "Not set up on the server yet")}</small></button>`;
+        }).join("")}
+        <button type="button" class="orin-model-more" data-model-settings>More in settings…</button>` : ""}`;
+  }
+  function closeModelMenu() {
+    const menu = $("orinModelMenu");
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    $("orinModelBtn")?.setAttribute("aria-expanded", "false");
+  }
+  function toggleModelMenu() {
+    const menu = $("orinModelMenu");
+    if (!menu.hidden) { closeModelMenu(); return; }
+    renderModelPicker();
+    menu.hidden = false;
+    $("orinModelBtn").setAttribute("aria-expanded", "true");
+  }
+  async function onModelMenuClick(e) {
+    const modeBtn = e.target.closest("[data-mode]");
+    if (modeBtn && !modeBtn.disabled) { setMode(modeBtn.dataset.mode); closeModelMenu(); return; }
+    const svc = e.target.closest("[data-provider]");
+    if (svc && !svc.disabled) {
+      closeModelMenu();
+      if (svc.dataset.provider === status?.provider) return;
+      try {
+        await post({ action: "saveSettings", settings: { provider: svc.dataset.provider } });
+        await refreshStatus();
+        window.RPC_TOAST?.(`Sorin now uses ${SERVICES.find((s) => s.id === svc.dataset.provider)?.name || "the new service"}.`, { tone: "success" });
+      } catch (err) { window.RPC_TOAST?.("Couldn't switch: " + err.message); }
+      renderModelPicker();
+      return;
+    }
+    if (e.target.closest("[data-model-settings]")) { closeModelMenu(); openSettings(); }
   }
 
   function renderOwnerButton() {
@@ -253,12 +319,7 @@
     $("orinOwner").classList.toggle("is-on", isOwner);
     $("orinOwner").title = isOwner ? "Owner mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
     $("orinSettingsBtn").hidden = !isOwner;
-    const adv = document.querySelector('.orin-page [data-mode="advanced"]');
-    if (adv) {
-      adv.disabled = status ? !status.advancedAvailable : false;
-      adv.title = adv.disabled ? "Advanced isn't available on this device right now" : "Deeper analysis";
-      if (adv.disabled && mode === "advanced") setMode("auto");
-    }
+    renderModelPicker();
   }
 
   function renderBanner() {
