@@ -1839,7 +1839,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   assert.deepEqual(norm.senders, ["mobilesentrix.com", "parts.example.io"]);
   assert.equal(norm.rate, 7.2);
   assert.equal(norm.lookbackDays, 60);
-  assert.deepEqual(config.normalizeOrinSettings({}).supplierMail, { enabled: true, suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }], senders: ["mobilesentrix.com"], rate: 7, lookbackDays: 14 });
+  assert.deepEqual(config.normalizeOrinSettings({}).supplierMail, { enabled: true, suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }], senders: ["mobilesentrix.com"], rate: 7, lookbackDays: 30 });
 
   // Fake Google (token + Gmail) and fake Gemini.
   const now = Date.now();
@@ -1866,7 +1866,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
     if (u.startsWith("https://oauth2.googleapis.com/revoke")) { revoked++; return json({}); }
     assert.ok(/^Bearer at[12]$/.test(init.headers?.Authorization), "Gmail calls carry the access token");
     if (u.endsWith("/profile")) return json({ emailAddress: "shop@example.test" });
-    if (u.includes("/messages?")) { assert.match(decodeURIComponent(u.replace(/\+/g, " ")), /from:\(mobilesentrix\.com\) newer_than:14d/); return json({ messages: Object.keys(messages).map((id) => ({ id })) }); }
+    if (u.includes("/messages?")) { assert.match(decodeURIComponent(u.replace(/\+/g, " ")), /from:\(mobilesentrix\.com\) newer_than:30d/); return json({ messages: Object.keys(messages).map((id) => ({ id })) }); }
     const id = decodeURIComponent(u.split("/messages/")[1].split("?")[0]);
     return json(messages[id]);
   });
@@ -2173,6 +2173,71 @@ await test("suppliers: several, each with a name; orders are filed under the nam
   assert.equal(supplierFor({ from: "orders@newsupplier.com", fromName: "\"orders@newsupplier.com\"" }, []), "Newsupplier");
   assert.ok(!/@/.test(supplierFor({ from: "orders@newsupplier.com", fromName: "" }, [])));
   await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }] } });
+});
+
+await test("supplier emails: a 'has been Shipped!' email with the total in its PDF invoice is an order; returns aren't; old rejections are re-read", async () => {
+  const { setGmailFetch } = await import("../lib/gmail-link.js");
+  const { scanSupplierMail, supplierOrders, READ_VERSION } = await import("../lib/orin/supplier-orders.js");
+  const { jsPDF } = await import("jspdf");
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client.apps.googleusercontent.com"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  const { encrypt } = await import("../lib/email.js");
+  await db.query("INSERT INTO app_settings (key, value) VALUES ('gmail_link', $1::jsonb)", [JSON.stringify({ refresh: encrypt("rt1"), email: "shop@example.test", connectedAt: new Date().toISOString() })]);
+  // A real invoice PDF with a text layer (as MobileSentrix attaches).
+  const doc = new jsPDF();
+  doc.text("MobileSentrix Invoice", 10, 10);
+  for (let i = 0; i < 12; i++) doc.text(`Line ${i + 1}: iPhone 13 OLED screen replacement part, quantity 1, price listed below`, 10, 20 + i * 8);
+  doc.text("Order # 108785782", 10, 130); doc.text("Grand Total: $412.50", 10, 140);
+  const pdf = Buffer.from(doc.output("arraybuffer")).toString("base64url");
+  const now = Date.now();
+  const enc = (t) => Buffer.from(t).toString("base64url");
+  const msgs = {
+    s1: { id: "s1", internalDate: String(now - 13 * 864e5), payload: { mimeType: "multipart/mixed", headers: [{ name: "From", value: "MobileSentrix - Shipping Department <shipping@mobilesentrix.com>" }, { name: "Subject", value: "Your Order # 108785782 has been Shipped!" }],
+      parts: [{ mimeType: "text/plain", body: { data: enc("Good news! Your order 108785782 has shipped. Tracking: 1Z999. See the attached invoice.") } }, { mimeType: "application/pdf", filename: "invoice-108785782.pdf", body: { attachmentId: "att1", size: 4000 } }] } },
+    r1: { id: "r1", internalDate: String(now - 5 * 864e5), payload: { mimeType: "text/plain", headers: [{ name: "From", value: "Mobilesentrix <returns@mobilesentrix.com>" }, { name: "Subject", value: "Return request submitted - # RMA1000320" }], body: { data: enc("Your return request RMA1000320 for $45.00 has been submitted.") } } },
+  };
+  setGmailFetch(async (u) => {
+    const json = (v) => ({ ok: true, status: 200, json: async () => v });
+    const url = String(u);
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return json({ access_token: "at1" });
+    if (url.includes("/messages?")) return json({ messages: [{ id: "s1" }, { id: "r1" }] });
+    if (url.includes("/attachments/att1")) return json({ data: pdf });
+    return json(msgs[decodeURIComponent(url.split("/messages/")[1].split("?")[0])]);
+  });
+  const prompts = [];
+  gemini.setGeminiFetch(async (_u, init) => {
+    const p = JSON.parse(init.body).contents[0].parts[0].text;
+    prompts.push(p);
+    const reply = /Subject: Your Order # 108785782/.test(p) ? { isOrder: true, orderNumber: "108785782", currency: "USD", total: 412.5, orderDate: "", items: "iPhone 13 OLED" } : { isOrder: false };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] }) };
+  });
+  // Before this fix both emails had been read and rejected (old format: a timestamp).
+  await db.query("INSERT INTO app_settings (key, value) VALUES ('supplier_orders', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ processed: { s1: now - 1000, r1: now - 1000 }, orders: [] })]);
+  const settings = await config.getOrinSettings();
+  const r = await scanSupplierMail(settings, { force: true });
+  assert.equal(r.scanned, 2, "emails rejected under the old rule are read again");
+  assert.equal(r.newOrders, 1);
+  assert.match(prompts.find((p) => /Subject: Your Order # 108785782/.test(p)), /Grand Total: \$412\.50/, "the attached PDF's text is read");
+  assert.match(prompts[0], /shipping \/ dispatch notice/);
+  assert.match(prompts[0], /return \/ RMA request/);
+  const { orders, recentEmails } = await supplierOrders();
+  assert.equal(orders[0].orderNumber, "108785782");
+  assert.equal(orders[0].supplier, "MobileSentrix");
+  assert.equal(orders[0].amountTtd, 2887.5, "412.50 × 7");
+  assert.deepEqual(recentEmails.map((e) => e.outcome).sort(), ["not an order", "order #108785782 — USD 412.50"]);
+  // Read once under the current rule: not sent to the AI again.
+  const n = prompts.length;
+  await scanSupplierMail(settings, { force: true });
+  assert.equal(prompts.length, n);
+  const state = (await db.query("SELECT value FROM app_settings WHERE key = 'supplier_orders'")).rows[0].value;
+  assert.equal(state.processed.s1.v, READ_VERSION);
+  // Sorin can say what the emails were when nothing is pending.
+  const tool = JSON.parse((await runTool("supplier_orders", {}, { ...ownerCtx, hidden: [] })).content);
+  assert.ok(tool.recentEmails.some((e) => /Return request/.test(e.subject) && e.outcome === "not an order"));
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /recentEmails/);
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  setGmailFetch(null); gemini.setGeminiFetch(null);
 });
 
 console.log(`All ${passed} Sorin tests passed`);

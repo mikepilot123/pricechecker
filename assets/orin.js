@@ -1779,6 +1779,8 @@
                 ${(s.supplierMail?.suppliers || []).map(supplierRow).join("")}
               </div>
               <div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinSupAdd">+ Add supplier</button></div>
+              <label class="field-label" for="orinSupDays">Look back (days)</label>
+              <input id="orinSupDays" class="text-input" type="number" min="1" max="60" step="1" value="${esc(s.supplierMail?.lookbackDays ?? 30)}" />
               <label class="field-label" for="orinSupRate">US$ → TT$ rate</label>
               <input id="orinSupRate" class="text-input" type="number" min="0.01" max="1000" step="0.01" value="${esc(s.supplierMail?.rate ?? 7)}" />
               <p class="orin-fine">Saved with the Save button below. Gemini (free tier) reads each supplier email with phone numbers and email addresses removed.</p>
@@ -1837,7 +1839,7 @@
       supMsg("Checking…");
       try {
         const r = await post({ action: "supplierScan", force: true });
-        supMsg(r.skipped ? (r.message || "Nothing to check: " + r.skipped + ".") : `Checked ${r.scanned} new email${r.scanned === 1 ? "" : "s"} — ${r.newOrders} new order${r.newOrders === 1 ? "" : "s"} found.`);
+        supMsg(r.skipped ? (r.message || "Nothing to check: " + r.skipped + ".") : `${r.found} supplier email${r.found === 1 ? "" : "s"} in the last ${s.supplierMail?.lookbackDays || 30} days; read ${r.scanned} new — ${r.newOrders} new order${r.newOrders === 1 ? "" : "s"} found.${(r.emails || []).length ? " " + r.emails.slice(0, 5).map((e) => `“${e.subject}” (${e.date}): ${e.outcome}`).join(" · ") : ""}`);
         if (r.newOrders > 0) lastSupplierScan = 0;
       } catch (err) { supMsg(err.message); }
     };
@@ -1919,7 +1921,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, supplierMail: { enabled: $("orinSupEnabled").checked, suppliers: readSuppliers(), rate: Number($("orinSupRate").value) || 7 }, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, supplierMail: { enabled: $("orinSupEnabled").checked, suppliers: readSuppliers(), rate: Number($("orinSupRate").value) || 7, lookbackDays: Number($("orinSupDays").value) || 30 }, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();
