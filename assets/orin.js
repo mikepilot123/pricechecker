@@ -1861,7 +1861,8 @@
     };
     const showTab = (key) => {
       settingsTab = key;
-      modal.querySelectorAll("[data-orin-tab]").forEach((el) => { el.hidden = el.dataset.orinTab !== key; });
+      // Inline display too, so a section is hidden even before (or without) the stylesheet's rule.
+      modal.querySelectorAll("[data-orin-tab]").forEach((el) => { const off = el.dataset.orinTab !== key; el.hidden = off; el.style.display = off ? "none" : ""; });
       modal.querySelectorAll("[data-orin-tab-btn]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.orinTabBtn === key)));
       modal.querySelector(".orin-settings-body").scrollTop = 0;
     };
