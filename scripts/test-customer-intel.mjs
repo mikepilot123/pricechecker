@@ -307,6 +307,26 @@ await test("Sorin's tools: conversation lookup is redacted, permission-checked a
   assert.ok(overview.counts.openOpportunities >= 1);
 });
 
+await test("Sorin reads the latest saved inbound Messenger message without a search phrase", async () => {
+  const sentAt = new Date("2030-01-03T12:00:00Z");
+  const row = { channel: "messenger", contactExternalId: "latest-customer-test", sentAt, name: "Test customer" };
+  await store.ingestMessages([
+    { ...row, externalId: "latest-in", direction: "in", body: "Can you repair my screen? My passcode is 7788." },
+    { ...row, externalId: "latest-out", direction: "out", sentAt: "2030-01-04T12:00:00Z", body: "Shop reply" },
+    { ...row, contactExternalId: "latest-demo-test", externalId: "latest-demo", direction: "in", sentAt: "2030-01-05T12:00:00Z", body: "Demo", isDemo: true },
+  ]);
+  const ctx = { role: "employee", hidden: [], deviceId: staffDevice, ciAllowed: true };
+  const { content } = await runTool("latest_customer_messages", { channel: "messenger" }, ctx);
+  const result = JSON.parse(content);
+  assert.equal(result.messages.length, 1);
+  assert.match(result.messages[0].text, /repair my screen/);
+  assert.doesNotMatch(result.messages[0].text, /7788/);
+  assert.equal(result.messages[0].at, sentAt.toISOString());
+  assert.equal((await runTool("latest_customer_messages", {}, { ...ctx, ciAllowed: false })).isError, true);
+  await db.query("DELETE FROM comm_messages WHERE external_id IN ('latest-in', 'latest-out', 'latest-demo')");
+  await db.query("DELETE FROM comm_contacts WHERE external_id IN ('latest-customer-test', 'latest-demo-test')");
+});
+
 // ---- AI summaries and the budget ------------------------------------------------------
 let aiCalls = 0;
 agent.setOrinClientFactory(() => ({ messages: { stream: (params) => {
