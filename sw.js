@@ -17,7 +17,7 @@
    The prices/intake API and Google Sheet are never touched here — those go
    straight to the network and have their own localStorage fallbacks. */
 
-const VERSION = "v234";
+const VERSION = "sorin-invoice-email-1";
 const CACHE = `rpc-shell-${VERSION}`;
 
 // How long any single network request may take before we stop waiting and
@@ -38,6 +38,7 @@ const SHELL = [
   "./assets/device-access.js",
   "./assets/device-search.js",
   "./assets/app.js",
+  "./assets/price-catalog.js?v=1",
   "./assets/dashboard.js",
   "./assets/appointments.js",
   "./assets/leads.js",

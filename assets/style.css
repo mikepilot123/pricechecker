@@ -9357,10 +9357,6 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-mark-lg { width: 56px; height: 56px; }
 .orin-mark-lg .icon { width: 32px; height: 32px; }
 .orin-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.orin-modes { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; background: var(--bg-soft); }
-.orin-modes button { border: 0; background: none; padding: 5px 12px; border-radius: 999px; font: inherit; font-size: 0.85rem; color: var(--text-dim); cursor: pointer; }
-.orin-modes button.active { background: var(--card); color: var(--orin-ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
-.orin-modes button:disabled { opacity: 0.45; cursor: not-allowed; }
 .orin-owner { font-size: 0.85rem; min-height: 34px; padding: 4px 12px; }
 .orin-owner.is-on { border-color: var(--orin); color: var(--orin-ink); background: var(--orin-soft); }
 .orin-icon-btn { min-height: 34px; width: 34px; padding: 0; justify-content: center; }
@@ -9406,6 +9402,13 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-error { color: var(--danger); font-size: 0.9rem; }
 .orin-note { color: var(--text-dim); font-size: 0.88rem; font-style: italic; }
 .orin-composer { border-top: 1px solid var(--border); padding: 10px 16px 12px; display: grid; gap: 6px; }
+.orin-think { justify-self: end; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--orin-ink); font-size: 0.85rem; cursor: pointer; }
+.orin-think[hidden] { display: none; }
+.orin-think input { appearance: none; box-sizing: border-box; display: flex; align-items: center; width: 34px; height: 20px; margin: 0; padding: 2px; border: 1px solid var(--text-dim); border-radius: 999px; background: var(--bg-soft); color: var(--text-dim); cursor: inherit; }
+.orin-think input::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+.orin-think input:checked { justify-content: end; border-color: var(--orin); background: var(--orin); color: #fff; }
+.orin-think input:focus-visible { outline: 2px solid var(--orin); outline-offset: 2px; }
+.orin-think:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
 .orin-context { display: inline-flex; align-items: center; gap: 6px; justify-self: start; font-size: 0.8rem; color: var(--orin-ink); background: var(--orin-soft); border-radius: 999px; padding: 2px 4px 2px 10px; }
 .orin-context[hidden] { display: none; }
 .orin-context button { border: 0; background: none; color: inherit; font-size: 1rem; cursor: pointer; padding: 0 6px; }

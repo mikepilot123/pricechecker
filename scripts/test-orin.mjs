@@ -159,17 +159,16 @@ await test("thresholds at 50/80/90/100% — Advanced pauses at 90%, everything s
 });
 
 // ---- Routing -----------------------------------------------------------------
-await test("routing: Auto keeps everyday questions on Haiku and sends analysis to Sonnet only when allowed", async () => {
+await test("routing: only the owner can explicitly request deeper reasoning within budget", async () => {
   const s = config.normalizeOrinSettings({ provider: "anthropic" });
   const ok = { advancedAllowed: true };
-  assert.equal(chooseModel({ question: "What's the status of repair 123?", role: "owner", settings: s, budget: ok }).model, "claude-haiku-5-5");
-  assert.equal(chooseModel({ question: "Why is profit down this month?", role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5");
-  const staff = chooseModel({ question: "Why is profit down this month?", role: "employee", settings: s, budget: ok });
-  assert.equal(staff.model, "claude-haiku-5-5");
-  assert.match(staff.reason, /off for this device/);
-  assert.match(chooseModel({ mode: "advanced", question: "hi", role: "employee", settings: s, budget: ok }).error, /turned off/);
-  assert.match(chooseModel({ mode: "advanced", question: "hi", role: "owner", settings: s, budget: { advancedAllowed: false } }).error, /90%/);
-  assert.equal(chooseModel({ mode: "advanced", question: "hi", role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5", "explicit choice honoured");
+  assert.equal(chooseModel({ role: "owner", settings: s, budget: ok }).model, "claude-haiku-5-5");
+  assert.equal(chooseModel({ role: "employee", settings: s, budget: ok }).tier, "fast");
+  assert.match(chooseModel({ thinkHarder: true, role: "employee", settings: { ...s, employeeAdvanced: true }, budget: ok }).error, /Owner mode/);
+  assert.match(chooseModel({ thinkHarder: true, role: "owner", settings: s, budget: { advancedAllowed: false } }).error, /90%/);
+  assert.equal(chooseModel({ thinkHarder: true, role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5");
+  const forged = await call(orinApi, { action: "ask", question: "Analyse profit", thinkHarder: true }, staffCredential);
+  assert.equal(forged.status, 403);
 });
 
 // ---- Metrics -----------------------------------------------------------------
@@ -682,10 +681,10 @@ await test("an employee who gets the model to ask for margins receives nothing",
   assert.ok(results.every((r) => r.is_error && /Not permitted/.test(r.content)));
 });
 
-await test("owner analysis goes to Sonnet with the refusal fallback enabled", async () => {
+await test("owner-selected deeper reasoning goes to Sonnet with the refusal fallback enabled", async () => {
   script = [{ tools: [{ name: "repair_profitability", input: {} }] }, { text: "Gross profit on confirmed repairs is TT$350." }];
   seen.length = 0;
-  const result = await agent.askOrin({ question: "Why is our profit margin low?", ctx: ownerCtx });
+  const result = await agent.askOrin({ question: "Why is our profit margin low?", thinkHarder: true, ctx: ownerCtx });
   assert.equal(result.model, "claude-sonnet-5-5");
   assert.equal(seen[0].fallbacks, "default");
   assert.deepEqual(seen[0].betas, ["server-side-fallback-2026-07-01"]);
@@ -698,7 +697,7 @@ await test("Sorin answers with collected results when it reaches the lookup limi
     { text: "Here is what I found in the repair records." },
   ];
   seen.length = 0;
-  const result = await agent.askOrin({ question: "What is waiting on parts?", mode: "fast", ctx: staffCtx });
+  const result = await agent.askOrin({ question: "What is waiting on parts?", ctx: staffCtx });
   assert.equal(seen.length, 7);
   assert.equal(result.toolsUsed.length, 6);
   assert.equal(seen[6].tools.length, 0, "the final call cannot request more tools");
@@ -709,7 +708,7 @@ await test("Sorin answers with collected results when it reaches the lookup limi
 await test("Sorin never executes a seventh lookup even if the final model call asks for one", async () => {
   script = Array.from({ length: 7 }, () => ({ tools: [{ name: "work_in_progress" }] }));
   seen.length = 0;
-  const result = await agent.askOrin({ question: "status", mode: "fast", ctx: staffCtx });
+  const result = await agent.askOrin({ question: "status", ctx: staffCtx });
   assert.equal(seen.length, 7);
   assert.equal(result.toolsUsed.length, 6);
   assert.match(result.answer, /couldn't finish the answer/);
@@ -1136,13 +1135,13 @@ await test("OpenAI uses the cheaper model for fast chat, streams tool calls, and
     assert.equal(status.keyName, "OPENAI_API_KEY");
     assert.equal(status.models.advanced, "gpt-5-mini");
     assert.equal(status.voice.live, false);
-    const result = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const result = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(result.answer, "Here are the waiting repairs.");
     assert.deepEqual(result.toolsUsed, ["work_in_progress"]);
     assert.equal(calls[1].messages.at(-1).tool_call_id, "call_1");
     assert.equal(result.costUsd, 0.00029);
     await config.saveOrinSettings({ limits: { fast: { maxRounds: 1 } } });
-    const limited = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const limited = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(limited.answer, "Here are the waiting repairs.");
     assert.deepEqual(limited.toolsUsed, ["work_in_progress"]);
     assert.equal(calls[3].tools, undefined);
@@ -1171,7 +1170,7 @@ await test("the OpenAI cutoff includes prior months and pending requests, then r
   let openAiCalls = 0;
   globalThis.fetch = async () => { openAiCalls++; throw new Error("Should use Gemini"); };
   try {
-    const result = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const result = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(result.answer, "On Gemini now.");
     assert.equal(result.provider, "gemini");
     assert.match(result.reason, /OpenAI spending limit/);
@@ -1208,13 +1207,13 @@ await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatib
       .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
   };
   try {
-    const fast = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const fast = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(bodies[0].model, "gpt-6-luna");
     assert.equal(bodies[0].reasoning_effort, "none", "GPT-6 models only take tools on Chat Completions with no reasoning");
     assert.ok(bodies[0].tools?.length, "tools are still offered");
     assert.equal(fast.costUsd, 0.00025, "2000 in × $0.10 + 100 out × $0.50 per million");
     await config.saveOrinSettings({ openaiModels: { fast: "gpt-5-nano" } });
-    await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(bodies[1].model, "gpt-5-nano");
     assert.equal(bodies[1].reasoning_effort, "low");
   } finally {
@@ -1227,6 +1226,46 @@ await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatib
   assert.ok((await budget.openAiBudgetStatus()).usedUsd >= 4.999);
   await db.query("DELETE FROM orin_usage WHERE id = 'luna-spend'");
   await config.saveOrinSettings({ provider: "anthropic", openaiModels: { fast: "gpt-5-nano", advanced: "gpt-5-mini" } });
+});
+
+await test("OpenAI Think harder streams Responses and carries tool results through the budgeted loop", async () => {
+  await reset();
+  const originalFetch = globalThis.fetch;
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  await config.saveOrinSettings({ provider: "openai", openaiModels: { advanced: "gpt-6-luna" } });
+  const requests = [];
+  const usage = { input_tokens: 2000, output_tokens: 100, input_tokens_details: { cached_tokens: 0 } };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    requests.push(JSON.parse(init.body));
+    const output = requests.length === 1
+      ? [
+        { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "test-reasoning" },
+        { type: "function_call", name: "work_in_progress", call_id: "call_1", arguments: "{}" },
+      ]
+      : [{ type: "message", content: [{ type: "output_text", text: "Found the repairs." }] }];
+    const events = requests.length === 1 ? [] : [{ type: "response.output_text.delta", delta: "Found the repairs." }];
+    events.push({ type: "response.completed", response: { status: "completed", output, usage } });
+    return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  };
+  try {
+    const result = await agent.askOrin({ question: "What is waiting?", thinkHarder: true, ctx: ownerCtx });
+    assert.equal(result.answer, "Found the repairs.");
+    assert.equal(result.costUsd, 0.0005);
+    assert.deepEqual(result.toolsUsed, ["work_in_progress"]);
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every((r) => r.model === "gpt-6-luna" && r.reasoning.effort === "medium" && r.max_output_tokens === 4096 && r.store === false));
+    assert.ok(requests[0].tools.some((tool) => tool.name === "work_in_progress"));
+    assert.ok(requests[1].input.some((item) => item.encrypted_content === "test-reasoning"));
+    assert.equal(requests[1].input.at(-1).call_id, "call_1");
+    assert.equal(requests[1].input.at(-1).type, "function_call_output");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+    await config.saveOrinSettings({ provider: "anthropic", openaiModels: { advanced: "gpt-5-mini" } });
+  }
 });
 
 await test("suggestions: live, from the records — the day's work for staff, money and decisions for the owner", async () => {
@@ -1318,8 +1357,8 @@ await test("caching: each request starts exactly like the last one; GPT is asked
       .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
   };
   try {
-    const first = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx, page: { view: "intake" } });
-    await agent.askOrin({ question: "And which is oldest?", mode: "fast", ctx: staffCtx, conversationId: first.conversationId, page: { view: "intake" } });
+    const first = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx, page: { view: "intake" } });
+    await agent.askOrin({ question: "And which is oldest?", ctx: staffCtx, conversationId: first.conversationId, page: { view: "intake" } });
     const [a, b] = bodies;
     // Append-only: the second request begins with every message of the first, byte for byte.
     assert.deepEqual(b.messages.slice(0, a.messages.length), a.messages, "the earlier turn is replayed exactly as sent (context line included)");
@@ -1327,7 +1366,7 @@ await test("caching: each request starts exactly like the last one; GPT is asked
     assert.match(a.messages[1].content, /^\[Context — today:/, "the first question went out with its context line");
     // Same conversation → same cache routing key; another conversation → another key.
     assert.ok(a.prompt_cache_key && a.prompt_cache_key === b.prompt_cache_key);
-    await agent.askOrin({ question: "New topic", mode: "fast", ctx: staffCtx });
+    await agent.askOrin({ question: "New topic", ctx: staffCtx });
     assert.notEqual(bodies[2].prompt_cache_key, a.prompt_cache_key);
     assert.doesNotMatch(a.prompt_cache_key, new RegExp(first.conversationId), "the key is a hash, not the id");
     // GPT is told to write digested prose; the style rule is part of the unchanging start.
@@ -1361,7 +1400,7 @@ await test("caching: each request starts exactly like the last one; GPT is asked
   await config.saveOrinSettings({ provider: "anthropic" });
 });
 
-await test("expanded edit tools respect their catalog levels and require a user request", async () => {
+await test("edit tools respect their catalog levels; invoice previews validate without a second request", async () => {
   await reset();
   const { CHANGE_TOOLS } = await import("../lib/orin/change-tools.js");
   const { permissionDef } = await import("../lib/orin/permissions.js");
@@ -1371,7 +1410,8 @@ await test("expanded edit tools respect their catalog levels and require a user 
     assert.equal(visible("owner", "owner"), true, tool.name);
     assert.equal(visible("employee", "owner"), false, tool.name);
     assert.equal(visible("employee", "everyone"), !(permissionDef(tool.perm).ownerOnly || tool.access.owner), tool.name);
-    assert.match((await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } })).content, /Ask explicitly/);
+    const result = await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } });
+    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : /Ask explicitly/);
   }
   assert.equal(config.may({ editExpenses: false }, "editWithdrawals", "owner"), false);
 });
@@ -1446,6 +1486,93 @@ await test("price, sales status and bank drafts require a current owner confirma
   assert.equal(saved.payload.ok, true, saved.payload.error);
   assert.equal((await save(bank)).payload.record.id, saved.payload.record.id);
   assert.equal((await listBankTransactions()).length, before + 1);
+});
+
+await test("Prices tab: Sorin merges the sheet, disambiguates screen options, and invoices the verified rate", async () => {
+  await reset();
+  const { listInvoices } = await import("../lib/invoices.js");
+  const { savePriceModels } = await import("../lib/prices.js");
+  const originalFetch = globalThis.fetch;
+  const override = (value) => savePriceModels({ models: [{ name: "iPhone 14", entries: [
+    { type: "OLED Screen", value }, { type: "Battery", value: "" },
+  ] }] });
+  const owner = { ...ownerCtx, hidden: [], perms: { createInvoice: "owner" } };
+  globalThis.fetch = async (url) => {
+    assert.equal(new URL(url).hostname, "docs.google.com");
+    const gid = new URL(url).searchParams.get("gid");
+    if (gid !== "0") return new Response("Model,Screen\nTest other device,100\n");
+    return new Response([
+      "Model,Incell Screen,OLED Screen,Battery,Original Screen",
+      'iPhone 14,800,"1,200",550,1400–1600',
+      "iPhone 14 Plus,800,1400,600,",
+      "iPhone 14 Pro,900,1500,650,",
+    ].join("\n"));
+  };
+  try {
+    await override("1250");
+    const found = await runTool("price_lookup", { model: "iPhone 14 screen prices" }, staffCtx);
+    assert.equal(found.isError, false, found.content);
+    assert.deepEqual(JSON.parse(found.content).matches, [{ model: "iPhone 14", brand: "iPhone", prices: [
+      { type: "Incell Screen", value: "800" }, { type: "OLED Screen", value: "1250" },
+      { type: "Original Screen", value: "1400–1600" },
+    ] }]);
+    const battery = await runTool("price_lookup", { model: "iPhone 14", repair: "battery" }, staffCtx);
+    assert.deepEqual(JSON.parse(battery.content).matches, []);
+    const pro = await runTool("price_lookup", { model: "iPhone 14 Pro", repair: "screen" }, staffCtx);
+    assert.deepEqual(JSON.parse(pro.content).matches.map((row) => row.model), ["iPhone 14 Pro"]);
+
+    const catalogItems = [{ model: "iPhone 14", repairType: "OLED Screen" }];
+    const input = { billTo: { name: "Catalogue Invoice (test)" }, catalogItems };
+    assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "Original Screen" }] }, owner)).content, /no single amount/);
+    assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "screen" }] }, owner)).content, /no single amount/);
+    assert.match((await runTool("draft_invoice", input, staffCtx)).content, /Not permitted/);
+
+    const before = (await listInvoices()).length;
+    script = [
+      { tools: [{ name: "price_lookup", input: { model: "iPhone 14", repair: "OLED screen" } }] },
+      { tools: [{ name: "draft_invoice", input }] },
+      { text: "The invoice is ready for your review." },
+    ];
+    const events = [];
+    const result = await agent.askOrin({
+      question: "Check the iPhone 14 OLED screen price and create an invoice for Catalogue Invoice.",
+      ctx: ownerCtx, emit: (event) => events.push(event),
+    });
+    assert.deepEqual(result.toolsUsed, ["price_lookup", "draft_invoice"]);
+    const draft = events.find((event) => event.type === "changeDraft")?.draft;
+    assert.match(draft.lines.join("\n"), /iPhone 14 – OLED Screen · TT\$1,250\.00/);
+    assert.equal((await listInvoices()).length, before);
+
+    // The latest messages contain only the owner's answers, without a new
+    // request to create an invoice. The card must still be available.
+    script = [
+      { text: "Which screen should I bill?" },
+      { text: "Who should I bill?" },
+      { tools: [{ name: "draft_invoice", input }] },
+      { text: "Review the draft and tap Create invoice." },
+    ];
+    const first = await agent.askOrin({ question: "Please create an invoice for an iPhone 14 screen.", ctx: ownerCtx });
+    const conversationId = first.conversationId;
+    await agent.askOrin({ question: "OLED Screen", conversationId, ctx: ownerCtx });
+    const followUpEvents = [];
+    await agent.askOrin({ question: "Catalogue Invoice (test)", conversationId, ctx: ownerCtx, emit: (event) => followUpEvents.push(event) });
+    assert.equal(followUpEvents.find((event) => event.type === "changeDraft")?.draft.button, "Create invoice");
+    assert.equal((await listInvoices()).length, before);
+
+    // Confirmation uses the signed amount shown on the card even if the catalog changes.
+    await override("1350");
+    const confirmed = await call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+    assert.equal(confirmed.payload.ok, true, confirmed.payload.error);
+    assert.equal(confirmed.payload.record.total, 1250);
+
+    globalThis.fetch = async () => new Response("", { status: 503 });
+    const unavailable = await runTool("price_lookup", { model: "iPhone 14", repair: "screen" }, staffCtx);
+    assert.equal(unavailable.isError, true);
+    assert.match(unavailable.content, /Prices tab is unavailable/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.exec("DELETE FROM price_entries WHERE model_id = 'PM:iphone 14'; DELETE FROM price_models WHERE id = 'PM:iphone 14'; DELETE FROM custom_invoices WHERE customer_name = 'Catalogue Invoice (test)'");
+  }
 });
 
 await test("invoices: Sorin drafts one, the owner confirms it, and it's created once", async () => {
