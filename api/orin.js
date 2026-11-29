@@ -12,7 +12,7 @@ import { ensureSchema } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden } from "../lib/devices.js";
-import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain, may } from "../lib/orin/config.js";
+import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain, may, OPENAI_MODEL_CHOICES } from "../lib/orin/config.js";
 import { budgetStatus, usageBreakdown, openAiBudgetStatus, BudgetError } from "../lib/orin/budget.js";
 import { askOrin, hasApiKey, apiKeyName } from "../lib/orin/agent.js";
 import { listConversations, getMessages, ownsConversation, deleteConversation, purgeOldConversations } from "../lib/orin/store.js";
@@ -67,11 +67,12 @@ export default async function handler(req, res) {
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, settings, permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") } });
+      return res.status(200).json({ ok: true, settings, permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") },
+        openaiChoices: Object.entries(OPENAI_MODEL_CHOICES).map(([id, m]) => ({ id, label: m.label, input: m.input, output: m.output })) });
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const allowed = ["enabled", "provider", "openaiModels", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }

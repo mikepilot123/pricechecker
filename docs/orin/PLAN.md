@@ -462,3 +462,9 @@ Tool calls recheck role, settings and device access. New edits also require an e
 - The empty-chat state is customer-specific: instead of the usual generic suggestions, the chips read "Suggest a reply to `<name>`'s last message", "What have we told `<name>` so far?", "What did we quote `<name>`?", "Summarise `<name>`'s conversation" — one tap asks the question.
 - Opening it starts a fresh conversation (like "Ask Sorin" on a repair), so it isn't mixed with whatever was being discussed before.
 - Same data the owner can already see on that page — this doesn't expose anything new; `customer_conversation` still requires `ciAllowed` (the same Customer Intelligence access check as the page itself).
+
+## OpenAI models and suggested questions
+
+- **OpenAI model choice:** with OpenAI selected in Sorin settings, the owner picks the model for Fast and for Advanced from `OPENAI_MODEL_CHOICES` (`lib/orin/config.js`): GPT-5 nano, GPT-5 mini and GPT-6 Luna (`gpt-6-luna`, OpenAI's most affordable GPT-6 model — US$0.10 in / US$0.50 out / US$0.01 cached per million tokens). Defaults stay GPT-5 nano / mini; an unknown model id is refused. Every OpenAI model counts toward the one cumulative US$5 OpenAI cutoff.
+- **Reasoning per model:** GPT-6 models only accept tools on Chat Completions with `reasoning_effort: "none"`, so Luna is sent with "none"; GPT-5 models keep "low" (`openAiReasoning()`).
+- **Suggested questions:** the empty chat shows up to five. When Sorin is opened from a page (Repairs, Appointments, Leads, Parts orders, Inventory, Customer Intelligence, Reminders, Invoices, and for the owner Accounting, Pending expenses, Dashboard, Targets) its own questions come first; from a repair: summarise it, next step, draft a message to the customer. The rest depend on the role and the time of day in Port of Spain (morning: what's on today; later: how the day went, what's left).

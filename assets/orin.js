@@ -38,14 +38,46 @@
     data_quality: "Checking data quality",
     list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
-  const MODEL_NAMES = { "gpt-5-nano": "GPT-5 nano", "gpt-5-mini": "GPT-5 mini", "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
+  const MODEL_NAMES = { "gpt-5-nano": "GPT-5 nano", "gpt-5-mini": "GPT-5 mini", "gpt-6-luna": "GPT-6 Luna", "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
   // "gemini-3.6-flash" → "Gemini 3.6 Flash"; "gemini-3.5-flash-lite" → "Gemini 3.5 Flash Lite".
   const modelName = (id) => MODEL_NAMES[id] || String(id || "").replace(/^models\//, "").split("-")
     .map((w) => (/^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
+  // Suggested questions on an empty chat: first ones about the page Sorin was
+  // opened from, then the day's usual questions for this role (morning:
+  // what's on today; later: what got done and what's left). At most 5.
   const SUGGESTIONS = {
-    employee: ["What's waiting on parts right now?", "Which repairs are ready but not collected?", "What appointments do we have this week?", "Which leads need a follow-up?"],
-    owner: ["How is this month going compared with last month?", "Where am I leaving money on the table?", "Which repairs are most profitable for us?", "Who owes us money, and how much?", "What important things might I be overlooking?"],
+    employee: {
+      morning: ["What do we need to do today?", "What's booked in today?", "Which repairs are ready but not collected?", "What's waiting on parts right now?", "Which customers are waiting on a reply?"],
+      later: ["What's still open from today?", "Which repairs have been open the longest?", "Which repairs are ready but not collected?", "Which leads need a follow-up?", "What's booked for tomorrow?"],
+    },
+    owner: {
+      morning: ["What should I focus on today?", "How is this month going compared with last month?", "Who owes us money, and how much?", "Which quotes went quiet and are worth chasing?", "What's waiting on parts right now?"],
+      later: ["How did today go?", "Which repair types make us the most profit?", "What did we spend this month, by category?", "Who owes us money, and how much?", "Where am I leaving money on the table?"],
+    },
   };
+  const PAGE_SUGGESTIONS = {
+    intake: { all: ["Which repairs are overdue?", "What's ready for pickup?"] },
+    appointments: { all: ["What's booked for tomorrow?", "Who hasn't shown up for an appointment this week?"] },
+    leads: { all: ["Which leads need a follow-up today?", "Which leads did we lose this month, and why?"] },
+    partsOrders: { all: ["Which parts orders are running late?", "What arrived this week?"] },
+    inventory: { all: ["What stock is running low?", "Which parts do we use the most?"] },
+    intel: { all: ["Which customers are waiting on a reply?", "Which quotes went quiet and are worth chasing?"] },
+    reminders: { all: ["What's overdue on the reminders list?", "What's due today?"] },
+    account: { owner: ["What did we spend this week, by category?", "How much cash is on hand?"] },
+    pendingExpenses: { owner: ["Which repairs still need a supplier cost?", "What did we spend on parts this month?"] },
+    dashboard: { owner: ["Why is this month up or down?", "What should I focus on this week?"] },
+    targets: { owner: ["Are we on track for this month's target?", "What would get us to target fastest?"] },
+    invoices: { all: ["Which invoices are still unpaid?", "Who owes us money, and how much?"] },
+  };
+  function suggestionsFor(role) {
+    const ctx = pageContext || {};
+    const page = ctx.repairId
+      ? ["Summarise this repair", "What's the next step on this repair?", "Draft a message to the customer about this repair"]
+      : [...(PAGE_SUGGESTIONS[ctx.view]?.all || []), ...(role === "owner" ? PAGE_SUGGESTIONS[ctx.view]?.owner || [] : [])];
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Port_of_Spain", hour: "numeric", hourCycle: "h23" }).format(new Date()));
+    const day = SUGGESTIONS[role][hour < 12 ? "morning" : "later"];
+    return [...new Set([...page, ...day])].slice(0, 5);
+  }
 
   let status = null;
   let conversationId = "";
@@ -248,7 +280,7 @@
         <p>${role === "owner"
           ? "Ask about performance, profit, cash, customers, stock or what to do next. I'll show my working and the period I looked at."
           : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on owner mode."}</p>
-        <div class="orin-suggestions">${SUGGESTIONS[role].map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
+        <div class="orin-suggestions">${suggestionsFor(role).map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
       </div>`;
   }
 
@@ -279,7 +311,7 @@
     if (!pageContext) return "";
     if (pageContext.repairId) return `About repair #${pageContext.repairId}`;
     if (pageContext.customer) return `About ${pageContext.customer}${pageContext.customerChannel ? "'s " + pageContext.customerChannel + " conversation" : ""}`;
-    const names = { intake: "Repairs", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
+    const names = { intake: "Repairs", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
     return names[pageContext.view] ? `From ${names[pageContext.view]}` : "";
   }
   function renderContext() {
@@ -1421,12 +1453,18 @@
             <div class="select-wrap"><select id="orinSetProvider" class="text-input select-input">
               <option value="gemini" ${s.provider === "gemini" ? "selected" : ""}>Google Gemini — free tier (uses GEMINI_API_KEY)</option>
               <option value="anthropic" ${s.provider === "anthropic" ? "selected" : ""}>Anthropic Claude — paid (uses ANTHROPIC_API_KEY)</option>
-              <option value="openai" ${s.provider === "openai" ? "selected" : ""}>OpenAI — GPT-5 nano / mini</option>
+              <option value="openai" ${s.provider === "openai" ? "selected" : ""}>OpenAI — GPT models, paid (uses OPENAI_API_KEY)</option>
             </select></div>
             <p class="orin-fine">${s.provider === "gemini"
               ? "Free: no charge, but a limited number of questions per minute and per day. On Gemini's free tier Google may use what's sent to improve its products, so Sorin never sends phone numbers or emails."
               : "Paid per use, counted against the monthly budget below."}</p>
-            <p class="orin-fine">OpenAI uses GPT-5 nano in Fast and GPT-5 mini in Advanced. Sorin switches to Gemini when the next OpenAI call would exceed its cumulative US$5 limit. This limit does not reset monthly.</p>
+            <div class="orin-openai-models" id="orinOpenAiModels" ${s.provider === "openai" ? "" : "hidden"}>
+              ${["fast", "advanced"].map((tier) => `<label class="field-label" for="orinSetOpenAi_${tier}">OpenAI model for ${tier === "fast" ? "Fast" : "Advanced"}</label>
+              <div class="select-wrap"><select id="orinSetOpenAi_${tier}" class="text-input select-input">
+                ${(data.openaiChoices || []).map((m) => `<option value="${esc(m.id)}" ${(s.openaiModels || {})[tier] === m.id ? "selected" : ""}>${esc(m.label)} — US$${m.input.toFixed(2)} in / US$${m.output.toFixed(2)} out per million tokens</option>`).join("")}
+              </select></div>`).join("")}
+              <p class="orin-fine">GPT-6 Luna is OpenAI's most affordable GPT-6 model. Sorin switches to Gemini when the next OpenAI call would exceed its cumulative US$5 limit (all OpenAI models together). This limit does not reset monthly.</p>
+            </div>
             <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
             <input id="orinSetBudget" class="text-input" type="number" min="0" max="1000" step="1" value="${s.monthlyBudgetUsd}" />
             <label class="field-label" for="orinSetMode">Default model</label>
@@ -1464,6 +1502,7 @@
         </div></div>
       </div>`;
     modal.hidden = false;
+    $("orinSetProvider").addEventListener("change", () => { $("orinOpenAiModels").hidden = $("orinSetProvider").value !== "openai"; });
     $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
     $("orinVoiceSample").onclick = async () => {
       const btn = $("orinVoiceSample");
@@ -1505,7 +1544,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();

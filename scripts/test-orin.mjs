@@ -1184,6 +1184,51 @@ await test("the OpenAI cutoff includes prior months and pending requests, then r
   }
 });
 
+await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatible reasoning and counts toward the cutoff", async () => {
+  await reset();
+  // Defaults stay GPT-5 nano / mini; an unknown model is refused rather than stored.
+  assert.deepEqual(config.normalizeOrinSettings({}).openaiModels, { fast: "gpt-5-nano", advanced: "gpt-5-mini" });
+  assert.equal(config.normalizeOrinSettings({ openaiModels: { fast: "gpt-99-imaginary" } }).openaiModels.fast, "gpt-5-nano");
+  // Owner only, through the settings endpoint; a partial update keeps the other tier.
+  assert.equal((await call(orinApi, { action: "saveSettings", settings: { openaiModels: { fast: "gpt-6-luna" } } }, staffCredential)).status, 403);
+  const saved = await call(orinApi, { action: "saveSettings", settings: { provider: "openai", openaiModels: { fast: "gpt-6-luna" } }, ownerPin: "9876" }, ownerCredential);
+  assert.deepEqual(saved.payload.settings.openaiModels, { fast: "gpt-6-luna", advanced: "gpt-5-mini" });
+  const got = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload;
+  assert.ok(got.openaiChoices.some((m) => m.id === "gpt-6-luna" && m.label === "GPT-6 Luna" && m.input === 0.10 && m.output === 0.50));
+  assert.equal(got.models.fast[0], "gpt-6-luna");
+  assert.deepEqual(config.priceFor(got.settings, "gpt-6-luna"), { input: 0.10, output: 0.50, cacheRead: 0.01, cacheWrite: 0 });
+
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  const usage = { prompt_tokens: 2000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 0 } };
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response([{ choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] }, { choices: [], usage }]
+      .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
+  };
+  try {
+    const fast = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    assert.equal(bodies[0].model, "gpt-6-luna");
+    assert.equal(bodies[0].reasoning_effort, "none", "GPT-6 models only take tools on Chat Completions with no reasoning");
+    assert.ok(bodies[0].tools?.length, "tools are still offered");
+    assert.equal(fast.costUsd, 0.00025, "2000 in × $0.10 + 100 out × $0.50 per million");
+    await config.saveOrinSettings({ openaiModels: { fast: "gpt-5-nano" } });
+    await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    assert.equal(bodies[1].model, "gpt-5-nano");
+    assert.equal(bodies[1].reasoning_effort, "low");
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.OPENAI_API_KEY;
+  }
+  // GPT-6 Luna spend is part of the one US$5 OpenAI cutoff.
+  await db.query(`INSERT INTO orin_usage (id, period, model, status, cost_usd) VALUES ('luna-spend', '2020-02', 'gpt-6-luna', 'settled', 4.999)`);
+  await assert.rejects(budget.reserve({ model: "gpt-5-nano", amountUsd: 0.01 }), (err) => err.name === "BudgetError");
+  assert.ok((await budget.openAiBudgetStatus()).usedUsd >= 4.999);
+  await db.query("DELETE FROM orin_usage WHERE id = 'luna-spend'");
+  await config.saveOrinSettings({ provider: "anthropic", openaiModels: { fast: "gpt-5-nano", advanced: "gpt-5-mini" } });
+});
+
 await test("expanded edit tools respect their catalog levels and require a user request", async () => {
   await reset();
   const { CHANGE_TOOLS } = await import("../lib/orin/change-tools.js");
