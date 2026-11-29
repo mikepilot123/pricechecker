@@ -167,13 +167,12 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, ...result });
     }
     if (action === "getInvoiceForChat") {
-      if (ownerOnly()) return;
       if (hidden.includes("invoiceFigures") || !may(settings.permissions, "createInvoice", role)) return res.status(403).json({ ok: false, error: "Invoice review is not permitted on this device." });
       const invoice = await getInvoiceById(String(body.id || ""));
       return res.status(200).json({ ok: true, invoice, canEmail: may(settings.permissions, "emailInvoice", role) });
     }
     if (action === "saveMoneyChange") {
-      if (ownerOnly()) return;
+      // The signed draft handler checks the exact action, device and current role.
       try {
         const record = await confirmMoneyChange(body.draft, { ...ctx, baseUrl: (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "") });
         return res.status(200).json({ ok: true, record });
