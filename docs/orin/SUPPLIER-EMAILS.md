@@ -11,8 +11,11 @@ Nothing is saved until you confirm it.
 - **Accounting → Expenses → Suggested** (owner mode): the same order as a dashed "needs your OK" row with
   **Review & add** (opens the normal expense form, filled in) and **Dismiss**.
 - Ask Sorin directly: "Any new supplier orders?" / "Check my email for Mobilesentrix orders."
-- **Sorin settings → Supplier emails:** Connect / Disconnect Gmail, Check now, the supplier domains
-  and the US$ → TT$ rate (default 7).
+- **Sorin settings → Suppliers tab:** Connect / Disconnect Gmail, Check now, the US$ → TT$ rate (default 7), and
+  the **list of suppliers** — each with a name (how it reads on expenses, e.g. "MobileSentrix") and its domain
+  (mobilesentrix.com) or one address. Add or remove as many as you like.
+- **Names, not addresses:** an order is filed under the supplier's name from that list; for a sender not named
+  there, the email's display name ("MobileSentrix - Shipping Department" → "MobileSentrix"), else the domain.
 
 ## How it works
 

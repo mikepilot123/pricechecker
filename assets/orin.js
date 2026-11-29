@@ -1650,6 +1650,18 @@
     } catch (err) { window.RPC_TOAST?.(err.message || "Couldn't create the owner PIN."); }
   }
 
+  // Sorin settings are split into tabs; the last one opened is reopened.
+  const SETTINGS_TABS = [["usage", "Usage"], ["ai", "AI & budget"], ["voice", "Voice"], ["suppliers", "Suppliers"], ["permissions", "What Sorin can change"], ["security", "Owner PIN"]];
+  let settingsTab = "usage";
+  const supplierRow = (x) => `<div class="orin-sup-row">
+      <input class="text-input" data-sup-name maxlength="60" placeholder="Name, e.g. MobileSentrix" aria-label="Supplier name" value="${esc(x.name || "")}" />
+      <input class="text-input" data-sup-sender maxlength="120" placeholder="mobilesentrix.com or orders@supplier.com" aria-label="Supplier email or domain" value="${esc(x.sender || "")}" autocapitalize="off" spellcheck="false" />
+      <button type="button" class="ghost-btn orin-sup-remove" data-sup-remove aria-label="Remove supplier">×</button>
+    </div>`;
+  const readSuppliers = () => [...document.querySelectorAll("#orinSupList .orin-sup-row")]
+    .map((r) => ({ name: r.querySelector("[data-sup-name]").value.trim(), sender: r.querySelector("[data-sup-sender]").value.trim() }))
+    .filter((x) => x.sender);
+
   async function openSettings() {
     let data;
     try {
@@ -1690,8 +1702,11 @@
       <div class="modal-panel orin-settings-panel" role="dialog" aria-modal="true" aria-labelledby="orinSettingsTitle">
         <div class="modal-header"><div><p class="modal-eyebrow">Sorin</p><h3 id="orinSettingsTitle">Settings &amp; usage</h3></div>
           <button type="button" class="modal-close" data-orin-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button></div>
+        <div class="orin-tabs" role="tablist" aria-label="Sorin settings sections">
+          ${SETTINGS_TABS.map(([key, label]) => `<button type="button" class="orin-tab" role="tab" data-orin-tab-btn="${key}" aria-selected="${key === settingsTab}">${label}</button>`).join("")}
+        </div>
         <div class="modal-body orin-settings-body">
-          <section>
+          <section data-orin-tab="usage">
             <p class="field-label">This month (${esc(b.period)})</p>
             <div class="orin-budget-bar" role="progressbar" aria-valuenow="${pctUsed}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pctUsed}%" class="${b.level !== "ok" ? "is-" + esc(b.level) : ""}"></span></div>
             <p class="orin-budget-line"><strong>US$${b.usedUsd.toFixed(2)}</strong> of US$${b.limitUsd.toFixed(2)} used · US$${b.remainingUsd.toFixed(2)} left · resets ${esc(b.resetsOn)}</p>
@@ -1703,7 +1718,7 @@
               ? "On Gemini's free tier every request is US$0 — the budget only matters if you switch to a paid key or to a paid provider."
               : "Sorin estimates costs from the provider’s reported token usage. Check the provider dashboard for the billed amount."}</p>
           </section>
-          <section class="orin-settings-form">
+          <section class="orin-settings-form" data-orin-tab="ai">
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetEnabled" ${s.enabled ? "checked" : ""} /><span><strong>Sorin is on</strong><small>Switch off to stop all AI requests at once. Nothing else in the app changes.</small></span></label>
             <label class="field-label" for="orinSetProvider">AI service</label>
             <div class="select-wrap"><select id="orinSetProvider" class="text-input select-input">
@@ -1723,6 +1738,9 @@
             </div>
             <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
             <input id="orinSetBudget" class="text-input" type="number" min="0" max="1000" step="1" value="${s.monthlyBudgetUsd}" />
+            <p class="orin-fine">Models: ${esc(models.fast.map(modelName).join(" → "))} (Fast) · ${esc(models.advanced.map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
+          </section>
+          <section class="orin-settings-form" data-orin-tab="voice">
             <label class="field-label" for="orinSetVoiceEngine">Spoken voice</label>
             <div class="select-wrap"><select id="orinSetVoiceEngine" class="text-input select-input">
               <option value="gemini" ${s.voice.engine === "gemini" ? "selected" : ""}>Gemini voice — natural, free tier</option>
@@ -1738,7 +1756,8 @@
             <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
-            <section class="orin-supplier" aria-labelledby="orinSupplierTitle">
+          </section>
+            <section class="orin-settings-form orin-supplier" data-orin-tab="suppliers" aria-labelledby="orinSupplierTitle">
               <h4 id="orinSupplierTitle">Supplier emails</h4>
               <p class="orin-fine">Link your Gmail (read-only) and Sorin spots order emails from your suppliers, converts the total to TTD and checks whether the expense is recorded. It suggests the expense — nothing is saved until you confirm. Owner mode only.</p>
               ${!data.gmail ? `<p class="orin-fine">Gmail status isn't available on this device.</p>`
@@ -1754,20 +1773,22 @@
               ${data.gmail?.source === "app" ? `<p class="orin-fine">Google sign-in details saved (Client ID ${esc(data.gmail.clientId.slice(0, 12))}…). <button type="button" class="ghost-btn" id="orinGoogleClear">Remove them</button></p>` : ""}
               <p class="orin-fine" id="orinSupplierMsg" role="status" hidden></p>
               <label class="reclaim-toggle"><input type="checkbox" id="orinSupEnabled" ${s.supplierMail?.enabled ? "checked" : ""} /><span><strong>Look for supplier orders</strong><small>Checks when you open owner mode (at most every 10 minutes) and once a day.</small></span></label>
-              <label class="field-label" for="orinSupSenders">Supplier email domains <small>(comma separated)</small></label>
-              <input id="orinSupSenders" class="text-input" type="text" value="${esc((s.supplierMail?.senders || []).join(", "))}" placeholder="mobilesentrix.com" />
+              <p class="field-label" id="orinSupListLabel">Suppliers</p>
+              <p class="orin-fine">The name is how the supplier shows on expenses and suggestions (e.g. MobileSentrix). Their mail can be a whole domain (mobilesentrix.com) or one address (orders@supplier.com).</p>
+              <div class="orin-sup-list" id="orinSupList" aria-labelledby="orinSupListLabel">
+                ${(s.supplierMail?.suppliers || []).map(supplierRow).join("")}
+              </div>
+              <div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinSupAdd">+ Add supplier</button></div>
               <label class="field-label" for="orinSupRate">US$ → TT$ rate</label>
               <input id="orinSupRate" class="text-input" type="number" min="0.01" max="1000" step="0.01" value="${esc(s.supplierMail?.rate ?? 7)}" />
               <p class="orin-fine">Saved with the Save button below. Gemini (free tier) reads each supplier email with phone numbers and email addresses removed.</p>
             </section>
-            <section class="orin-perms" aria-labelledby="orinPermsTitle">
+            <section class="orin-settings-form orin-perms" data-orin-tab="permissions" aria-labelledby="orinPermsTitle">
               <h4 id="orinPermsTitle">What Sorin can change</h4>
               <p class="orin-fine">Sorin applies allowed routine edits when asked. Financial changes require an owner to save the draft.</p>
               ${[...groups].map(([group, permissions]) => `<p class="orin-perms-group">${esc(group)}</p>${permissions.map(permissionRow).join("")}`).join("")}
             </section>
-            <p class="orin-fine">Models: ${esc(models.fast.map(modelName).join(" → "))} (Fast) · ${esc(models.advanced.map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
-          </section>
-          <section class="orin-settings-form orin-pin-section" aria-labelledby="orinPinTitle">
+          <section class="orin-settings-form orin-pin-section" data-orin-tab="security" aria-labelledby="orinPinTitle">
             <h4 id="orinPinTitle">Owner PIN</h4>
             ${data.ownerPinSource === "server"
               ? `<p class="orin-fine">The owner PIN is set on the server (the OWNER_PIN setting), so it can only be changed there.</p>`
@@ -1838,6 +1859,19 @@
         window.RPC_TOAST?.("Owner PIN changed.", { tone: "success" });
       } catch (e) { fail(e.message); } finally { btn.disabled = false; }
     };
+    const showTab = (key) => {
+      settingsTab = key;
+      modal.querySelectorAll("[data-orin-tab]").forEach((el) => { el.hidden = el.dataset.orinTab !== key; });
+      modal.querySelectorAll("[data-orin-tab-btn]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.orinTabBtn === key)));
+      modal.querySelector(".orin-settings-body").scrollTop = 0;
+    };
+    modal.querySelector(".orin-tabs").onclick = (e) => { const b = e.target.closest("[data-orin-tab-btn]"); if (b) showTab(b.dataset.orinTabBtn); };
+    showTab(settingsTab);
+    $("orinSupAdd").onclick = () => {
+      $("orinSupList").insertAdjacentHTML("beforeend", supplierRow({ name: "", sender: "" }));
+      $("orinSupList").lastElementChild.querySelector("[data-sup-name]").focus();
+    };
+    $("orinSupList").onclick = (e) => { if (e.target.closest("[data-sup-remove]")) e.target.closest(".orin-sup-row").remove(); };
     $("orinSetProvider").addEventListener("change", () => { $("orinOpenAiModels").hidden = $("orinSetProvider").value !== "openai"; });
     $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
     $("orinVoiceSample").onclick = async () => {
@@ -1877,10 +1911,15 @@
     $("orinSettingsSave").onclick = async () => {
       const budget = Number($("orinSetBudget").value);
       const errEl = $("orinSettingsError");
+      const badSupplier = [...$("orinSupList").querySelectorAll(".orin-sup-row")].find((r) => {
+        const v = r.querySelector("[data-sup-sender]").value.trim();
+        return v && !/^([^\s@<>(),;:"]+@)?[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v);
+      });
+      if (badSupplier) { showTab("suppliers"); badSupplier.querySelector("[data-sup-sender]").focus(); errEl.textContent = "Each supplier needs a domain (mobilesentrix.com) or an email address."; errEl.hidden = false; return; }
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, supplierMail: { enabled: $("orinSupEnabled").checked, senders: $("orinSupSenders").value, rate: Number($("orinSupRate").value) || 7 }, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, supplierMail: { enabled: $("orinSupEnabled").checked, suppliers: readSuppliers(), rate: Number($("orinSupRate").value) || 7 }, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();

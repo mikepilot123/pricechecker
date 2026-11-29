@@ -1839,7 +1839,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   assert.deepEqual(norm.senders, ["mobilesentrix.com", "parts.example.io"]);
   assert.equal(norm.rate, 7.2);
   assert.equal(norm.lookbackDays, 60);
-  assert.deepEqual(config.normalizeOrinSettings({}).supplierMail, { enabled: true, senders: ["mobilesentrix.com"], rate: 7, lookbackDays: 14 });
+  assert.deepEqual(config.normalizeOrinSettings({}).supplierMail, { enabled: true, suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }], senders: ["mobilesentrix.com"], rate: 7, lookbackDays: 14 });
 
   // Fake Google (token + Gmail) and fake Gemini.
   const now = Date.now();
@@ -1932,7 +1932,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   assert.equal(order.orderNumber, "MS12345");
   assert.equal(order.total, 1085.5);
   assert.equal(order.amountTtd, 7598.5, "1085.50 × 7");
-  assert.deepEqual(order.suggestion, { amount: 7598.5, date: order.orderDate, category: "Parts", vendor: "Mobilesentrix", notes: "Order #MS12345 (US$1085.50 × 7)" });
+  assert.deepEqual(order.suggestion, { amount: 7598.5, date: order.orderDate, category: "Parts", vendor: "MobileSentrix", notes: "Order #MS12345 (US$1085.50 × 7)" });
   const all = (await supplierOrders({ includeRecorded: true })).orders;
   assert.equal(all.find((o) => o.orderNumber === "MS777").status, "recorded");
   assert.ok(all.find((o) => o.orderNumber === "MS777").matchedExpenseId);
@@ -1948,8 +1948,8 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   // The owner's prompt button, the tool and the "Suggested" list; never for staff or when Accounting is hidden.
   const ownerList = await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true }, { limit: 20 });
   const chip = ownerList.find((x) => x.key === "supplierOrder");
-  assert.match(chip.text, /Mobilesentrix order #MS12345 — TT\$7,598\.50 \(US\$1085\.50 × 7\) isn't in your expenses — record it\?/);
-  assert.match(chip.question, /amount 7598\.5, date .*category Parts, vendor Mobilesentrix, notes "Order #MS12345 \(US\$1085\.50 × 7\)"/);
+  assert.match(chip.text, /MobileSentrix order #MS12345 — TT\$7,598\.50 \(US\$1085\.50 × 7\) isn't in your expenses — record it\?/);
+  assert.match(chip.question, /amount 7598\.5, date .*category Parts, vendor MobileSentrix, notes "Order #MS12345 \(US\$1085\.50 × 7\)"/);
   assert.equal((await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true })).findIndex((x) => x.key === "supplierOrder") >= 0, true, "kept even in the short list");
   assert.ok(!(await liveSuggestions({ ...staffCtx, ciAllowed: true }, { limit: 20 })).some((x) => x.key === "supplierOrder"));
   assert.ok(!(await liveSuggestions({ ...ownerCtx, hidden: ["accounting"], ciAllowed: true }, { limit: 20 })).some((x) => x.key === "supplierOrder"));
@@ -2147,6 +2147,32 @@ await test("a struggling quick model hands the question to the Advanced model (o
   for (const t of ["I can't locate those expenses now.", "No matching expenses found for those IDs; I can't update dates", "The search found 0 results for repairId.", "I wasn't able to find them."]) assert.ok(agent.STRUGGLE.test(t), t);
   for (const t of ["I found the four linked expenses.", "The four date-update cards are ready to review and save.", "Nothing is due today."]) assert.ok(!agent.STRUGGLE.test(t), t);
 
+});
+
+await test("suppliers: several, each with a name; orders are filed under the name, never the email address", async () => {
+  const { supplierFor } = await import("../lib/orin/supplier-orders.js");
+  // A list of suppliers: names kept, senders cleaned (domain or one address), junk and duplicates dropped.
+  const sm = config.normalizeOrinSettings({ supplierMail: { suppliers: [
+    { name: "MobileSentrix", sender: "MobileSentrix.com" }, { name: "Injured Gadgets", sender: "Orders <sales@injuredgadgets.com>" },
+    { name: "Bad", sender: "not a domain" }, { name: "Dup", sender: "mobilesentrix.com" }, { name: "  Parts   R Us\n", sender: "partsrus.tt" },
+  ] } }).supplierMail;
+  assert.deepEqual(sm.suppliers, [{ name: "MobileSentrix", sender: "mobilesentrix.com" }, { name: "Injured Gadgets", sender: "sales@injuredgadgets.com" }, { name: "Parts R Us", sender: "partsrus.tt" }]);
+  assert.deepEqual(sm.senders, ["mobilesentrix.com", "sales@injuredgadgets.com", "partsrus.tt"]);
+  assert.deepEqual(config.normalizeOrinSettings({ supplierMail: { suppliers: [] } }).supplierMail.suppliers, [], "the owner can remove them all");
+  // Saving a new list replaces the old one (not merged with the old senders).
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "Injured Gadgets", sender: "injuredgadgets.com" }] } });
+  assert.deepEqual((await config.getOrinSettings()).supplierMail.senders, ["injuredgadgets.com"]);
+  const saved = await call(orinApi, { action: "saveSettings", settings: { supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }, { name: "Injured Gadgets", sender: "injuredgadgets.com" }] } }, ownerPin: "9876" }, ownerCredential);
+  assert.deepEqual(saved.payload.settings.supplierMail.suppliers.map((x) => x.name), ["MobileSentrix", "Injured Gadgets"]);
+  // Names: the owner's name for that supplier; else the sender's display name (before " - Department"); else the domain. Never the address.
+  const list = sm.suppliers;
+  assert.equal(supplierFor({ from: "shipping@mobilesentrix.com", fromName: "MobileSentrix - Shipping Department" }, list), "MobileSentrix");
+  assert.equal(supplierFor({ from: "sales@injuredgadgets.com", fromName: "" }, list), "Injured Gadgets");
+  assert.equal(supplierFor({ from: "news@mail.partsrus.tt", fromName: "x" }, list), "Parts R Us", "a subdomain of a listed domain");
+  assert.equal(supplierFor({ from: "orders@newsupplier.com", fromName: "NewSupplier - Shipping Department" }, []), "NewSupplier");
+  assert.equal(supplierFor({ from: "orders@newsupplier.com", fromName: "\"orders@newsupplier.com\"" }, []), "Newsupplier");
+  assert.ok(!/@/.test(supplierFor({ from: "orders@newsupplier.com", fromName: "" }, [])));
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }] } });
 });
 
 console.log(`All ${passed} Sorin tests passed`);
