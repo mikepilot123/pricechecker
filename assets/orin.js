@@ -1,5 +1,5 @@
 // Sorin — "Your intelligent business assistant." (server: api/orin.js, lib/orin/)
-// Chat with streamed answers, Auto / Fast / Advanced, conversations, owner
+// Chat with streamed answers, owner-selected reasoning, conversations, owner
 // mode (owner PIN, shared with Pending expenses), and owner settings + usage.
 // Nothing else in the app depends on this file.
 (function () {
@@ -9,7 +9,6 @@
   // The same remembered owner PIN as Pending expenses (assets/intake.js): one unlock serves both.
   const LS_OWNER_PIN = "rpc_parts_owner_pin";
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
-  const LS_MODE = "rpc_orin_mode";
   const LS_SPEAK = "rpc_orin_speak";
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -82,7 +81,6 @@
   let status = null;
   let conversationId = "";
   let busy = null; // AbortController while answering
-  let mode = ["auto", "fast", "advanced"].includes(store.get(LS_MODE)) ? store.get(LS_MODE) : "auto";
   let pageContext = null;
 
   async function post(payload) {
@@ -179,11 +177,6 @@
               <div><h2 id="orinTitle">Sorin</h2><p>Your intelligent business assistant</p></div>
             </div>
             <div class="orin-controls">
-              <div class="orin-modes" role="radiogroup" aria-label="Model">
-                <button type="button" role="radio" data-mode="auto" title="Chooses Fast or Advanced for each question">Auto</button>
-                <button type="button" role="radio" data-mode="fast" title="Quick everyday answers">Fast</button>
-                <button type="button" role="radio" data-mode="advanced" title="Deeper analysis">Advanced</button>
-              </div>
               <button type="button" class="ghost-btn orin-icon-btn orin-speak-btn" id="orinSpeakBtn" aria-pressed="false" hidden><svg class="icon"><use href="#i-speaker"></use></svg></button>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
@@ -201,11 +194,13 @@
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
-            <p class="orin-fine">Sorin reads the shop's records and can be wrong — check figures before acting. It only adds the notes you ask for, and prepares expenses for you to confirm.</p>
+            <label class="orin-think" id="orinThinkControl" hidden>
+              <input type="checkbox" role="switch" id="orinThinkHarder" />
+              Think harder
+            </label>
           </form>
         </div>
       </section>`;
-    view.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
     $("orinInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
@@ -225,7 +220,6 @@
     $("orinSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadConversations, 250); });
     $("orinConversations").addEventListener("click", onConversationClick);
     $("orinThread").addEventListener("click", onThreadClick);
-    setMode(mode);
   }
 
   function autosize() {
@@ -235,14 +229,13 @@
   }
   function closeHistoryOnPhone() { $("orinSidebar")?.classList.remove("is-open"); }
 
-  function setMode(next) {
-    mode = next;
-    store.set(LS_MODE, mode);
-    document.querySelectorAll(".orin-page [data-mode]").forEach((b) => {
-      const on = b.dataset.mode === mode;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-checked", on ? "true" : "false");
-    });
+  function renderThinkControl() {
+    const control = $("orinThinkControl");
+    const toggle = $("orinThinkHarder");
+    control.hidden = status?.role !== "owner" || !ownerPin();
+    toggle.disabled = control.hidden || !status?.advancedAvailable;
+    if (toggle.disabled) toggle.checked = false;
+    control.title = !control.hidden && toggle.disabled ? "Think harder is paused at the current AI budget." : "Use deeper reasoning for the next chat message.";
   }
 
   function renderOwnerButton() {
@@ -253,12 +246,7 @@
     $("orinOwner").classList.toggle("is-on", isOwner);
     $("orinOwner").title = isOwner ? "Owner mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
     $("orinSettingsBtn").hidden = !isOwner;
-    const adv = document.querySelector('.orin-page [data-mode="advanced"]');
-    if (adv) {
-      adv.disabled = status ? !status.advancedAvailable : false;
-      adv.title = adv.disabled ? "Advanced isn't available on this device right now" : "Deeper analysis";
-      if (adv.disabled && mode === "advanced") setMode("auto");
-    }
+    renderThinkControl();
   }
 
   function renderBanner() {
@@ -369,7 +357,13 @@
     const spoken = !!opts.voiceMode;
     unlockSpeech();
     if (!question || busy) return { raw: "", error: busy ? "Sorin is still answering." : "" };
-    if (!spoken) stopSpeaking();
+    const think = $("orinThinkHarder");
+    renderThinkControl();
+    const thinkHarder = !spoken && !think.disabled && think.checked;
+    if (!spoken) {
+      think.checked = false;
+      stopSpeaking();
+    }
     if (textArg == null) { input.value = ""; autosize(); }
     addMessage("user", `<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
@@ -392,7 +386,7 @@
       const res = await fetch(ORIN_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, mode: spoken ? "fast" : mode, page: spoken ? { ...(pageContext || {}), voice: true } : pageContext }),
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, page: spoken ? { ...(pageContext || {}), voice: true } : pageContext }),
         signal: busy.signal,
       });
       const type = res.headers.get("content-type") || "";
@@ -432,7 +426,12 @@
       answerEl.dataset.raw = answerText;
       for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
       if (!spoken && speakAll && answerText.trim()) speak(answerText, answerEl.querySelector("[data-speak]"));
-      if (meta.budget && status) { status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted }; renderBanner(); }
+      if (meta.budget && status) {
+        status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted };
+        if (status.role === "owner") status.advancedAvailable = meta.budget.advancedAllowed;
+        renderThinkControl();
+        renderBanner();
+      }
       loadConversations();
       return { raw: answerText, error: "" };
     } catch (err) {
@@ -1433,6 +1432,7 @@
   async function toggleOwner() {
     if (status?.role === "owner") {
       setOwnerPin("");
+      renderThinkControl();
       window.dispatchEvent(new Event("rpc-owner-mode-change"));
       await refreshStatus();
       renderEmpty();
@@ -1521,10 +1521,6 @@
             </div>
             <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
             <input id="orinSetBudget" class="text-input" type="number" min="0" max="1000" step="1" value="${s.monthlyBudgetUsd}" />
-            <label class="field-label" for="orinSetMode">Default model</label>
-            <div class="select-wrap"><select id="orinSetMode" class="text-input select-input">
-              ${["auto", "fast", "advanced"].map((m) => `<option value="${m}" ${s.defaultMode === m ? "selected" : ""}>${m === "auto" ? "Auto (recommended)" : m === "fast" ? "Fast" : "Advanced"}</option>`).join("")}
-            </select></div>
             <label class="field-label" for="orinSetVoiceEngine">Spoken voice</label>
             <div class="select-wrap"><select id="orinSetVoiceEngine" class="text-input select-input">
               <option value="gemini" ${s.voice.engine === "gemini" ? "selected" : ""}>Gemini voice — natural, free tier</option>
@@ -1545,7 +1541,6 @@
               <p class="orin-fine">Sorin applies allowed routine edits when asked. Financial changes require an owner to save the draft.</p>
               ${[...groups].map(([group, permissions]) => `<p class="orin-perms-group">${esc(group)}</p>${permissions.map(permissionRow).join("")}`).join("")}
             </section>
-            <label class="reclaim-toggle"><input type="checkbox" id="orinSetEmployeeAdv" ${s.employeeAdvanced ? "checked" : ""} /><span><strong>Staff may use Advanced</strong><small>Off keeps staff on the faster, cheaper model.</small></span></label>
             <p class="orin-fine">Models: ${esc(models.fast.map(modelName).join(" → "))} (Fast) · ${esc(models.advanced.map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
           <p class="field-error" id="orinSettingsError" hidden></p>
@@ -1598,7 +1593,7 @@
       if (!Number.isFinite(budget) || budget < 0) { errEl.textContent = "Enter a budget of 0 or more."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, defaultMode: $("orinSetMode").value, employeeAdvanced: $("orinSetEmployeeAdv").checked, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();
@@ -1621,6 +1616,10 @@
     const vmVoice = document.querySelector(".orin-vm-voice");
     if (vmVoice) vmVoice.textContent = status?.voice?.engine === "gemini" ? status.voice.name + " voice" : "Device voice";
   }
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === LS_OWNER_PIN && $("orinThinkControl")) renderThinkControl();
+  });
 
   // ---- Entry --------------------------------------------------------------------
   window.addEventListener("rpc-enter-orin", (e) => {

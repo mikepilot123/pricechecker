@@ -105,8 +105,7 @@ export default async function handler(req, res) {
         provider: settings.provider,
         role,
         ownerPinSet: managed,
-        defaultMode: settings.defaultMode,
-        advancedAvailable: (role === "owner" || settings.employeeAdvanced) && budget.advancedAllowed,
+        advancedAvailable: role === "owner" && budget.advancedAllowed,
         allowNotes: settings.allowNotes,
         allowExpenses: settings.allowExpenses,
         // What this session may do (the chat's "Save as note" follows canSaveNote).
@@ -135,7 +134,10 @@ export default async function handler(req, res) {
     if (action === "deleteConversation") {
       return res.status(200).json({ ok: await deleteConversation(body.id, { deviceId, role }) });
     }
-    if (action === "ask") return streamAnswer(req, res, body, ctx);
+    if (action === "ask") {
+      if (body.thinkHarder === true && ownerOnly()) return;
+      return streamAnswer(req, res, body, ctx);
+    }
     // ---- Live voice: token, tool calls, transcript --------------------------
     if (action === "liveToken") {
       if (settings.provider === "openai") return res.status(200).json({ ok: false, error: "OpenAI uses standard voice mode.", code: "off" });
@@ -242,7 +244,7 @@ async function streamAnswer(req, res, body, ctx) {
     : null;
   try {
     await askOrin({
-      question: body.question, conversationId: body.conversationId || "", mode: body.mode,
+      question: body.question, conversationId: body.conversationId || "", thinkHarder: body.thinkHarder === true,
       ctx, page, emit: send, signal: controller.signal,
     });
   } catch (err) {
