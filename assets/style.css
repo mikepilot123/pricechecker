@@ -9220,11 +9220,6 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .status-picker-empty { margin: 8px 4px; color: var(--text-dim); }
 
 /* Parts & expenses queue (master device) */
-.parts-check-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 14px; border: 1px solid #fcd34d; border-radius: var(--radius-md); background: #fffbeb; color: #92400e; }
-.parts-check-banner[hidden] { display: none; }
-.parts-check-banner .icon { width: 18px; height: 18px; flex: none; }
-.parts-check-banner span { flex: 1; min-width: 180px; }
-.parts-check-banner .primary-btn { min-height: 36px; padding: 6px 14px; }
 .parts-check-panel { max-width: 520px; }
 .parts-check-repair { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-soft); margin-bottom: 12px; }
 .parts-check-repair p { margin: 0; }

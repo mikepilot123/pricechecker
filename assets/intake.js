@@ -5754,6 +5754,7 @@
       if (pin) localStorage.setItem(LS_PARTS_OWNER_PIN, JSON.stringify(partsOwnerPin));
       else localStorage.removeItem(LS_PARTS_OWNER_PIN);
     } catch (_) { /* storage blocked: kept in memory only */ }
+    renderPendingBadge();
   }
   const ownerPinFresh = () => partsOwnerPin.pin && Date.now() - partsOwnerPin.at < OWNER_PIN_TTL_MS;
   const isMasterDevice = () => !!window.RPC_DEVICE_ACCESS?.isMaster?.();
@@ -5770,19 +5771,25 @@
 
   function setPendingCount(count) {
     pendingCount = Math.max(0, Number(count) || 0);
+    renderPendingBadge();
+  }
+  // How many repairs still need an expense is for the owner: the count on the
+  // Pending expenses tab and the phone "More" badge only shows while the owner
+  // PIN is unlocked, so staff using this device don't see it.
+  function renderPendingBadge() {
+    const shown = ownerPinFresh() ? pendingCount : 0;
     document.querySelectorAll('.nav-btn[data-target="pendingExpenses"]').forEach((btn) => {
       let badge = btn.querySelector(".nav-badge");
-      if (!pendingCount) { badge?.remove(); return; }
+      if (!shown) { badge?.remove(); return; }
       if (!badge) {
         badge = document.createElement("span");
         badge.className = "nav-badge nav-badge-warn";
         btn.appendChild(badge);
       }
-      badge.textContent = pendingCount > 99 ? "99+" : String(pendingCount);
-      badge.setAttribute("aria-label", `${pendingCount} repair${pendingCount === 1 ? "" : "s"} with expenses to confirm`);
+      badge.textContent = shown > 99 ? "99+" : String(shown);
+      badge.setAttribute("aria-label", `${shown} repair${shown === 1 ? "" : "s"} with expenses to confirm`);
     });
-    window.RPC_SET_NAV_COUNT?.("expenses", pendingCount);
-    renderPartsCheckBanner();
+    window.RPC_SET_NAV_COUNT?.("expenses", shown);
   }
 
   async function refreshPendingCount({ force = false } = {}) {
@@ -5818,19 +5825,8 @@
   window.addEventListener("rpc-master-change", applyMasterNav);
   if (isMasterDevice()) applyMasterNav();
 
-  // Repairs list: a one-line nudge when something is waiting.
-  function renderPartsCheckBanner() {
-    const banner = $("partsCheckBanner");
-    if (!banner) return;
-    const show = isMasterDevice() && pendingCount > 0;
-    banner.hidden = !show;
-    if (!show) { banner.innerHTML = ""; return; }
-    banner.innerHTML = `
-      <svg class="icon" aria-hidden="true"><use href="#i-receipt"></use></svg>
-      <span><strong>${pendingCount} repair${pendingCount === 1 ? "" : "s"}</strong> ${pendingCount === 1 ? "has" : "have"} no expense recorded yet.</span>
-      <button type="button" class="primary-btn" data-parts-check-open>Review</button>`;
-  }
-  $("partsCheckBanner")?.addEventListener("click", (e) => { if (e.target.closest("[data-parts-check-open]")) navigateTo("pendingExpenses"); });
+  // (The "N repairs have no expense recorded" banner that used to sit on the
+  // Repairs list is gone: it lives in the Pending expenses tab, owner only.)
   window.RPC_OPEN_PARTS_CHECK = () => navigateTo("pendingExpenses");
 
   // Suppliers we've paid before (lib/parts-check.js listSuppliers), offered
@@ -6177,10 +6173,10 @@
       return;
     }
     if (!ownerPinFresh()) {
-      if (countEl) countEl.textContent = pendingCount ? String(pendingCount) : "";
+      if (countEl) countEl.textContent = "";
       body.innerHTML = `
         <form class="pending-exp-lock" id="pendingExpPinForm" autocomplete="off">
-          <p>${pendingCount ? `<strong>${pendingCount} repair${pendingCount === 1 ? "" : "s"}</strong> waiting. ` : ""}Enter the owner PIN to see and confirm them.</p>
+          <p>Enter the owner PIN to see and confirm repairs that have no expense recorded.</p>
           <label class="field-label" for="pendingExpPin">Owner PIN</label>
           <div class="pending-exp-lock-row">
             <input id="pendingExpPin" class="text-input" type="password" inputmode="numeric" autocomplete="off" placeholder="••••" />
@@ -7570,7 +7566,6 @@
     $("intakeList").appendChild(frag);
     renderCompletedTickets();
     renderWarrantyList();
-    renderPartsCheckBanner();
     schedulePendingCount();
   }
 
