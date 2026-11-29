@@ -129,7 +129,8 @@ export default async function handler(req, res) {
     }
     if (action === "conversation") {
       if (!(await ownsConversation(body.id, { deviceId, role }))) return res.status(404).json({ ok: false, error: "Conversation not found." });
-      return res.status(200).json({ ok: true, messages: await getMessages(body.id) });
+      // meta.sent is the exact text sent to the model (context line included) — kept server-side.
+      return res.status(200).json({ ok: true, messages: (await getMessages(body.id)).map(({ meta: { sent, ...meta } = {}, ...m }) => ({ ...m, meta })) });
     }
     if (action === "deleteConversation") {
       return res.status(200).json({ ok: await deleteConversation(body.id, { deviceId, role }) });

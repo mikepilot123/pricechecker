@@ -469,6 +469,7 @@ Tool calls recheck role, settings and device access. New edits also require an e
 - **Reasoning per model:** GPT-6 models only accept tools on Chat Completions with `reasoning_effort: "none"`, so Luna is sent with "none"; GPT-5 models keep "low" (`openAiReasoning()`).
 - **Suggested questions:** the empty chat shows up to five. When Sorin is opened from a page (Repairs, Appointments, Leads, Parts orders, Inventory, Customer Intelligence, Reminders, Invoices, and for the owner Accounting, Pending expenses, Dashboard, Targets) its own questions come first; from a repair: summarise it, next step, draft a message to the customer. The rest depend on the role and the time of day in Port of Spain (morning: what's on today; later: how the day went, what's left).
 
+<<<<<<< HEAD
 ## Proactive suggestions (owner and staff differ)
 
 - **Opening suggestions from live records** (`lib/orin/suggestions.js`, `action: "suggestions"`): plain database counts — no AI call, so free, instant, and never about something that isn't in the records. Shown under "Needs doing" (staff) or "Needs your attention" (owner), above the page / time-of-day questions (at most six chips in all). When there's exactly one, it's named ("Kerry-Ann's Galaxy S21 has been ready over a week — remind them?", "Nikita Singh went quiet after a TT$875 quote — suggest a follow-up?"). Each chip sends a fuller question that Sorin can act on.
@@ -476,3 +477,14 @@ Tool calls recheck role, settings and device access. New edits also require an e
   - **Owner:** collected repairs that still owe money, money waiting in repairs ready for pickup, collected repairs with no supplier cost (profit unknown), quotes gone quiet, parts orders over 10 days, plus overdue repairs, parts to order, reminders and follow-ups.
   - Hidden device sections (invoice figures, accounting, parts orders) and Customer Intelligence access are respected; nothing is suggested while Sorin is off. Not shown when Sorin is opened about one repair or one customer conversation (those have their own).
 - **Next steps after an answer:** the system prompt asks Sorin to end an answer that leaves something to do with "Next: … | … | …" — two or three follow-ups this person can ask for now (never money for staff; not in voice answers). The page turns that line into buttons under the newest answer; it isn't shown, copied, saved as a note or read aloud. Tapping one asks it, so it goes through the same permissions and confirmation cards as anything typed.
+=======
+## Answer style and prompt caching
+
+- **Digested answers:** every provider is told to write like a business advisor — the answer first in a sentence or two, then short connected paragraphs; bullets only when several separate items must be acted on; tables only to compare figures; no headings in short answers. GPT models get an extra formatting rule (`OPENAI_STYLE` in `lib/orin/providers/openai.js`) because they lean on bullets, headings and bold labels.
+- **Prompt caching (the techniques coding agents like Cursor rely on):** providers reuse the unchanged start of a request at a fraction of the price, so Sorin keeps each request an exact extension of the previous one:
+  - the system prompt and tool list come first and never change within a session (time, page and permissions go in the user turn);
+  - earlier turns are replayed exactly as they were sent — a user turn keeps the context line it went out with (`meta.sent`, never returned to the page);
+  - the window of past messages moves in steps of 8 (`getHistoryWindow`), not one message per turn, so its start stays the same for several turns;
+  - OpenAI requests carry a `prompt_cache_key` per conversation (a hash), so follow-ups reach the cache that holds the earlier turns. Claude uses automatic `cache_control`; Gemini caches implicitly.
+- The usage panel in Sorin settings shows the month's cache reuse ("Reused from the AI's prompt cache").
+>>>>>>> origin/main

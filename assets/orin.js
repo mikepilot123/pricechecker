@@ -1489,6 +1489,7 @@
             <p class="orin-budget-line"><strong>US$${b.usedUsd.toFixed(2)}</strong> of US$${b.limitUsd.toFixed(2)} used · US$${b.remainingUsd.toFixed(2)} left · resets ${esc(b.resetsOn)}</p>
             <p class="orin-budget-line">Average US$${b.averageDailyUsd.toFixed(3)}/day → about <strong>US$${b.projectedMonthUsd.toFixed(2)}</strong> this month${b.projectedToExceed ? ` — on course to run out${b.projectedExhaustionDate ? " around " + esc(b.projectedExhaustionDate) : ""}` : ""}.</p>
             <table class="orin-table orin-usage-table"><thead><tr><th>Model</th><th>Requests</th><th>Cost</th></tr></thead><tbody>${rows(data.usage.byModel)}</tbody></table>
+            ${data.usage.cacheHitRate != null ? `<p class="orin-budget-line">Reused from the AI's prompt cache this month: <strong>${data.usage.cacheHitRate}%</strong> of the text sent — billed at a fraction of the normal rate.</p>` : ""}
             ${s.provider === "openai" && data.openAiBudget ? `<p class="orin-budget-line">OpenAI across all months: <strong>US$${data.openAiBudget.usedUsd.toFixed(2)}</strong> of US$${data.openAiBudget.limitUsd.toFixed(2)} used or reserved.</p>` : ""}
             <p class="orin-fine">${s.provider === "gemini"
               ? "On Gemini's free tier every request is US$0 — the budget only matters if you switch to a paid key or to a paid provider."
