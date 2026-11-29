@@ -1756,7 +1756,7 @@
           <circle cx="32" cy="32" r="31" fill="url(#sorinAvatarGradient)"/>
           <g fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="32" cy="33" r="13"/>
-            <g class="sorin-bot-eye"><path d="M24 32l4-4 4 4m0 0 4-4 4 4"/><path d="M22 33q5 7 10 0 5 7 10 0"/></g>
+            <g class="sorin-bot-eye"><circle cx="26.5" cy="32" r="4.5"/><circle cx="37.5" cy="32" r="4.5"/><path d="M31 32h2"/><circle cx="26.5" cy="32" r="1" fill="white" stroke="none"/><circle cx="37.5" cy="32" r="1" fill="white" stroke="none"/></g>
             <path d="M28 39q4 4 8 0"/>
           </g>
           <path class="sorin-bot-cursor" fill="white" d="M45 10l1.4 3.6L50 15l-3.6 1.4L45 20l-1.4-3.6L40 15l3.6-1.4z"/>
