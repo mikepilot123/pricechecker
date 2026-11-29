@@ -342,6 +342,11 @@
     try { data = await post({ action: "conversation", contactId }); }
     catch (err) { el.innerHTML = `<div class="modal-panel ci-drawer-panel"><div class="modal-body"><p class="orin-error">${esc(err.message)}</p><button type="button" class="ghost-btn" data-ci-close>Close</button></div></div>`; return; }
     const c = data.contact;
+    // Stashed for "Ask Sorin about this customer" — so it can hand Sorin who this is
+    // without the person having to say the name again.
+    el.dataset.customerName = c.name || "";
+    el.dataset.customerPhone = c.phone || "";
+    el.dataset.customerChannel = data.contacts.map((x) => CHANNEL[x.channel] || x.channel).join(" / ");
     const owner = status?.isOwner || !!ownerPin();
     const aiFacts = data.ai?.facts || {};
     let lastDay = "";
@@ -412,7 +417,12 @@
     const linkPhone = e.target.closest("[data-ci-link-phone]");
     if (linkPhone) { try { await post({ action: "link", contactId, customerPhone: linkPhone.dataset.ciLinkPhone }); openConversation(contactId); load(); } catch (err) { toast(err.message); } return; }
     if (e.target.closest("[data-ci-reject]")) { try { await post({ action: "link", contactId, reject: true }); openConversation(contactId); } catch (err) { toast(err.message); } return; }
-    if (e.target.closest("[data-ci-ask]")) { closeDrawer(); window.RPC_ASK_ORIN?.({ view: "intel" }); return; }
+    if (e.target.closest("[data-ci-ask]")) {
+      const { customerName, customerPhone, customerChannel } = el.dataset;
+      closeDrawer();
+      window.RPC_ASK_ORIN?.({ view: "intel", customer: customerName, customerPhone, customerChannel });
+      return;
+    }
     if (e.target.closest("[data-ci-export]")) {
       try {
         const r = await post({ action: "exportConversation", contactId }, { owner: true });

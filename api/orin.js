@@ -124,7 +124,12 @@ export default async function handler(req, res) {
     if (action === "liveToken") {
       if (!settings.voice.realtime) return res.status(200).json({ ok: false, error: "Live voice is switched off in Sorin settings.", code: "off" });
       const page = body.page && typeof body.page === "object"
-        ? { view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined }
+        ? {
+            view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined,
+            customer: String(body.page.customer || "").slice(0, 80) || undefined,
+            customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,
+            customerChannel: String(body.page.customerChannel || "").slice(0, 40) || undefined,
+          }
         : null;
       try {
         return res.status(200).json({ ok: true, ...(await createLiveToken({ settings, ctx, page })) });
@@ -202,7 +207,12 @@ async function streamAnswer(req, res, body, ctx) {
   const controller = new AbortController();
   req.on?.("close", () => { if (!res.writableEnded) controller.abort(); });
   const page = body.page && typeof body.page === "object"
-    ? { view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined, voice: body.page.voice === true || undefined }
+    ? {
+        view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined, voice: body.page.voice === true || undefined,
+        customer: String(body.page.customer || "").slice(0, 80) || undefined,
+        customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,
+        customerChannel: String(body.page.customerChannel || "").slice(0, 40) || undefined,
+      }
     : null;
   try {
     await askOrin({

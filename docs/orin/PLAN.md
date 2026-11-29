@@ -416,12 +416,13 @@ How it works:
 - The button follows the owner's "Sorin may add notes" switch.
 - Asking Sorin by text or voice also accepts "save/record/log that (to the repair)" and "add this to the … repair", as well as "note"/"jot"/"write down".
 
-## Expenses from Sorin (drafts only)
+## Expenses from Sorin (drafts only, except a batch)
 
-- The owner asks ("I paid Ainsley 350 for the iPhone screen"); Sorin calls `draft_expense`, which saves nothing. A card appears in the chat (and in the chat thread behind voice mode) with amount, date, category, paid-to and notes, all editable.
+- The owner asks for ONE expense ("I paid Ainsley 350 for the iPhone screen"); Sorin calls `draft_expense`, which saves nothing. A card appears in the chat (and in the chat thread behind voice mode) with amount, date, category, paid-to and notes, all editable.
 - The expense is recorded only when the owner taps **Save expense** (`action: "saveExpense"`). Owner PIN, Accounting visible on that device, and the "Sorin may prepare expenses" setting are all required.
 - It goes through the app's normal `addExpense`, so the cash comes off Cash on hand (the `CASHEXP_` ledger row) exactly as for an expense added in Accounting. Notes end "Added via Sorin".
 - A draft's id is the expense id, so tapping Save twice can't record it twice. Amount must be > 0 and ≤ TT$1,000,000; the date can't be in the future or over a year old.
+- **A batch of expenses** ("log these: Ainsley 350 screen, Tier 1 120 digitizer…", or two or more in one message) goes through `log_expenses` instead: each one is recorded straight away with `addExpense` (notes end "Added via Sorin (batch)") — no card, no separate confirm tap, because listing them out is itself the owner's confirmation. One bad entry (e.g. a negative amount) is skipped and reported in `failed`; it doesn't block the rest. Guarded the same way as `draft_expense` (owner, Accounting visible, `addExpenses` permission on). Sorin is told in the system prompt never to call `draft_expense` once per item for a batch.
 - Sorin can't delete expenses, and can't mark cash as reclaimable.
 
 ### What Sorin can change (permissions)
@@ -450,3 +451,11 @@ How it works:
   - a repair's **supplier cost** (`tickets.parts_check_expense_id`, parts check "expense"): changed with `setSupplierCost`, so the repair's summary records "Supplier cost changed: was → now"; category and notes go on the expense directly.
 - A change is refused if the expense was edited by anyone after Sorin prepared the draft (compared by its last-updated time), so nothing is silently overwritten. Cash on hand follows the new amount through the normal `updateExpense`.
 - Dates that haven't changed aren't re-validated; a new date can't be in the future or over a year old.
+
+## "Ask Sorin about this customer" (Customer Intelligence)
+
+- The drawer's **Ask Sorin about this customer** button (and the matching live-voice path) hands Sorin who the open conversation is with, instead of the owner having to say the name again: the customer's display name, phone (if linked) and channel (WhatsApp/Messenger/Instagram) travel as `page.customer` / `page.customerPhone` / `page.customerChannel`, alongside the existing `page.view` / `page.repairId` context already used for "Ask Sorin" on a repair.
+- `preamble()` turns this into an instruction: look the customer up with `customer_conversation` (using the phone number when there is one — it's the exact match) before answering, so Sorin has the messages, open follow-ups and repairs in front of it. It never asks "which customer do you mean?" for this entry point.
+- The empty-chat state is customer-specific: instead of the usual generic suggestions, the chips read "Suggest a reply to `<name>`'s last message", "What have we told `<name>` so far?", "What did we quote `<name>`?", "Summarise `<name>`'s conversation" — one tap asks the question.
+- Opening it starts a fresh conversation (like "Ask Sorin" on a repair), so it isn't mixed with whatever was being discussed before.
+- Same data the owner can already see on that page — this doesn't expose anything new; `customer_conversation` still requires `ciAllowed` (the same Customer Intelligence access check as the page itself).

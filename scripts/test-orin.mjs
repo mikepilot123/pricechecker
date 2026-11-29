@@ -362,6 +362,48 @@ await test("expenses: Sorin only drafts; the owner's confirmation saves once and
   await wipeTestExpenses();
 });
 
+await test("expenses: log_expenses records a batch straight away, no draft card", async () => {
+  await reset();
+  const ownerWithAccounting = { ...ownerCtx, hidden: [] };
+  const before = (await db.query("SELECT COUNT(*)::int AS n FROM expenses")).rows[0].n;
+  const rx = await addRepair({ customerName: "Batch Fake (test)", device: "iPhone 13", issues: "Screen Cracked / Broken", repairCost: "500" });
+
+  const out = JSON.parse((await runTool("log_expenses", { expenses: [
+    { amount: 350, vendor: "Ainsley Batch (test)", category: "Parts", notes: "iPhone screen (sorin test)", repairId: rx.id },
+    { amount: 120, vendor: "Digicel Batch (test)", category: "Utilities", notes: "Phone bill (sorin test)" },
+    { amount: -5, vendor: "Bad one (sorin test)" }, // refused, but doesn't block the rest
+  ] }, ownerWithAccounting)).content);
+  assert.equal(out.count, 2);
+  assert.equal(out.total, 470);
+  assert.equal(out.failed.length, 1);
+  assert.match(out.failed[0].error, /more than zero/);
+  assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM expenses")).rows[0].n, before + 2, "both good ones were saved, with no confirm step");
+  const byId = (id) => db.query("SELECT vendor, amount, notes, ticket_id FROM expenses WHERE id = $1", [id]).then((r) => r.rows[0]);
+  const withRepair = await byId(out.logged.find((e) => e.vendor === "Ainsley Batch (test)").id);
+  const withoutRepair = await byId(out.logged.find((e) => e.vendor === "Digicel Batch (test)").id);
+  assert.equal(withRepair.ticket_id, rx.id, "the repair link was applied");
+  assert.equal(withoutRepair.ticket_id, "", "and only where it was given");
+  assert.match(withRepair.notes, /Added via Sorin \(batch\)/);
+  for (const e of out.logged) {
+    assert.equal(Number((await db.query("SELECT amount FROM bank_transactions WHERE id = $1", ["CASHEXP_" + e.id])).rows[0]?.amount), e.amount, "taken off Cash on hand like any expense");
+  }
+
+  // Guards: owner + Accounting + the addExpenses permission, same as draft_expense; a single item isn't a "batch" error, but is still blocked by the same guards.
+  assert.match((await runTool("log_expenses", { expenses: [{ amount: 10, vendor: "A" }, { amount: 10, vendor: "B" }] }, staffCtx)).content, /Not permitted/);
+  assert.match((await runTool("log_expenses", { expenses: [{ amount: 10, vendor: "A" }, { amount: 10, vendor: "B" }] }, { ...ownerCtx, hidden: ["accounting"] })).content, /Not permitted/);
+  assert.match((await runTool("log_expenses", { expenses: [{ amount: 10, vendor: "A" }, { amount: 10, vendor: "B" }] }, { ...ownerWithAccounting, perms: { addExpenses: false } })).content, /Not permitted/);
+  assert.ok(!toolsFor({ ...ownerCtx, allowExpenses: false }).some((t) => t.name === "log_expenses"));
+  // Zod enforces it's a genuine batch (2+) before the tool runs at all.
+  const empty = await runTool("log_expenses", { expenses: [] }, ownerWithAccounting);
+  assert.ok(empty.isError);
+  assert.match(empty.content, /Invalid input/);
+
+  await db.exec("DELETE FROM bank_transactions WHERE id LIKE 'CASHEXP_%' AND notes LIKE '%(sorin test)%'");
+  await db.exec("DELETE FROM expenses WHERE vendor LIKE '%Batch (test)'");
+  await db.query("DELETE FROM tickets WHERE id = $1", [rx.id]);
+  await wipeTestExpenses();
+});
+
 await test("expenses: Sorin drafts changes to existing expenses; the owner confirms", async () => {
   await reset();
   const o = { ...ownerCtx, hidden: [] };
@@ -459,6 +501,25 @@ await test("expenses: Sorin is told why it can't prepare expenses, and acts when
   assert.doesNotMatch(agent.preamble({ ...ownerCtx, hidden: [], allowExpenses: true }, null), /Owner mode|switched off|hidden/);
   assert.match(agent.ORIN_SYSTEM_PROMPT, /IS the owner/);
   assert.match(agent.ORIN_SYSTEM_PROMPT, /call find_expenses yourself first/);
+});
+
+await test("Customer Intelligence: \"Ask Sorin about this customer\" hands over who it is", async () => {
+  // No customer in context: no mention of looking anyone up.
+  assert.doesNotMatch(agent.preamble(staffCtx, { view: "intel" }), /customer_conversation/);
+  // With one: told to call customer_conversation before answering, using the phone if given.
+  const withPhone = agent.preamble(staffCtx, { view: "intel", customer: "Sumatee Ramsaroop", customerPhone: "868 123 4567", customerChannel: "Messenger" });
+  assert.match(withPhone, /Sumatee Ramsaroop/);
+  assert.match(withPhone, /Messenger/);
+  assert.match(withPhone, /868 123 4567/);
+  assert.match(withPhone, /call customer_conversation/);
+  // Messenger-only contacts often have no phone on file — still works by name alone.
+  const noPhone = agent.preamble(staffCtx, { view: "intel", customer: "Sumatee Ramsaroop", customerChannel: "Messenger" });
+  assert.match(noPhone, /Sumatee Ramsaroop/);
+  assert.doesNotMatch(noPhone, /phone \(/);
+
+  // find_expenses/customer_conversation style lookup actually resolves the handed-over name.
+  const r = JSON.parse((await runTool("customer_conversation", { customer: "Sumatee Ramsaroop" }, { ...staffCtx, ciAllowed: true })).content);
+  assert.equal(r.found, false, "no demo/real data for this name in the test DB, but the lookup itself runs cleanly");
 });
 
 await test("expenses: linking an expense to a repair shows that repair's spend and profit", async () => {

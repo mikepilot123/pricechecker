@@ -36,7 +36,7 @@
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
     data_quality: "Checking data quality",
-    list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_expense_update: "Preparing the change", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
+    list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
   const MODEL_NAMES = { "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
   // "gemini-3.6-flash" → "Gemini 3.6 Flash"; "gemini-3.5-flash-lite" → "Gemini 3.5 Flash Lite".
@@ -227,6 +227,20 @@
 
   function renderEmpty() {
     const role = status?.role === "owner" ? "owner" : "employee";
+    // Opened "Ask Sorin about this customer": skip the generic chips for ones
+    // about this specific conversation — no need to re-type who it's about.
+    if (pageContext?.customer) {
+      const who = esc(pageContext.customer);
+      const chips = [`Suggest a reply to ${pageContext.customer}'s last message`, `What have we told ${pageContext.customer} so far?`, `What did we quote ${pageContext.customer}?`, `Summarise ${pageContext.customer}'s conversation`];
+      $("orinThread").innerHTML = `
+        <div class="orin-empty">
+          <span class="orin-mark orin-mark-lg" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
+          <h3>Hi, I'm Sorin.</h3>
+          <p>Ask me about ${who}'s conversation${pageContext.customerChannel ? ` on ${esc(pageContext.customerChannel)}` : ""} — I'll read it first.</p>
+          <div class="orin-suggestions">${chips.map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
+        </div>`;
+      return;
+    }
     $("orinThread").innerHTML = `
       <div class="orin-empty">
         <span class="orin-mark orin-mark-lg" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
@@ -264,6 +278,7 @@
   function friendlyContext() {
     if (!pageContext) return "";
     if (pageContext.repairId) return `About repair #${pageContext.repairId}`;
+    if (pageContext.customer) return `About ${pageContext.customer}${pageContext.customerChannel ? "'s " + pageContext.customerChannel + " conversation" : ""}`;
     const names = { intake: "Repairs", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
     return names[pageContext.view] ? `From ${names[pageContext.view]}` : "";
   }
@@ -1481,10 +1496,11 @@
   async function enterOrin(raw) {
     shell();
     window.RPC_ORIN_CONTEXT = null;
-    const ctx = raw ? { view: raw.view, repairId: raw.repairId } : null;
-    pageContext = ctx && (ctx.repairId || (ctx.view && ctx.view !== "orin")) ? ctx : null;
-    // Opened about a specific record ("Ask Sorin" on a repair): a fresh conversation.
-    if (pageContext?.repairId && !busy) { conversationId = ""; $("orinThread").innerHTML = ""; }
+    const ctx = raw ? { view: raw.view, repairId: raw.repairId, customer: raw.customer || undefined, customerPhone: raw.customerPhone || undefined, customerChannel: raw.customerChannel || undefined } : null;
+    pageContext = ctx && (ctx.repairId || ctx.customer || (ctx.view && ctx.view !== "orin")) ? ctx : null;
+    // Opened about a specific record ("Ask Sorin" on a repair or a customer's
+    // conversation): a fresh conversation, not whatever was being discussed before.
+    if ((pageContext?.repairId || pageContext?.customer) && !busy) { conversationId = ""; $("orinThread").innerHTML = ""; }
     renderContext();
     await refreshStatus();
     if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
