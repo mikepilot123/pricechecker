@@ -1441,7 +1441,7 @@
       renderEmpty();
       return;
     }
-    if (status && !status.ownerPinSet) { alert("Create an owner PIN first in Settings → Devices."); return; }
+    if (status && !status.ownerPinSet) { await createOwnerPin(); return; }
     const pin = prompt("Owner PIN — unlocks financial analysis on this device for 12 hours:");
     if (!pin) return;
     setOwnerPin(pin.trim());
@@ -1449,6 +1449,23 @@
     window.dispatchEvent(new Event("rpc-owner-mode-change"));
     if (status?.role !== "owner") window.RPC_TOAST?.("Wrong owner PIN.");
     else if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
+  }
+
+  // First time: nobody has an owner PIN yet, so Sorin's owner mode (and device
+  // permissions) are off. Creating one turns both on.
+  async function createOwnerPin() {
+    if (!confirm("Create an owner PIN?\n\nIt unlocks owner mode in Sorin and Settings → Devices. Creating it also turns device permissions on, so other devices only see what you allow.")) return;
+    const pin = (prompt("Choose an owner PIN (at least 4 characters — different from the team PIN):") || "").trim();
+    if (!pin) return;
+    if ((prompt("Type the new owner PIN again to confirm:") || "").trim() !== pin) { window.RPC_TOAST?.("The two PINs didn't match."); return; }
+    try {
+      await post({ action: "setOwnerPin", newOwnerPin: pin });
+      setOwnerPin(pin);
+      await refreshStatus();
+      window.dispatchEvent(new Event("rpc-owner-mode-change"));
+      window.RPC_TOAST?.("Owner PIN created — owner mode is on.", { tone: "success" });
+      renderEmpty();
+    } catch (err) { window.RPC_TOAST?.(err.message || "Couldn't create the owner PIN."); }
   }
 
   async function openSettings() {
@@ -1546,6 +1563,20 @@
             </section>
             <p class="orin-fine">Models: ${esc(models.fast.map(modelName).join(" → "))} (Fast) · ${esc(models.advanced.map(modelName).join(" → "))} (Advanced). ${data.connected ? "Connected." : `Not connected — ${esc(data.keyName)} isn't set on the server.`}${data.environmentDisabled ? " Switched off on the server (ORIN_DISABLED)." : ""}</p>
           </section>
+          <section class="orin-settings-form orin-pin-section" aria-labelledby="orinPinTitle">
+            <h4 id="orinPinTitle">Owner PIN</h4>
+            ${data.ownerPinSource === "server"
+              ? `<p class="orin-fine">The owner PIN is set on the server (the OWNER_PIN setting), so it can only be changed there.</p>`
+              : `<p class="orin-fine">The PIN that unlocks owner mode here and Settings → Devices. Changing it signs owner mode out on your other devices until they enter the new one.</p>
+                 <label class="field-label" for="orinPinCurrent">Current PIN</label>
+                 <input id="orinPinCurrent" class="text-input" type="password" inputmode="numeric" autocomplete="current-password" />
+                 <label class="field-label" for="orinPinNew">New PIN <small>(at least 4 characters)</small></label>
+                 <input id="orinPinNew" class="text-input" type="password" inputmode="numeric" autocomplete="new-password" />
+                 <label class="field-label" for="orinPinConfirm">Confirm new PIN</label>
+                 <input id="orinPinConfirm" class="text-input" type="password" inputmode="numeric" autocomplete="new-password" />
+                 <p class="field-error" id="orinPinError" hidden></p>
+                 <div><button type="button" class="ghost-btn" id="orinPinChange">Change owner PIN</button></div>`}
+          </section>
           <p class="field-error" id="orinSettingsError" hidden></p>
         </div>
         <div class="modal-footer"><div class="form-actions">
@@ -1554,6 +1585,24 @@
         </div></div>
       </div>`;
     modal.hidden = false;
+    if ($("orinPinChange")) $("orinPinChange").onclick = async () => {
+      const err = $("orinPinError");
+      const fail = (message) => { err.textContent = message; err.hidden = false; };
+      err.hidden = true;
+      const current = $("orinPinCurrent").value.trim();
+      const next = $("orinPinNew").value.trim();
+      if (!current) return fail("Enter the current owner PIN.");
+      if (next.length < 4) return fail("The new owner PIN needs at least 4 characters.");
+      if (next !== $("orinPinConfirm").value.trim()) return fail("The two new PINs don't match.");
+      const btn = $("orinPinChange");
+      btn.disabled = true;
+      try {
+        await post({ action: "setOwnerPin", currentOwnerPin: current, newOwnerPin: next });
+        setOwnerPin(next);
+        for (const id of ["orinPinCurrent", "orinPinNew", "orinPinConfirm"]) $(id).value = "";
+        window.RPC_TOAST?.("Owner PIN changed.", { tone: "success" });
+      } catch (e) { fail(e.message); } finally { btn.disabled = false; }
+    };
     $("orinSetProvider").addEventListener("change", () => { $("orinOpenAiModels").hidden = $("orinSetProvider").value !== "openai"; });
     $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
     $("orinVoiceSample").onclick = async () => {

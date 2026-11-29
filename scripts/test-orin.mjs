@@ -1724,4 +1724,45 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
   delete process.env.EMAIL_DRY_RUN;
 });
 
+await test("owner PIN: Sorin settings can change it — owner session plus the current PIN typed again", async () => {
+  const { verifyOwnerPin, ownerPinSource } = await import("../lib/owner-pin.js");
+  const change = (body, credential = ownerCredential) => call(orinApi, { action: "setOwnerPin", ...body }, credential);
+  const settings = await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential);
+  assert.equal(settings.payload.ownerPinSource, "app", "the settings screen knows where the PIN lives");
+
+  // Refused: staff, no owner session, wrong current PIN, too short, same as before, same as the team PIN.
+  assert.equal((await change({ currentOwnerPin: "9876", newOwnerPin: "5555" }, staffCredential)).status, 403);
+  assert.equal((await change({ currentOwnerPin: "9876", newOwnerPin: "5555" })).status, 403, "an owner session is needed too");
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "0000", newOwnerPin: "5555" })).payload.error, /current owner PIN is wrong/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "123" })).payload.error, /at least 4/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "9876" })).payload.error, /same as the current/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "1234" })).payload.error, /different PIN from the team PIN/);
+  assert.equal(await verifyOwnerPin("9876"), true, "nothing changed by the refused attempts");
+
+  // Changed: the new PIN works, the old one stops, and an old owner session is signed out.
+  const done = await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "5555" });
+  assert.equal(done.payload.ok, true, done.payload.error);
+  assert.equal(await verifyOwnerPin("5555"), true);
+  assert.equal(await verifyOwnerPin("9876"), false);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.ownerPinRejected, true);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "5555" }, ownerCredential)).payload.ok, true);
+
+  // A PIN set on the server can only be changed there.
+  process.env.OWNER_PIN = "7777";
+  assert.match((await change({ ownerPin: "7777", currentOwnerPin: "7777", newOwnerPin: "8888" })).payload.error, /set on the server/);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "7777" }, ownerCredential)).payload.ownerPinSource, "server");
+  delete process.env.OWNER_PIN;
+
+  // First-time creation: no PIN yet → anyone signed in on a device can create it once, never replace it this way.
+  await db.exec("DELETE FROM app_settings WHERE key = 'owner_pin'");
+  assert.equal(await ownerPinSource(), "");
+  const created = await change({ newOwnerPin: "4321" }, staffCredential);
+  assert.equal(created.payload.ok, true, created.payload.error);
+  assert.equal(created.payload.created, true);
+  assert.equal(await verifyOwnerPin("4321"), true);
+  assert.equal((await change({ newOwnerPin: "1111" }, staffCredential)).status, 403, "now that one exists, replacing it needs the owner");
+  assert.equal(await verifyOwnerPin("4321"), true);
+  await call(intake, { action: "setOwnerPin", ownerPin: "4321", newOwnerPin: "9876" }, ownerCredential); // restore for any later tests
+});
+
 console.log(`All ${passed} Sorin tests passed`);

@@ -10,7 +10,7 @@ import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 import { applyCors, checkPin, checkOwnerPin, deviceIdForCredential } from "../lib/security.js";
 import { ensureSchema } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
-import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
+import { ownerPinSource, verifyOwnerPin, saveOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden } from "../lib/devices.js";
 import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain, may, OPENAI_MODEL_CHOICES } from "../lib/orin/config.js";
 import { budgetStatus, usageBreakdown, openAiBudgetStatus, BudgetError } from "../lib/orin/budget.js";
@@ -68,8 +68,28 @@ export default async function handler(req, res) {
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, settings, permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") },
+      return res.status(200).json({ ok: true, settings, ownerPinSource: await ownerPinSource(), permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") },
         openaiChoices: Object.entries(OPENAI_MODEL_CHOICES).map(([id, m]) => ({ id, label: m.label, input: m.input, output: m.output })) });
+    }
+    // Create the owner PIN (first time) or change it. Changing needs an owner
+    // session AND the current PIN typed again, so an unlocked, unattended screen
+    // can't replace it. Uses the same lockout as every other PIN attempt.
+    if (action === "setOwnerPin") {
+      const source = await ownerPinSource();
+      if (source === "server") return res.status(200).json({ ok: false, error: "The owner PIN is set on the server (OWNER_PIN), so it can only be changed there." });
+      const newPin = String(body.newOwnerPin || "").trim();
+      if (source === "app") {
+        if (ownerOnly()) return;
+        const denied = await checkOwnerPin(req, body.currentOwnerPin, verifyOwnerPin);
+        if (denied) return res.status(denied.status).json({ ok: false, error: denied.error === "Wrong owner PIN" ? "The current owner PIN is wrong." : denied.error });
+        if (newPin === String(body.currentOwnerPin || "").trim()) return res.status(200).json({ ok: false, error: "The new PIN is the same as the current one." });
+      }
+      try {
+        await saveOwnerPin(newPin, { replacing: source === "app" });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: err.message });
+      }
+      return res.status(200).json({ ok: true, created: source !== "app", ownerPinSet: true });
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
