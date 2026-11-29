@@ -1262,7 +1262,7 @@
           actions.appendChild(edit);
           const send = document.createElement("button");
           send.type = "button";
-          send.className = "btn-primary";
+          send.className = "primary-btn orin-invoice-send";
           send.textContent = "Send and email invoice";
           send.hidden = record.canEmail !== true;
           actions.appendChild(send);
