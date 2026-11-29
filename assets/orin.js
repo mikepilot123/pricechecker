@@ -35,7 +35,7 @@
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
     data_quality: "Checking data quality",
-    list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_invoice: "Preparing the invoice", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
+    list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_invoice: "Preparing the invoice", edit_invoice: "Updating the invoice", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
   const MODEL_NAMES = { "gpt-5-nano": "GPT-5 nano", "gpt-5-mini": "GPT-5 mini", "gpt-6-luna": "GPT-6 Luna", "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
   // "gemini-3.6-flash" → "Gemini 3.6 Flash"; "gemini-3.5-flash-lite" → "Gemini 3.5 Flash Lite".
@@ -189,7 +189,7 @@
             <div class="orin-context" id="orinContext" hidden></div>
             <div class="orin-input-row">
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything about the shop…"></textarea>
-              <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Voice mode — talk with Sorin" title="Voice mode — talk with Sorin" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
+              <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
@@ -207,12 +207,12 @@
     });
     $("orinInput").addEventListener("input", autosize);
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
-    $("orinMic").addEventListener("click", openVoiceMode);
+    $("orinMic").addEventListener("click", toggleDictation);
     $("orinSpeakBtn").addEventListener("click", () => { unlockSpeech(); setSpeakAll(!speakAll); });
-    $("orinMic").hidden = !voiceCapable();
+    $("orinMic").hidden = !Recognition;
     $("orinSpeakBtn").hidden = !synth;
     setSpeakAll(speakAll);
-    $("orinNew").addEventListener("click", () => { stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
+    $("orinNew").addEventListener("click", () => { stopDictation(true); stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
     $("orinOwner").addEventListener("click", toggleOwner);
     $("orinSettingsBtn").addEventListener("click", openSettings);
     $("orinHistoryToggle").addEventListener("click", () => $("orinSidebar").classList.toggle("is-open"));
@@ -353,6 +353,7 @@
   // mode reads it itself. Resolves to { raw, error }.
   async function send(textArg, opts = {}) {
     const input = $("orinInput");
+    if (dictation) { stopDictation(true); }
     const question = String(textArg ?? input.value).trim();
     const spoken = !!opts.voiceMode;
     unlockSpeech();
@@ -505,6 +506,82 @@
     el.className = "orin-voice-status" + (tone ? " is-" + tone : "");
   }
 
+  // Dictation is deliberately separate from voice conversation: no automatic
+  // sending, AI turn or playback. The draft remains editable in the composer.
+  let dictation = null;
+  function dictationButton(active) {
+    const btn = $("orinMic");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.classList.toggle("is-on", active);
+    btn.style.color = active ? "#dc2626" : "";
+    btn.title = active ? "Stop dictation" : "Start dictation";
+    btn.setAttribute("aria-label", btn.title);
+  }
+  function stopDictation(immediate = false) {
+    const state = dictation;
+    if (!state) return;
+    if (immediate) {
+      dictation = null;
+      dictationButton(false);
+      voiceStatus("");
+      try { state.rec.abort(); } catch (_) {}
+    } else {
+      voiceStatus("Finishing dictation…");
+      try { state.rec.stop(); } catch (_) { stopDictation(true); }
+    }
+  }
+  function toggleDictation() {
+    if (dictation) { stopDictation(); return; }
+    if (!Recognition) return;
+    const input = $("orinInput");
+    const rec = new Recognition();
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const prefix = input.value.slice(0, start);
+    const suffix = input.value.slice(end);
+    const state = { rec, failed: "", heard: "", expected: input.value };
+    dictation = state;
+    rec.lang = recognitionLang;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e) => {
+      if (dictation !== state) return;
+      // Do not overwrite manual edits made while recording.
+      if (input.value !== state.expected) { stopDictation(true); return; }
+      const heard = Array.from(e.results).map(r => r[0].transcript.trim()).filter(Boolean).join(" ");
+      if (!heard) return;
+      state.heard = heard;
+      const before = prefix && !/\s$/.test(prefix) ? prefix + " " : prefix;
+      const after = suffix && !/^\s|^[.,!?;:]/.test(suffix) ? " " + suffix : suffix;
+      input.value = (before + heard + after).slice(0, input.maxLength > 0 ? input.maxLength : 4000);
+      state.expected = input.value;
+      const caret = Math.min(before.length + heard.length, input.value.length);
+      input.setSelectionRange(caret, caret);
+      autosize();
+    };
+    rec.onerror = (e) => {
+      if (dictation !== state) return;
+      state.failed = e.error || "error";
+    };
+    rec.onend = () => {
+      if (dictation !== state) return;
+      dictation = null;
+      dictationButton(false);
+      if (state.failed && !["no-speech", "aborted"].includes(state.failed)) voiceStatus(voiceError(state.failed), "error");
+      else voiceStatus(state.heard ? "Dictation ready — edit or send when you’re ready." : "No speech detected. Tap the microphone to try again.");
+    };
+    try {
+      rec.start();
+      dictationButton(true);
+      voiceStatus("Listening… tap the microphone to finish.");
+    } catch (err) {
+      stopDictation(true);
+      voiceStatus(voiceError(err?.name || "error"), "error");
+    }
+  }
+
   function setSpeakAll(on) {
     speakAll = !!on;
     store.set(LS_SPEAK, speakAll ? "1" : "0");
@@ -512,7 +589,7 @@
     if (!btn) return;
     btn.classList.toggle("is-on", speakAll);
     btn.setAttribute("aria-pressed", String(speakAll));
-    const label = speakAll ? "Reading answers aloud — tap to turn off" : "Read every answer aloud (answers to spoken questions are always read)";
+    const label = speakAll ? "Reading answers aloud — tap to turn off" : "Read every answer aloud";
     btn.title = label;
     btn.setAttribute("aria-label", label);
     if (!speakAll) stopSpeaking();
@@ -875,7 +952,7 @@
     $("orinMic")?.focus();
   }
   // Leaving Sorin or the app ends voice mode, like hanging up.
-  function stopListening() { closeVoiceMode(); }
+  function stopListening() { stopDictation(true); closeVoiceMode(); }
 
   function setVoiceState(state, hint = "") {
     if (!voiceMode) return;
@@ -1220,27 +1297,75 @@
   window.addEventListener("rpc-view-change", (e) => { if (e.detail !== "orin") { stopListening(); stopSpeaking(); } });
 
   function moneyChangeCard(draft) {
+    const isInvoice = draft.button === "Create invoice";
     const card = document.createElement("div");
     card.className = "orin-expense-card";
     card.innerHTML = `
       <p class="field-label">${esc(draft.title)}</p>
       <ul class="ci-list-plain">${draft.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
-      <button type="button" class="btn-primary">${esc(draft.button || "Save change")}</button>
+      <div class="orin-invoice-draft-actions"><button type="button" class="primary-btn orin-invoice-send">${esc(isInvoice ? "Create and preview invoice" : draft.button || "Save change")}</button>${isInvoice && status?.permissions?.emailInvoice !== "off" ? '<button type="button" class="ghost-btn" data-invoice-email>Preview invoice and send</button>' : ""}</div>
       <p class="field-error" role="status" hidden></p>`;
     const button = card.querySelector("button");
     const feedback = card.querySelector("[role=status]");
-    button.onclick = async () => {
+    const emailButton = card.querySelector("[data-invoice-email]");
+    const initialActions = button.parentElement;
+    const confirm = async (email = false) => {
       feedback.hidden = true;
       button.disabled = true;
+      if (emailButton) emailButton.disabled = true;
       try {
         const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
         if (record?.emailed) {
           const to = [].concat(record.to || []).join(", ");
           button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> emailed to ${esc(to)}.` }));
         } else if (record?.number) {
-          // An invoice: show its number with a link to open it.
-          const url = `${location.origin}/api/invoice?token=${encodeURIComponent(record.token)}`;
-          button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> created — <a href="${esc(url)}" target="_blank" rel="noopener">open it</a>. Balance due TT$${Number(record.balanceDue || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}.` }));
+          // The site is hosted on GitHub Pages, but invoices live on the API host.
+          const url = new URL("/api/invoice", ORIN_URL);
+          url.searchParams.set("token", record.token);
+          const actions = document.createElement("div");
+          const message = document.createElement("p");
+          message.className = "orin-note-saved";
+          message.innerHTML = `✓ Invoice <strong>${esc(record.number)}</strong> created — <a href="${esc(url.href)}" target="_blank" rel="noopener">Open invoice</a>.`;
+          actions.appendChild(message);
+          const preview = document.createElement("a");
+          preview.className = "ghost-btn";
+          preview.textContent = "Preview PDF";
+          const pdfUrl = new URL(url);
+          pdfUrl.searchParams.set("format", "pdf");
+          preview.href = pdfUrl.href;
+          preview.target = "_blank";
+          preview.rel = "noopener";
+          actions.appendChild(preview);
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.className = "ghost-btn";
+          edit.textContent = "Preview & edit invoice";
+          actions.appendChild(edit);
+          const send = document.createElement("button");
+          send.type = "button";
+          send.className = "primary-btn orin-invoice-send";
+          send.textContent = "Send and email invoice";
+          send.hidden = record.canEmail !== true;
+          actions.appendChild(send);
+          const open = async (email) => {
+            feedback.hidden = true;
+            edit.disabled = send.disabled = true;
+            try {
+              // Load the latest invoice rather than editing a stale chat snapshot.
+              const result = await post({ action: "getInvoiceForChat", id: record.id });
+              if (!window.RPC_INVOICE?.openEditor) throw new Error("Invoice editor isn't available. Refresh the app.");
+              if (email && !result.canEmail) throw new Error("Invoice emailing is not permitted in this session.");
+              window.RPC_INVOICE.openEditor(result.invoice, { preferEmail: email, allowEmail: result.canEmail, allowDelete: false });
+            } catch (err) {
+              feedback.textContent = err.message;
+              feedback.hidden = false;
+            } finally { edit.disabled = send.disabled = false; }
+          };
+          edit.onclick = () => open(false);
+          send.onclick = () => open(true);
+          initialActions.replaceWith(actions);
+          card.querySelector(".field-label").textContent = "Invoice created";
+          if (isInvoice) await open(email && record.canEmail === true);
         } else {
           button.textContent = "Saved";
         }
@@ -1248,8 +1373,11 @@
         feedback.textContent = err.message;
         feedback.hidden = false;
         button.disabled = false;
+        if (emailButton) emailButton.disabled = false;
       }
     };
+    button.onclick = () => confirm(false);
+    if (emailButton) emailButton.onclick = () => confirm(true);
     return card;
   }
 
@@ -1685,6 +1813,7 @@
     enterOrin({ view: window.RPC_CURRENT_VIEW || "" });
   }
   function closeDock() {
+    stopDictation(true);
     const dock = $("orinDock");
     if (!dock || dock.hidden) return;
     const page = dock.querySelector(".orin-page");
@@ -1696,53 +1825,20 @@
 
 
   // ---- Sorin's mascot (the shortcut) -----------------------------------------------
-  // A small pixel-art Sorin: cloud head with a terminal screen for a face, drawn
-  // as SVG squares so it stays crisp at any size. Parts are grouped so CSS can
-  // animate them (bob, blinking cursor, blinking eye, waving arm, dangling legs).
-  const BOT_ROWS = [
-    "......KKKK...KKK....",
-    "....KKLLLLK.KLLBK...",
-    "..KKLLBBBBBKLBBBBK..",
-    ".KLLBBBBBBBBBBBBBBK.",
-    "KLBBBBBBBBBBBBBBBBBK",
-    "KBBSSSSSSSSSSSSSSBBK",
-    "KBSSSSSSSSSSSSSSSSBK",
-    "KBSSCCSSSSSSSSSSSSBK",
-    "KBSSSCCSSSSSSSSSSSBK",
-    "KBSSCCSSSSSCCCSSSSBK",
-    "KBBSSSSSSSSSSSSSSBBK",
-    "KDBBBBBBBBBBBBBBBBDK",
-    ".KDDBBBBBBBBBBBBDDK.",
-    "..KKKKKBBBBBBKKKKK..",
-    "....KLBBBBBBBBBK....",
-    "..KKBBWBBBBBBBBBKK..",
-    ".KBKBBBWBWWWBBBBKBK.",
-    ".KBKBBWBBBBBBBBBKBK.",
-    ".KKKDBBBBBBBBBBDKKK.",
-    "....KDDBBKKBBDDK....",
-    ".....KBBK..KBBK.....",
-    ".....KKKK..KKKK.....",
-  ];
-  const BOT_COLORS = { K: "#1a1d4f", L: "#8aa2ff", B: "#4f6ff0", D: "#3450c4", S: "#141838", C: "#7ff0ff", W: "#e3eaff" };
-  function botPart(r, c) {
-    if (r === 9 && c >= 11 && c <= 13) return "cursor";
-    if (r >= 7 && r <= 9 && c >= 4 && c <= 6 && BOT_ROWS[r][c] === "C") return "eye";
-    if (r <= 12) return "head";
-    if (r >= 20) return "legs";
-    if (r >= 15 && r <= 18 && c <= 3) return "arm-l";
-    if (r >= 15 && r <= 18 && c >= 16) return "arm-r";
-    return "body";
-  }
+  // Circular Sorin mark, with a friendly face and a softly animated sparkle.
   function mascotSvg() {
-    const parts = { head: [], eye: [], cursor: [], body: [], "arm-l": [], "arm-r": [], legs: [] };
-    BOT_ROWS.forEach((row, r) => [...row].forEach((ch, c) => {
-      if (ch === ".") return;
-      parts[botPart(r, c)].push(`<rect x="${c}" y="${r}" width="1.02" height="1.02" fill="${BOT_COLORS[ch]}"/>`);
-    }));
-    const g = (name) => `<g class="sorin-bot-${name}">${parts[name].join("")}</g>`;
     return `<span class="sorin-bot-shadow" aria-hidden="true"></span>
-      <svg class="sorin-bot" viewBox="0 0 20 22" shape-rendering="crispEdges" aria-hidden="true">
-        <g class="sorin-bot-all">${g("legs")}${g("arm-l")}${g("arm-r")}${g("body")}<g class="sorin-bot-top">${g("head")}${g("eye")}${g("cursor")}</g></g>
+      <svg class="sorin-bot" viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="sorinAvatarGradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#5943db"/><stop offset="1" stop-color="#927ef5"/></linearGradient></defs>
+        <g class="sorin-bot-all">
+          <circle cx="32" cy="32" r="31" fill="url(#sorinAvatarGradient)"/>
+          <g fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="32" cy="33" r="13"/>
+            <g class="sorin-bot-eye"><circle cx="26.5" cy="32" r="4.5"/><circle cx="37.5" cy="32" r="4.5"/><path d="M31 32h2"/><circle cx="26.5" cy="32" r="1" fill="white" stroke="none"/><circle cx="37.5" cy="32" r="1" fill="white" stroke="none"/></g>
+            <path d="M28 39q4 4 8 0"/>
+          </g>
+          <path class="sorin-bot-cursor" fill="white" d="M45 10l1.4 3.6L50 15l-3.6 1.4L45 20l-1.4-3.6L40 15l3.6-1.4z"/>
+        </g>
       </svg>`;
   }
 

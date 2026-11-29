@@ -1635,6 +1635,11 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   assert.match(first.payload.record.number, /^INV/);
   assert.equal(first.payload.record.balanceDue, 700);
   assert.ok(first.payload.record.token);
+  const review = await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id, ownerPin: "9876" }, ownerCredential);
+  assert.equal(review.payload.ok, true);
+  assert.equal(review.payload.invoice.id, first.payload.record.id);
+  assert.equal(review.payload.invoice.total, 900);
+  assert.equal((await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id }, staffCredential)).status, 403);
   const second = await save(draft);
   assert.equal(second.payload.record.id, first.payload.record.id);
   assert.equal((await listInvoices()).length, before + 1, "created once");
@@ -1745,6 +1750,29 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
   assert.ok(catalog.some((p) => p.key === "emailInvoice" && p.group === "Invoices" && p.ownerOnly));
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'; DELETE FROM email_accounts;");
   delete process.env.EMAIL_DRY_RUN;
+});
+
+await test("owner can edit an existing invoice directly without changing payments or repair links", async () => {
+  const { createInvoice, getInvoiceById, updateInvoice } = await import("../lib/invoices.js");
+  const inv = await createInvoice({ billTo: { name: "Edit Fake (test)", email: "old@example.test" }, items: [{ description: "Case", qty: 1, rate: 100 }], paymentMade: 20 });
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { editInvoice: "owner" } };
+  const edit = (input, c = ctx) => runTool("edit_invoice", { invoice: inv.number, ...input }, c);
+  assert.equal((await edit({ lineEdits: [{ line: 1, rate: 150 }] }, { ...ctx, changeIntent: false })).isError, true);
+  assert.equal((await edit({ notes: "test" }, staffCtx)).isError, true);
+  assert.equal((await edit({ notes: "test" }, { ...ctx, perms: { editInvoice: "off" } })).isError, true);
+  assert.equal((await edit({ paymentMade: 0 })).isError, true);
+  assert.equal((await edit({ lineEdits: [{ line: 1, rate: 10 }] })).isError, true);
+  const result = await edit({ billTo: { name: "Corrected Fake (test)" }, lineEdits: [{ line: 1, rate: 150 }], addLines: [{ description: "Cable", qty: 2, rate: 25 }] });
+  assert.equal(result.isError, false, result.content);
+  const saved = await getInvoiceById(inv.id);
+  assert.equal(saved.total, 200);
+  assert.equal(saved.paymentMade, 20);
+  assert.equal(saved.billTo.email, "old@example.test");
+  assert.equal(saved.billTo.name, "Corrected Fake (test)");
+  await assert.rejects(updateInvoice(inv.id, { notes: "stale" }, { expectedRevision: inv.updatedAt }), /changed/);
+  const linked = await createInvoice({ billTo: { name: "Linked Edit Fake (test)" }, items: [{ description: "Repair", rate: 100 }], ticketIds: [r1.id] });
+  assert.equal((await runTool("edit_invoice", { invoice: linked.number, lineEdits: [{ line: 1, rate: 150 }] }, ctx)).isError, true);
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%';");
 });
 
 console.log(`All ${passed} Sorin tests passed`);
