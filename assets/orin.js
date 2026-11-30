@@ -2184,6 +2184,7 @@
     const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
     if (navBtn && typeof MutationObserver === "function") new MutationObserver(syncShortcut).observe(navBtn, { attributes: true, attributeFilter: ["hidden"] });
     syncShortcut();
+    watchReminderClearance();
   }
   function syncShortcut() {
     const fab = $("orinFab");
@@ -2197,6 +2198,47 @@
     if (wasHidden && !fab.hidden) requestAnimationFrame(() => restoreFabPosition(fab));
   }
   window.addEventListener("rpc-view-change", syncShortcut);
+
+  // The reminders-due pill and cards (assets/dashboard.js) sit in the same
+  // bottom-right corner as Sorin. Wherever Sorin is, if the reminder stack
+  // would cover him, lift him to sit just above it. The lift is a CSS
+  // translate, so his saved/dragged position is left alone and he drops back
+  // down once the reminders are gone.
+  function syncReminderClearance() {
+    const fab = $("orinFab");
+    if (!fab) return;
+    const current = parseFloat(fab.style.getPropertyValue("--sorin-reminder-lift")) || 0;
+    let lift = 0;
+    const stack = document.getElementById("reminderAlerts");
+    if (!fab.hidden && !fab.classList.contains("is-dragging") && stack && !stack.hidden && stack.getClientRects().length) {
+      const s = stack.getBoundingClientRect();
+      const f = fab.getBoundingClientRect();
+      const top = f.top + current, bottom = f.bottom + current;
+      if (f.left < s.right && f.right > s.left && top < s.bottom && bottom > s.top) lift = Math.ceil(bottom - s.top + 8);
+    }
+    if (lift !== current) fab.style.setProperty("--sorin-reminder-lift", lift + "px");
+  }
+  function watchReminderClearance() {
+    const fab = $("orinFab");
+    if (!fab || typeof MutationObserver !== "function") return;
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(syncReminderClearance) : null;
+    if (resize) resize.observe(fab);
+    let watched = null;
+    const watchStack = () => {
+      const stack = document.getElementById("reminderAlerts");
+      if (stack && stack !== watched) {
+        watched = stack;
+        new MutationObserver(syncReminderClearance).observe(stack, { attributes: true, attributeFilter: ["hidden", "class"], childList: true });
+        if (resize) resize.observe(stack);
+      }
+      syncReminderClearance();
+    };
+    new MutationObserver(watchStack).observe(document.body, { childList: true });
+    new MutationObserver(syncReminderClearance).observe(fab, { attributes: true, attributeFilter: ["hidden", "class", "style"] });
+    window.addEventListener("resize", syncReminderClearance);
+    watchStack();
+  }
+
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installShortcut);
   else installShortcut();
 
