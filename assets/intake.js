@@ -163,6 +163,10 @@
     try { return Object.assign(fallback, JSON.parse(localStorage.getItem(LS_REPAIRS_DATE) || "{}")); } catch (_) { return fallback; }
   })();
   let editingId = null;
+  // Color the repair being edited already had. Repairs logged before device
+  // color was recorded can still be edited without one; everything else
+  // needs it.
+  let editingDeviceColor = "";
   let formStep = 1;
   // Ticket a new device is being added alongside (the "+" on a client's
   // repair card). Saved as checkinGroup so both stay on the same card.
@@ -1806,7 +1810,7 @@
     phone: { type: "tel", required: false },
     email: { type: "email", required: false },
     device: { type: "text", required: true },
-    deviceColor: { type: "text", required: false, maxLength: 80 },
+    deviceColor: { type: "text", required: true, maxLength: 80 },
     repairDueDate: { type: "date", required: false },
     repairCost: { type: "number", required: false },
     amountPaid: { type: "number", required: false },
@@ -3940,6 +3944,11 @@
       err.hidden = false;
       return;
     }
+    if (deviceColorError()) {
+      err.textContent = deviceColorError();
+      err.hidden = false;
+      return;
+    }
     const issuesStr = buildIssuesString();
     if (!issuesStr) {
       err.textContent = "Select at least one issue.";
@@ -4170,6 +4179,7 @@
 
   function openForm(ticket) {
     editingId = ticket ? ticket.id : null;
+    editingDeviceColor = ticket ? ticket.deviceColor || "" : "";
     currentDeviceRequestId = "";
     addToCheckinGroup = "";
     priceChoices = {};
@@ -4238,6 +4248,7 @@
   function closeForm() {
     $("intakeFormModal").hidden = true;
     editingId = null;
+    editingDeviceColor = "";
     setQuickLogMode(false);
     clearFormDevices();
     resetPendingFormMedia();
@@ -4325,6 +4336,12 @@
 
   // A new check-in has to say what the client left with the device (even if
   // it's "Nothing"); an edit only has to be complete if Other is ticked.
+  function deviceColorError() {
+    if ($("fDeviceColor").value.trim()) return "";
+    if (editingId && !editingDeviceColor) return "";
+    return "Enter the device color.";
+  }
+
   function formAccessoriesError() {
     const picker = $("fAccessories");
     if (accessoryOtherMissing(picker)) return "Describe what else the client left, or untick Other.";
@@ -4346,6 +4363,8 @@
       return true;
     } else if (step === 2 && !$("fDevice").value.trim()) {
       err.textContent = "Enter the device model.";
+    } else if (step === 2 && deviceColorError()) {
+      err.textContent = deviceColorError();
     } else if (step === 2 && !buildIssuesString()) {
       err.textContent = "Select at least one issue.";
     } else if (step === 2 && formAccessoriesError()) {
@@ -4730,6 +4749,13 @@
       if (!currentDeviceValue) {
         err.textContent = "Enter the device model.";
         err.hidden = false;
+        return;
+      }
+      const colorError = deviceColorError();
+      if (colorError) {
+        err.textContent = colorError;
+        err.hidden = false;
+        if (!quickLogMode) setFormStep(2);
         return;
       }
       if (!currentIssuesStr) {
