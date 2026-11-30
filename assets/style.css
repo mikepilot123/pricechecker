@@ -9565,8 +9565,13 @@ body.orin-vm-open { overflow: hidden; }
 .orin-dock .orin-thread { flex: 1; min-height: 0; max-height: none; overflow-y: auto; padding: 12px; }
 .orin-dock .orin-composer { padding: 8px 12px 10px; }
 .orin-dock .orin-msg { max-width: 100%; }
+/* Makes room for the reminders-due pill/cards — set by assets/orin.js. */
+.orin-dock {
+  bottom: calc(var(--bottom-nav-space, env(safe-area-inset-bottom, 0px)) + 16px + var(--sorin-dock-lift, 0px));
+  height: min(680px, calc(100vh - 120px - var(--sorin-dock-lift, 0px)));
+}
 @media (max-width: 599.98px) {
-  .orin-dock { inset: 0 0 var(--bottom-nav-space, 0px) 0; width: auto; height: auto; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top, 0px); }
+  .orin-dock { inset: var(--sorin-dock-drop, 0px) 0 calc(var(--bottom-nav-space, 0px) + var(--sorin-dock-lift, 0px)) 0; width: auto; height: auto; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top, 0px); }
   body.orin-docked { overflow: hidden; }
 }
 @media print { .orin-dock { display: none !important; } }
