@@ -2217,6 +2217,34 @@
       if (f.left < s.right && f.right > s.left && top < s.bottom && bottom > s.top) lift = Math.ceil(bottom - s.top + 8);
     }
     if (lift !== current) fab.style.setProperty("--sorin-reminder-lift", lift + "px");
+    syncDockClearance(stack);
+  }
+  // Same corner, open chat panel: the reminders must not cover Sorin's
+  // message box, nor the panel the reminders. Where there's room, the
+  // reminders move to the left of the panel; otherwise the panel gives way —
+  // its bottom rises above reminder cards along the bottom, or its top drops
+  // below the phone's pill in the header.
+  function syncDockClearance(stack) {
+    const dock = $("orinDock");
+    if (!dock) return;
+    // Measure both where they'd naturally sit, then set what's needed.
+    const next = { right: "", lift: 0, drop: 0 };
+    if (stack) stack.style.right = "";
+    dock.style.removeProperty("--sorin-dock-lift");
+    dock.style.removeProperty("--sorin-dock-drop");
+    if (!dock.hidden && stack && !stack.hidden && stack.getClientRects().length) {
+      const s = stack.getBoundingClientRect();
+      const d = dock.getBoundingClientRect();
+      const gap = 12;
+      if (d.left < s.right && d.right > s.left && d.top < s.bottom && d.bottom > s.top) {
+        if (d.left - gap - 16 >= s.width) next.right = Math.ceil(window.innerWidth - d.left + gap) + "px";
+        else if (s.top + s.height / 2 > d.top + d.height / 2) next.lift = Math.ceil(d.bottom - s.top + gap);
+        else next.drop = Math.ceil(s.bottom - d.top + gap);
+      }
+    }
+    if (stack) stack.style.right = next.right;
+    if (next.lift) dock.style.setProperty("--sorin-dock-lift", next.lift + "px");
+    if (next.drop) dock.style.setProperty("--sorin-dock-drop", next.drop + "px");
   }
   function watchReminderClearance() {
     const fab = $("orinFab");
@@ -2224,8 +2252,14 @@
     const resize = typeof ResizeObserver === "function" ? new ResizeObserver(syncReminderClearance) : null;
     if (resize) resize.observe(fab);
     let watched = null;
+    let watchedDock = null;
     const watchStack = () => {
       const stack = document.getElementById("reminderAlerts");
+      const dock = $("orinDock");
+      if (dock && dock !== watchedDock) {
+        watchedDock = dock;
+        new MutationObserver(syncReminderClearance).observe(dock, { attributes: true, attributeFilter: ["hidden"] });
+      }
       if (stack && stack !== watched) {
         watched = stack;
         new MutationObserver(syncReminderClearance).observe(stack, { attributes: true, attributeFilter: ["hidden", "class"], childList: true });
