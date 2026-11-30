@@ -9757,6 +9757,9 @@ body.orin-vm-open { overflow: hidden; }
 .orin-fab:hover { transform: none; box-shadow: none; }
 .orin-fab:active { transform: none; }
 .orin-fab.is-dragging { cursor: grabbing; z-index: 160; }
+/* Lifted clear of the reminders-due pill/cards — set by assets/orin.js. */
+.orin-fab { translate: 0 calc(-1 * var(--sorin-reminder-lift, 0px)); }
+.orin-fab.is-dragging { translate: none; }
 .sorin-bot { position: absolute; left: 4px; top: 0; width: 56px; height: 62px; overflow: visible; image-rendering: pixelated;
   filter: drop-shadow(0 2px 0 rgba(26, 29, 79, 0.18)); transform-origin: 50% 90%; transform: rotate(var(--sorin-tilt, 0deg)); transition: transform 0.12s ease; }
 .sorin-bot-shadow { position: absolute; left: 50%; bottom: 4px; width: 34px; height: 7px; margin-left: -17px; border-radius: 50%;
