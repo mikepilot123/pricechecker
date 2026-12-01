@@ -9826,3 +9826,92 @@ body.orin-vm-open { overflow: hidden; }
 
 .orin-invoice-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .orin-invoice-draft-actions > button { flex: 1 1 220px; justify-content: center; }
+
+/* ---- Accounting → Forecast & profit (assets/forecast.js) ------------------- */
+.fc-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.fc-wrap > * { min-width: 0; }
+.fc-controls { min-width: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.fc-controls .filter-chips { flex-wrap: wrap; }
+.fc-basis { min-width: 190px; }
+.fc-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.fc-col { display: grid; gap: 16px; min-width: 0; }
+.fc-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; display: grid; gap: 10px; box-shadow: var(--shadow); min-width: 0; }
+.fc-card h3 { margin: 0; font-size: 1.05rem; }
+.fc-card textarea { resize: vertical; }
+.fc-muted { color: var(--text-dim); font-size: 0.86rem; margin: 0; }
+.fc-locked { justify-items: start; }
+.fc-locked p { margin: 0; color: var(--text-dim); }
+.fc-hero-top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.fc-hero-top .dashboard-eyebrow { margin: 0 0 4px; }
+.fc-figure { display: block; font-size: clamp(2rem, 6vw, 2.6rem); line-height: 1.1; letter-spacing: -0.02em; }
+.fc-range { margin: 6px 0 0; color: var(--text-dim); font-size: 0.9rem; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fc-pill { font-size: 0.74rem; padding: 2px 9px; border-radius: 999px; text-transform: capitalize; background: var(--bg-soft); color: var(--text-dim); }
+.fc-conf-high { background: #e7f6ee; color: #047857; }
+.fc-conf-medium { background: #fff7e6; color: #a85f12; }
+.fc-conf-low { background: #fff1f0; color: #b42318; }
+.fc-confirmed-badge { display: grid; text-align: right; padding: 8px 12px; border-radius: var(--radius-md); background: var(--orin-soft, #efedfd); color: var(--orin-ink, #3b2fa6); }
+.fc-confirmed-badge small { font-size: 0.72rem; }
+.fc-confirmed-badge strong { font-size: 1.15rem; }
+.fc-progress { height: 10px; border-radius: 999px; background: var(--bg-soft); overflow: hidden; border: 1px solid var(--border); }
+.fc-progress span { display: block; height: 100%; background: var(--accent); }
+.fc-sub { margin: 0; font-size: 0.88rem; color: var(--text-dim); }
+.fc-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }
+.fc-compare div { display: grid; gap: 2px; }
+.fc-compare small { color: var(--text-dim); font-size: 0.76rem; }
+.fc-up { color: #047857 !important; }
+.fc-down { color: var(--danger) !important; }
+.fc-sorin { border-color: color-mix(in srgb, var(--orin, #5b4bd6) 35%, var(--border)); }
+.fc-sorin-head { display: flex; gap: 10px; align-items: flex-start; }
+.fc-sorin-head h3 { margin: 2px 0 2px; }
+.fc-sorin-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fc-sorin-btn { background: var(--orin, #5b4bd6); border-color: var(--orin, #5b4bd6); }
+.fc-check { display: inline-flex; gap: 6px; align-items: center; font-size: 0.86rem; color: var(--orin-ink, #3b2fa6); cursor: pointer; }
+.fc-review { display: grid; gap: 6px; padding: 12px; border-radius: var(--radius-md); background: var(--orin-soft, #efedfd); }
+.fc-review p, .fc-review ul { margin: 0; }
+.fc-review ul { padding-left: 18px; }
+.fc-verdict { font-size: 1rem; }
+.fc-verdict.is-adjust strong { color: var(--warn); }
+.fc-verdict.is-confirm strong { color: #047857; }
+.fc-model { font-size: 0.76rem; }
+.fc-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.fc-option { display: flex; gap: 8px; align-items: flex-start; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; min-width: 0; }
+.fc-option input[type="radio"] { margin-top: 3px; flex: none; }
+.fc-option span { display: grid; gap: 2px; min-width: 0; }
+.fc-option small { color: var(--text-dim); font-size: 0.76rem; }
+.fc-option.is-selected { border-color: var(--accent); background: var(--accent-soft); }
+.fc-option.is-disabled { opacity: 0.55; cursor: not-allowed; }
+.fc-own { min-height: 32px; padding: 4px 8px; width: 100%; font-weight: 600; }
+.fc-section { display: grid; gap: 10px; }
+.fc-section h3 { margin: 0; }
+.fc-tiles .acct-tile strong { font-size: 1.3rem; }
+.fc-tile-good strong { color: #047857; }
+.fc-tile-bad strong { color: var(--danger); }
+.fc-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+.fc-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.fc-table th, .fc-table td { padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.fc-table th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); background: var(--bg-soft); }
+.fc-table tr:last-child td { border-bottom: 0; }
+.fc-table .num { text-align: right; white-space: nowrap; }
+.fc-table tr.is-partial td { color: var(--text-dim); }
+.fc-bars { display: grid; gap: 2px; margin-top: 5px; max-width: 220px; }
+.fc-bars span { display: block; height: 4px; border-radius: 999px; min-width: 2px; }
+.fc-bar-sales { background: var(--accent); }
+.fc-bar-exp { background: #f59e0b; }
+.fc-legend { margin: 0; font-size: 0.78rem; color: var(--text-dim); display: flex; gap: 6px; align-items: center; }
+.fc-key { display: inline-block; width: 12px; height: 6px; border-radius: 999px; margin-left: 6px; }
+.fc-method { font-size: 0.86rem; color: var(--text-dim); }
+.fc-method summary { cursor: pointer; color: var(--text); font-weight: 600; }
+.fc-method p, .fc-method ul { margin: 6px 0; }
+@media (max-width: 899.98px) {
+  .fc-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 599.98px) {
+  .fc-options { grid-template-columns: 1fr; }
+  .fc-controls { align-items: stretch; }
+  .fc-controls { flex-direction: column; }
+  .fc-controls .filter-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+  .fc-controls .filter-chips .chip { flex: none; }
+  .fc-basis { width: 100%; }
+  .fc-confirmed-badge { text-align: left; }
+  .fc-table th, .fc-table td { padding: 8px; }
+}

@@ -26,6 +26,7 @@ import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.j
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
 import { gmailStatus, authUrl, completeLink, disconnectGmail, saveGoogleCredentials, clearGoogleCredentials } from "../lib/gmail-link.js";
 import { scanSupplierMail, supplierOrders, dismissSupplierOrder } from "../lib/orin/supplier-orders.js";
+import { salesForecast, reviewForecast, confirmForecast, deleteConfirmedForecast, listConfirmedForecasts } from "../lib/orin/forecast.js";
 
 const publicBase = (req) => (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "");
 const page = (title, message) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;text-align:center;padding:60px 20px;color:#334"><h1 style="font-size:22px">${title}</h1><p style="max-width:420px;margin:12px auto;line-height:1.5;color:#607086">${message}</p><p><a href="/">Back to the app</a></p></body></html>`;
@@ -159,6 +160,37 @@ export default async function handler(req, res) {
     }
 
     const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);
+
+    // Accounting → Forecast. Owner only, and only where this device may see
+    // Accounting. The baseline and confirmed forecasts work even with Sorin
+    // switched off; only Sorin's check needs Sorin on and connected.
+    if (["forecast", "forecastReview", "forecastConfirm", "forecastDelete"].includes(action)) {
+      if (ownerOnly()) return;
+      if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting is hidden on this device." });
+      const horizon = String(body.horizon || "thisMonth");
+      const basis = String(body.basis || "invoiced");
+      if (action === "forecast") {
+        const [forecast, confirmed] = await Promise.all([salesForecast({ horizon, basis }), listConfirmedForecasts()]);
+        return res.status(200).json({ ok: true, forecast, confirmed, sorin: { available: !switchedOff && hasApiKey(settings), provider: settings.provider, models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] } } });
+      }
+      if (action === "forecastReview") {
+        if (switchedOff) return res.status(200).json({ ok: false, error: "Sorin is switched off. The owner can turn it on in Sorin settings." });
+        if (!hasApiKey(settings)) return res.status(200).json({ ok: false, error: `Sorin isn't connected yet: add the ${apiKeyName(settings)} setting on the server.` });
+        try {
+          return res.status(200).json({ ok: true, ...(await reviewForecast({ horizon, basis, ownerNote: body.note, thinkHarder: body.thinkHarder === true, ctx })) });
+        } catch (err) {
+          return res.status(200).json({ ok: false, error: String(err?.message || err) });
+        }
+      }
+      if (action === "forecastConfirm") {
+        try {
+          return res.status(200).json({ ok: true, confirmed: await confirmForecast({ horizon, basis, figure: body.figure, source: body.source, review: body.review, note: body.note, deviceId }) });
+        } catch (err) {
+          return res.status(200).json({ ok: false, error: String(err?.message || err) });
+        }
+      }
+      return res.status(200).json({ ok: true, confirmed: await deleteConfirmedForecast(body.id) });
+    }
     // Opening suggestions from live records (no AI call): staff get the day's
     // work, the owner money and decisions. Empty when Sorin is off.
     if (action === "suggestions") {

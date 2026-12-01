@@ -34,7 +34,7 @@
     business_summary: "Calculating the period's figures", outstanding_balances: "Totalling balances owed",
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
-    data_quality: "Checking data quality",
+    data_quality: "Checking data quality", sales_forecast: "Forecasting sales",
     list_repairs: "Listing repairs", find_expenses: "Finding the expense", draft_expense: "Preparing the expense", draft_invoice: "Preparing the invoice", edit_invoice: "Updating the invoice", draft_expense_update: "Preparing the change", log_expenses: "Logging the expenses", customer_conversation: "Reading the customer's messages", customer_followups: "Checking follow-ups", customer_intelligence: "Analysing customer conversations", search_conversations: "Searching conversations", search_leads: "Searching leads", add_repair_note: "Adding a note to the repair", add_lead_note: "Adding a note to the lead", device_mix: "Counting device models", search_invoices: "Searching invoices", get_invoice: "Reading the invoice",
   };
   const MODEL_NAMES = { "gpt-5-nano": "GPT-5 nano", "gpt-5-mini": "GPT-5 mini", "gpt-6-luna": "GPT-6 Luna", "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
@@ -62,7 +62,7 @@
     inventory: { all: ["What stock is running low?", "Which parts do we use the most?"] },
     intel: { all: ["Which customers are waiting on a reply?", "Which quotes went quiet and are worth chasing?"] },
     reminders: { all: ["What's overdue on the reminders list?", "What's due today?"] },
-    account: { owner: ["What did we spend this week, by category?", "How much cash is on hand?"] },
+    account: { owner: ["What are sales forecast to be this month?", "What did we spend this week, by category?", "How much cash is on hand?"] },
     pendingExpenses: { owner: ["Which repairs still need a supplier cost?", "What did we spend on parts this month?"] },
     dashboard: { owner: ["Why is this month up or down?", "What should I focus on this week?"] },
     targets: { owner: ["Are we on track for this month's target?", "What would get us to target fastest?"] },

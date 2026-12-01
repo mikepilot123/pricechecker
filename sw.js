@@ -53,6 +53,7 @@ const SHELL = [
   "./assets/diagnostics.js",
   "./assets/prices-admin.js",
   "./assets/account.js",
+  "./assets/forecast.js",
   "./assets/orin.js",
   "./assets/intel.js",
   "./assets/parts-orders.js",
