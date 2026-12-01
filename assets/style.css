@@ -9571,8 +9571,19 @@ body.orin-vm-open { overflow: hidden; }
   height: min(680px, calc(100vh - 120px - var(--sorin-dock-lift, 0px)));
 }
 @media (max-width: 599.98px) {
-  .orin-dock { inset: var(--sorin-dock-drop, 0px) 0 calc(var(--bottom-nav-space, 0px) + var(--sorin-dock-lift, 0px)) 0; width: auto; height: auto; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top, 0px); }
+  /* Full screen: ignore the bottom-nav reservation and sit above the tab
+     bar instead of stopping short of it, so Sorin genuinely fills the
+     viewport on phones. */
+  .orin-dock {
+    inset: var(--sorin-dock-drop, 0px) 0 calc(env(safe-area-inset-bottom, 0px) + var(--sorin-dock-lift, 0px)) 0;
+    width: auto; height: auto; border-radius: 0; border: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    z-index: 180; /* above .bottom-nav (150) so it covers the tabs, below the nav drawer (190/200) */
+  }
   body.orin-docked { overflow: hidden; }
+  /* Hide the tab bar outright while docked, rather than leaving it sitting
+     (invisibly or not) underneath — nothing tappable should remain there. */
+  body.orin-docked .bottom-nav { display: none; }
 }
 @media print { .orin-dock { display: none !important; } }
 
