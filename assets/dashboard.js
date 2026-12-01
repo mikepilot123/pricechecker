@@ -3427,6 +3427,8 @@
     loadDashboard().then(() => renderTargetProgress());
   });
   window.addEventListener("rpc-enter-expenses", initExpenses);
+  // Sorin logged or changed expenses (assets/orin.js): show them straight away.
+  window.RPC_EXPENSES_RELOAD = () => loadExpenses();
   window.addEventListener("rpc-tickets", (event) => {
     tickets = (event.detail?.tickets || []).map(normalizeTicket);
     render({});

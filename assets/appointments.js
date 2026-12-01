@@ -1248,6 +1248,8 @@
   });
 
   window.addEventListener("rpc-enter-appointments", init);
+  // Sorin booked or changed an appointment (assets/orin.js): show it straight away.
+  window.RPC_APPOINTMENTS_RELOAD = () => loadAppointments();
   window.addEventListener("rpc-enter-completed-repairs", () => {
     renderList();
     loadAppointments();

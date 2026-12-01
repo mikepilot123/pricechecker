@@ -799,11 +799,13 @@
         if (localTicketChanges !== changesBefore) return false;
         const next = (res.tickets || []).map(normalizeTicket);
         if (ticketsSignature(next) === ticketsSignature(TICKETS)) return false;
+        const before = currentModalTicket;
         TICKETS = next;
         if (currentModalTicket) currentModalTicket = TICKETS.find((t) => t.id === currentModalTicket.id) || currentModalTicket;
         renderStatusChips();
         render();
         publishTickets();
+        redrawOpenRepair(before);
         return true;
       } catch (_) {
         return false; // offline or a blip — the next round tries again
@@ -814,6 +816,34 @@
     return refreshInFlight;
   }
   window.RPC_REFRESH_TICKETS = refreshTicketsQuietly;
+
+  // The repair window open on screen shows the repair as it now is (e.g. after
+  // Sorin changed its status) — unless someone is typing in it, so nothing
+  // they're in the middle of is lost. The scroll position is kept.
+  function redrawOpenRepair(before) {
+    const modal = $("ticketModal");
+    const ticket = currentModalTicket;
+    if (!ticket || !before || modal.hidden || JSON.stringify(ticket) === JSON.stringify(before)) return;
+    const body = $("ticketModalBody");
+    const active = document.activeElement;
+    if (body.querySelector(".ticket-inline-input, .ticket-inline-edit") || (active && body.contains(active) && active.matches("input, textarea, select, [contenteditable]"))) {
+      // Catch up once they've finished typing and left the box.
+      if (!body.dataset.redrawPending) {
+        body.dataset.redrawPending = "1";
+        const later = () => setTimeout(() => {
+          if (body.contains(document.activeElement) || body.querySelector(".ticket-inline-input")) return;
+          body.removeEventListener("focusout", later);
+          delete body.dataset.redrawPending;
+          if (!$("ticketModal").hidden && currentModalTicket) { const y = body.scrollTop; openTicketModal(currentModalTicket); body.scrollTop = y; }
+        }, 150);
+        body.addEventListener("focusout", later);
+      }
+      return;
+    }
+    const scroll = body.scrollTop;
+    openTicketModal(ticket);
+    body.scrollTop = scroll;
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") refreshTicketsQuietly({ force: true });
   });

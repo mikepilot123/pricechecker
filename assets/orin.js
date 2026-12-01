@@ -556,6 +556,7 @@
     let meta = {};
     const drafts = [];
     const undos = [];
+    const toolsRun = new Set();
     busy = new AbortController();
     $("orinSend").hidden = true;
     $("orinStop").hidden = false;
@@ -595,7 +596,7 @@
           if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
-          else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
+          else if (event.type === "tool") { toolsRun.add(event.name); working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
           else if (event.type === "undo") undos.push(event.undo);
           else if (event.type === "done") meta = { ...meta, ...event };
@@ -640,12 +641,65 @@
       if (/owner PIN/i.test(err.message || "")) refreshStatus();
       return { raw: "", error: err.name === "AbortError" ? "Stopped." : (err.message || "Sorin couldn't answer.") };
     } finally {
+      // Even a stopped or failed answer may already have changed something.
+      sorinChanged([...toolsRun]);
       answerEl.classList.remove("is-streaming");
       busy = null;
       $("orinSend").hidden = false;
       $("orinStop").hidden = true;
     }
   }
+
+  // ---- Keep the page in step with what Sorin changed ----------------------------
+  // Each change tool maps to the parts of the app that show that data; after
+  // Sorin (chat, voice, command bar, a saved card or an Undo) changes
+  // something, those parts reload at once instead of waiting for their next
+  // refresh. Lookups change nothing and reload nothing.
+  const TOOL_AREAS = {
+    set_repair_status: ["tickets"], set_repair_technician: ["tickets"], set_repair_due_date: ["tickets"],
+    update_repair_details: ["tickets"], add_repair_note: ["tickets"],
+    create_reminder: ["reminders"], update_reminder: ["reminders"],
+    book_appointment: ["appointments"], update_appointment: ["appointments"],
+    create_lead: ["leads"], update_lead: ["leads"], add_lead_note: ["leads"],
+    set_parts_order_status: ["partsOrders"],
+    update_price: ["prices"], create_price: ["prices"],
+    update_inventory: ["inventory"], create_inventory_item: ["inventory"],
+    edit_invoice: ["invoices"],
+    log_expenses: ["expenses"],
+  };
+  // What a confirmed card or an Undo changed (the type in its signed payload).
+  const RECORD_AREAS = {
+    repairPrice: ["tickets"], repairStatus: ["tickets"], leadQuote: ["leads"], bankTransaction: ["accounting"],
+    createInvoice: ["invoices", "tickets"], emailInvoice: ["invoices"],
+    repair: ["tickets"], reminderNew: ["reminders"], reminder: ["reminders"], appointmentNew: ["appointments"], appointment: ["appointments"],
+    leadNew: ["leads"], lead: ["leads"], parts: ["partsOrders"], price: ["prices"], stock: ["inventory"],
+  };
+  const AREA_RELOADS = {
+    tickets: () => window.RPC_REFRESH_TICKETS?.({ force: true }),
+    reminders: () => window.RPC_REFRESH_REMINDERS?.(),
+    appointments: () => window.RPC_APPOINTMENTS_RELOAD?.(),
+    leads: () => window.RPC_LEADS_RELOAD?.(),
+    partsOrders: () => window.RPC_PARTS_ORDERS_RELOAD?.(),
+    prices: () => window.RPC_RELOAD_PRICES?.(),
+    inventory: () => window.RPC_LOAD_INVENTORY?.({ force: true }),
+    invoices: () => window.RPC_INVOICES_RELOAD?.(),
+    // An expense comes off Cash on hand too.
+    expenses: () => { window.RPC_EXPENSES_RELOAD?.(); window.RPC_ACCOUNT_REFRESH?.(); },
+    accounting: () => window.RPC_ACCOUNT_REFRESH?.(),
+  };
+  // Accepts area names, tool names, or record types (mixed is fine).
+  function sorinChanged(names) {
+    const areas = new Set();
+    for (const name of [].concat(names || [])) {
+      if (AREA_RELOADS[name]) areas.add(name);
+      for (const area of TOOL_AREAS[name] || RECORD_AREAS[name] || []) areas.add(area);
+    }
+    for (const area of areas) {
+      try { Promise.resolve(AREA_RELOADS[area]()).catch(() => {}); } catch (_) { /* that page isn't loaded on this device */ }
+    }
+    if (areas.size) window.dispatchEvent(new CustomEvent("rpc-sorin-changed", { detail: { areas: [...areas] } }));
+  }
+  const payloadType = (token) => { try { return JSON.parse(token.payload).type || ""; } catch (_) { return ""; } };
 
   // Undo for a change Sorin just made (the signed token is held here, not in the page).
   const undoTokens = new Map();
@@ -661,8 +715,7 @@
   async function undoChange(token) {
     try {
       const out = await post({ action: "undoChange", undo: token });
-      window.RPC_REFRESH_TICKETS?.();
-      window.dispatchEvent(new Event("rpc-sorin-changed"));
+      sorinChanged(payloadType(token));
       return { ok: true, message: out.message || "Undone." };
     } catch (err) { return { ok: false, message: err.message || "Couldn't undo that." }; }
   }
@@ -1056,6 +1109,7 @@
     } catch (err) {
       results = calls.map((c) => ({ id: c.id, name: c.name, response: { error: err.message || "The lookup failed." } }));
     }
+    sorinChanged(calls.map((c) => c.name));
     if (vm.live !== live) return;
     for (const r of results) {
       if (r.response?.expenseDraft) showLiveExpenseDraft(r.response.expenseDraft);
@@ -1539,6 +1593,7 @@
       if (emailButton) emailButton.disabled = true;
       try {
         const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
+        sorinChanged(payloadType(draft));
         if (record?.emailed) {
           const to = [].concat(record.to || []).join(", ");
           button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> emailed to ${esc(to)}.` }));
@@ -1646,6 +1701,7 @@
         const r = await post({ action: isUpdate ? "saveExpenseUpdate" : "saveExpense", draft: { id: d.id, ...(isUpdate ? { updatedAt: d.updatedAt } : {}), repairId: d.repairId || "", amount: Number(val("amount")), date: val("date"), category: val("category"), vendor: val("vendor"), notes: val("notes") } });
         card.outerHTML = `<p class="orin-note-saved">✓ ${isUpdate ? "Expense updated" : "Expense saved"}: TT$${esc(Number(r.expense.amount).toLocaleString("en-US", { minimumFractionDigits: 2 }))} · ${esc(r.expense.category)}${r.expense.vendor ? " · " + esc(r.expense.vendor) : ""} · ${esc(r.expense.date)}. ${isUpdate ? "Accounting and Cash on hand are updated." : "It's in Accounting and has come off Cash on hand."}</p>`;
         if (!card.dataset.bulk) window.RPC_TOAST?.(isUpdate ? "Expense updated." : "Expense saved.", { tone: "success" });
+        sorinChanged(["expenses", ...(d.repairId ? ["tickets"] : [])]);
         return true;
       } catch (e) {
         err.textContent = e.message || "The expense couldn't be saved.";
@@ -1788,6 +1844,7 @@
       const saveBtn = msgEl?.querySelector("[data-save-note]");
       if (saveBtn) saveBtn.textContent = "Save another note";
       window.RPC_TOAST?.("Note saved to the repair.", { tone: "success" });
+      sorinChanged(["tickets"]);
     } catch (err) {
       showError(err.message || "The note couldn't be saved.");
     } finally {
@@ -2554,6 +2611,7 @@
     openChat,
     newChat: () => openChat({ fresh: true }),
     undo: undoChange,
+    changed: sorinChanged,
   };
 
   // "Ask Sorin" from elsewhere (e.g. the repair window): open Sorin about that record.

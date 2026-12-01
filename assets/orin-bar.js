@@ -252,7 +252,6 @@
     const first = plain(text).split(/\n\s*\n|\n(?=[-•*] )/)[0].replace(/\s+/g, " ").trim();
     return first.length > 260 ? first.slice(0, 257).trimEnd() + "…" : first;
   };
-  const CHANGING_TOOLS = /^(set_|update_|create_|book_|add_|draft_)/;
 
   async function runQuick(question) {
     if (bar.running) return;
@@ -263,7 +262,7 @@
     $("orinBarList").innerHTML = "";
     showAnswer(`<p class="orin-bar-working"><span class="orin-dots"><i></i><i></i><i></i></span><span id="orinBarWorking">Sorin is working…</span></p>`);
     const repairId = bar.useRepair ? currentRepairId() : "";
-    const out = { text: "", undos: [], drafts: 0, conversationId: "", changed: false, error: "" };
+    const out = { text: "", undos: [], drafts: 0, conversationId: "", tools: [], error: "" };
     try {
       const res = await API().fetchStream({ action: "ask", question, conversationId: "", page: { view: currentView(), repairId: repairId || undefined, quick: true, mentions: mentionsForRepair() } }, controller.signal);
       if (!(res.headers.get("content-type") || "").includes("text/event-stream")) {
@@ -287,7 +286,7 @@
           else if (event.type === "restart") { out.text = ""; out.undos = []; out.drafts = 0; }
           else if (event.type === "undo") out.undos.push(event.undo);
           else if (event.type === "expenseDraft" || event.type === "changeDraft") out.drafts++;
-          else if (event.type === "tool") { if (CHANGING_TOOLS.test(event.name)) out.changed = true; const w = $("orinBarWorking"); if (w) w.textContent = "Sorin is working…"; }
+          else if (event.type === "tool") { out.tools.push(event.name); const w = $("orinBarWorking"); if (w) w.textContent = "Sorin is working…"; }
           else if (event.type === "meta") out.conversationId = event.conversationId;
           else if (event.type === "done") out.conversationId = event.conversationId || out.conversationId;
           else if (event.type === "error") throw new Error(event.message);
@@ -301,11 +300,13 @@
     input.disabled = false;
     input.value = "";
     bar.query = "";
+    // A request that failed part-way may still have changed something.
     if (out.error) {
+      API().changed(out.tools);
       showAnswer(`<p>${esc(out.error)}</p>`, "error");
     } else {
       const line = oneLine(out.text) || "Done.";
-      if (out.undos.length || out.changed) { window.RPC_REFRESH_TICKETS?.(); window.dispatchEvent(new Event("rpc-sorin-changed")); }
+      API().changed(out.tools);
       showAnswer(`
         <p>${esc(line)}</p>
         <div class="orin-bar-actions">
