@@ -926,8 +926,9 @@ await test("endpoint: rewrite swaps in new wording using the open repair's facts
 await test("Sorin is told why a change is unavailable: hidden on this device, owner only, or switched off", async () => {
   const perms = { createInvoice: "everyone", editInvoice: "owner", bankTransaction: "off" };
   const hiddenHere = agent.preamble({ role: "owner", hidden: ["invoiceFigures"], deviceId: "d", perms }, { view: "invoices" });
-  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Invoice figures \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in owner mode: [^.]*Create invoices/);
-  assert.doesNotMatch(hiddenHere.match(/Switched off in Sorin settings[^.]*\./)?.[0] || "", /Create invoices/, "not blamed on Sorin's settings");
+  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Invoice figures \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in owner mode: [^.]*Edit existing invoices/);
+  assert.doesNotMatch(hiddenHere.match(/Switched off in Sorin settings[^.]*\./)?.[0] || "", /Edit existing invoices/, "not blamed on Sorin's settings");
+  assert.doesNotMatch(hiddenHere, /Create invoices/, "every device can create invoices");
   const staff = agent.preamble({ role: "employee", hidden: [], deviceId: "d", perms }, null);
   assert.match(staff, /Owner only — they need to tap Owner mode[^.]*Edit existing invoices/);
   assert.match(staff, /Switched off in Sorin settings \(gear → What Sorin can change\): [^.]*Record cash or bank deposits/);
@@ -1733,7 +1734,8 @@ await test("Prices tab: Sorin merges the sheet, disambiguates screen options, an
     const input = { billTo: { name: "Catalogue Invoice (test)" }, catalogItems };
     assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "Original Screen" }] }, owner)).content, /no single amount/);
     assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "screen" }] }, owner)).content, /no single amount/);
-    assert.match((await runTool("draft_invoice", input, staffCtx)).content, /Not permitted/);
+    // Every user can prepare invoices through Sorin (the owner's choice).
+    assert.ok(JSON.parse((await runTool("draft_invoice", input, staffCtx)).content).changeDraft, "staff can prepare an invoice too");
 
     const before = (await listInvoices()).length;
     script = [
@@ -1805,14 +1807,14 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
 
   // Guards: owner only, Accounting-style section hidden, permission off, tampering.
   assert.match((await draftOf({ repairIds: [ticket.id] }, { ...staffCtx, perms: { createInvoice: "owner" } })).content, /Not permitted/);
-  assert.match((await draftOf({ repairIds: [ticket.id] }, { ...ctx, hidden: ["invoiceFigures"] })).content, /Not permitted/);
+  assert.ok(JSON.parse((await draftOf({ repairIds: [ticket.id] }, { ...ctx, hidden: ["invoiceFigures"] })).content).changeDraft, "hiding invoice figures doesn't stop invoicing");
   assert.match((await draftOf({ repairIds: [ticket.id] }, { ...ctx, perms: { createInvoice: "off" } })).content, /Not permitted/);
   assert.ok(!toolsFor({ ...ctx, perms: { createInvoice: "off" } }).some((t) => t.name === "draft_invoice"));
   assert.equal((await save({ ...draft, payload: draft.payload.replace("8680009911", "8680009912").replace(ticket.id, "NOPE") })).payload.ok, false, "a changed payload doesn't verify");
   await config.saveOrinSettings({ permissions: { createInvoice: "off" } });
   assert.match((await save(draft)).payload.error, /not permitted/);
   await config.saveOrinSettings({ permissions: { createInvoice: "owner" } });
-  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).status, 403, "staff can't confirm");
+  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).payload.ok, false, "another device (and staff, while it's owner-only) can't confirm this draft");
 
   // Confirm: one invoice, linked to the repair, with the recorded payment; tapping again returns the same one.
   const first = await save(draft);
@@ -1854,9 +1856,9 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
 
   // Sorin is told how to use it, and can't send or edit invoices.
   assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_invoice/);
-  assert.match(agent.ORIN_SYSTEM_PROMPT, /can't edit, delete or WhatsApp invoices/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /can't delete or WhatsApp invoices/);
   const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
-  assert.ok(catalog.some((p) => p.key === "createInvoice" && p.group === "Invoices" && p.ownerOnly));
+  assert.ok(catalog.some((p) => p.key === "createInvoice" && p.group === "Invoices" && !p.ownerOnly && !p.section), "every user, on every device");
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
   await db.query("DELETE FROM tickets WHERE id = $1", [ticket.id]);
 });
@@ -1895,7 +1897,7 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
   assert.match((await draftOf({ invoice: inv.number }, { ...ctx, hidden: ["invoiceFigures"] })).content, /Not permitted/);
   assert.ok(!toolsFor({ ...ctx, perms: { emailInvoice: "off" } }).some((t) => t.name === "draft_invoice_email"));
   assert.equal((await save({ ...draft, payload: draft.payload.replace("mailfake@example.test", "attacker@example.test") })).payload.ok, false, "a changed address doesn't verify");
-  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).status, 403, "staff can't send");
+  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).payload.ok, false, "another device can't send this draft");
   await config.saveOrinSettings({ permissions: { emailInvoice: "off" } });
   assert.match((await save(draft)).payload.error, /not permitted/);
   await config.saveOrinSettings({ permissions: { emailInvoice: "owner" } });
@@ -1932,7 +1934,7 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
   for (const q of ["Email the invoice to Lorenzo", "send Marcus his invoice", "Can you email INV-000123 to the customer?", "resend the invoice"]) assert.ok(CHANGE_REQUEST.test(q), q);
   assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_invoice_email/);
   const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
-  assert.ok(catalog.some((p) => p.key === "emailInvoice" && p.group === "Invoices" && p.ownerOnly));
+  assert.ok(catalog.some((p) => p.key === "emailInvoice" && p.group === "Invoices"));
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'; DELETE FROM email_accounts;");
   delete process.env.EMAIL_DRY_RUN;
 });

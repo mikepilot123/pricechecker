@@ -298,7 +298,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, ...result });
     }
     if (action === "getInvoiceForChat") {
-      if (hidden.includes("invoiceFigures") || !may(settings.permissions, "createInvoice", role)) return res.status(403).json({ ok: false, error: "Invoice review is not permitted on this device." });
+      if (!may(settings.permissions, "createInvoice", role)) return res.status(403).json({ ok: false, error: "Invoice review is not permitted on this device." });
       const invoice = await getInvoiceById(String(body.id || ""));
       return res.status(200).json({ ok: true, invoice, canEmail: may(settings.permissions, "emailInvoice", role) });
     }
