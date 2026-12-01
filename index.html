@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap"
         media="print" onload="this.media='all';this.onload=null" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap" /></noscript>
-  <link rel="stylesheet" href="assets/style.css?v=sorin-dock-chats-1" />
+  <link rel="stylesheet" href="assets/style.css?v=expense-dropdowns-1" />
   <!-- Device permissions (assets/device-access.js): apply this browser's last
        known restrictions before first paint, so a restricted device never
        flashes the figures it isn't allowed to see. A signed-in browser with no
@@ -575,11 +575,20 @@
       </div>
 
       <div class="expense-period" id="expensePeriod">
-        <div id="expensePeriodType" class="filter-chips expense-period-type" role="tablist" aria-label="Show expenses by">
-          <button type="button" class="chip" role="tab" data-expense-period="day">Daily</button>
-          <button type="button" class="chip active" role="tab" aria-selected="true" data-expense-period="month">Monthly</button>
-          <button type="button" class="chip" role="tab" data-expense-period="quarter">Quarterly</button>
-          <button type="button" class="chip" role="tab" data-expense-period="all">All time</button>
+        <div class="expense-filters">
+          <span class="select-wrap">
+            <select id="expensePeriodType" class="text-input select-input" aria-label="Show expenses by">
+              <option value="day">Daily</option>
+              <option value="month" selected>Monthly</option>
+              <option value="quarter">Quarterly</option>
+              <option value="all">All time</option>
+            </select>
+          </span>
+          <span class="select-wrap">
+            <select id="expenseCategorySelect" class="text-input select-input" aria-label="Filter expenses by category">
+              <option value="all">All categories</option>
+            </select>
+          </span>
         </div>
         <div class="expense-period-nav" id="expensePeriodNav">
           <button type="button" class="ghost-btn expense-period-step" id="expensePeriodPrev" aria-label="Previous period">‹</button>
@@ -587,8 +596,6 @@
           <button type="button" class="ghost-btn expense-period-step" id="expensePeriodNext" aria-label="Next period">›</button>
         </div>
       </div>
-
-      <div id="expenseCategoryChips" class="filter-chips expense-category-chips" role="tablist" aria-label="Filter by category"></div>
 
       <div class="leads-heading-row expenses-heading-row">
         <div>
@@ -2984,7 +2991,7 @@
   <script defer src="assets/invoice.js?v=sorin-review-3"></script>
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
-  <script defer src="assets/dashboard.js?v=expense-period-1"></script>
+  <script defer src="assets/dashboard.js?v=expense-dropdowns-1"></script>
   <script defer src="assets/appointments.js?v=less-compute-1"></script>
   <script defer src="assets/leads.js?v=device-search-1"></script>
   <script defer src="assets/parts-checker.js?v=parts-checker-12"></script>

@@ -2914,7 +2914,6 @@ select.rem-assignee-filter { flex: none; width: auto; min-width: 140px; }
 }
 .expenses-workspace { margin-top: 14px; }
 .expenses-topbar { grid-template-columns: minmax(240px, 1fr) auto; }
-.expense-category-chips { margin-top: 4px; }
 .expenses-heading-row { align-items: center; }
 .expense-breakdown {
   display: flex;
@@ -9748,6 +9747,7 @@ body.orin-vm-open { overflow: hidden; }
 .orin-perms { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--bg-soft); }
 .orin-perms h4 { margin: 0; font-size: 1rem; }
 .expense-period { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 8px 0 4px; }
+.expense-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .expense-period-nav { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 340px; }
 .expense-period-nav[hidden] { display: none; }
 .expense-period-nav .select-wrap { flex: 1; min-width: 0; }

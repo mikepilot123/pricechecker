@@ -798,11 +798,11 @@
     $("expenseSuggested")?.addEventListener("click", handleSuggestedClick);
     window.addEventListener("rpc-owner-mode-change", loadSupplierSuggestions);
     $("expenseReclaimList")?.addEventListener("click", handleExpenseListClick);
-    $("expenseCategoryChips")?.addEventListener("click", handleExpenseChipClick);
-    $("expensePeriodType")?.addEventListener("click", (e) => {
-      const chip = e.target.closest("[data-expense-period]");
-      if (chip) setExpensePeriod(chip.dataset.expensePeriod);
+    $("expenseCategorySelect")?.addEventListener("change", (event) => {
+      expenseCategoryFilter = event.target.value;
+      renderExpenses();
     });
+    $("expensePeriodType")?.addEventListener("change", (event) => setExpensePeriod(event.target.value));
     $("expensePeriodSelect")?.addEventListener("change", (e) => setExpensePeriod(expensePeriodType, e.target.value));
     $("expensePeriodPrev")?.addEventListener("click", () => setExpensePeriod(expensePeriodType, stepPeriod(expensePeriodType, expensePeriodKey, -1)));
     $("expensePeriodNext")?.addEventListener("click", () => setExpensePeriod(expensePeriodType, stepPeriod(expensePeriodType, expensePeriodKey, 1)));
@@ -1049,13 +1049,6 @@
     $("reminderDueDisplay")?.focus();
   }
 
-  function handleExpenseChipClick(event) {
-    const chip = event.target.closest("[data-expense-category]");
-    if (!chip) return;
-    expenseCategoryFilter = chip.dataset.expenseCategory;
-    renderExpenses();
-  }
-
   function readExpenses() {
     return EXPENSES;
   }
@@ -1111,11 +1104,8 @@
   }
   // The choices in the picker: every period that has expenses, plus the current one, newest first.
   function renderExpensePeriodControls(expenses) {
-    document.querySelectorAll("[data-expense-period]").forEach((b) => {
-      const on = b.dataset.expensePeriod === expensePeriodType;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-selected", on ? "true" : "false");
-    });
+    const periodType = $("expensePeriodType");
+    if (periodType) periodType.value = expensePeriodType;
     const nav = $("expensePeriodNav");
     const select = $("expensePeriodSelect");
     if (!nav || !select) return;
@@ -1144,15 +1134,13 @@
     return totals;
   }
 
-  function renderExpenseChips(totals) {
-    const box = $("expenseCategoryChips");
-    if (!box) return;
-    // The chosen category stays visible even if this period has none of it, so it can be switched off.
-    const used = EXPENSE_CATEGORIES.filter((c) => totals[c] || c === expenseCategoryFilter);
-    const chips = [{ key: "all", label: "All" }].concat(used.map((c) => ({ key: c, label: c })));
-    box.innerHTML = chips.map((c) =>
-      `<button type="button" class="chip${expenseCategoryFilter === c.key ? " active" : ""}" role="tab" aria-selected="${expenseCategoryFilter === c.key ? "true" : "false"}" data-expense-category="${esc(c.key)}">${esc(c.label)}</button>`
-    ).join("");
+  function renderExpenseCategories(totals) {
+    const select = $("expenseCategorySelect");
+    if (!select) return;
+    const used = EXPENSE_CATEGORIES.filter((category) => totals[category] || category === expenseCategoryFilter);
+    select.innerHTML = '<option value="all">All categories</option>' +
+      used.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("");
+    select.value = expenseCategoryFilter;
   }
 
   function renderExpenseBreakdown(totals) {
@@ -1238,7 +1226,7 @@
     renderExpensePeriodControls(expenses);
 
     const totals = categoryTotals(monthExpenses);
-    renderExpenseChips(totals);
+    renderExpenseCategories(totals);
     renderExpenseBreakdown(totals);
     renderReclaimStrip(expenses);
     renderReclaimFromOptions();
