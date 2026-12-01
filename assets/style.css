@@ -10080,3 +10080,7 @@ body.orin-vm-open { overflow: hidden; }
 .cc-running strong { font: 600 1.4rem/1 var(--font-display); font-variant-numeric: tabular-nums; }
 .cc-remove { margin-right: auto; color: var(--danger); }
 @media (max-width: 459.98px) { .cc-pieces { grid-template-columns: 1fr; } }
+.orin-bar-mic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 50%; background: var(--card); color: var(--text-dim); cursor: pointer; }
+.orin-bar-mic[hidden] { display: none; }
+.orin-bar-mic .icon { width: 18px; height: 18px; }
+.orin-bar-mic.is-on { color: #dc2626; border-color: #dc2626; background: #fdecec; }
