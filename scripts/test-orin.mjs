@@ -1003,7 +1003,7 @@ await test("endpoint: @-mentioned customers and repairs reach Sorin as context",
   const phone = await addTicket({ customerName: "Rivalto Mentiontest", phone: "868-555-0199", device: "iPhone 12" });
   const search = async (query) => (await call(orinApi, { action: "mentionSearch", query }, staffCredential)).payload;
   const byName = await search("rivalto ment");
-  assert.deepEqual(byName.customers, [{ type: "customer", name: "Rivalto Mentiontest", phone: "868-555-0199", repairs: 2, lastDevice: "iPhone 12" }]);
+  assert.deepEqual(byName.customers, [{ type: "customer", name: "Rivalto Mentiontest", phone: "868-555-0199", repairs: 2, invoices: 0, lastDevice: "iPhone 12" }]);
   assert.deepEqual(byName.repairs.map((r) => r.id).sort(), [watch.id, phone.id].sort());
   assert.equal((await search("5550199")).customers[0].repairs, 2, "found by phone digits");
   const byId = await search("#" + watch.id);
@@ -1028,6 +1028,41 @@ await test("endpoint: @-mentioned customers and repairs reach Sorin as context",
   await call(orinApi, { action: "ask", question: "what's waiting on parts", page: { view: "intake" } }, staffCredential);
   assert.doesNotMatch(lastUserText(), /@-mentioned/);
   await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[watch.id, phone.id]]); // later tests count repairs
+});
+
+await test("endpoint: @ finds clients on invoices and invoices themselves, and Sorin gets them as context", async () => {
+  const { createInvoice } = await import("../lib/invoices.js");
+  const { addTicket } = await import("../lib/tickets.js");
+  // Kobe was only ever invoiced; Rivalto has a repair and an invoice.
+  const kobe = await createInvoice({ billTo: { name: "Kobe Invoiceonly", phone: "868 555 0177", email: "kobe@example.test" }, items: [{ description: "iPhone 11", detail: "Charging port", qty: 1, rate: 300 }], paymentMade: 100 });
+  const repair = await addTicket({ customerName: "Rivalto Bothkinds", phone: "868 555 0166", device: "iPad 9" });
+  const both = await createInvoice({ billTo: { name: "Rivalto Bothkinds", phone: "8685550166" }, items: [{ description: "iPad 9", detail: "Screen", qty: 1, rate: 800 }] });
+  const search = async (query) => (await call(orinApi, { action: "mentionSearch", query }, staffCredential)).payload;
+
+  const k = await search("kobe invoice");
+  assert.deepEqual(k.customers, [{ type: "customer", name: "Kobe Invoiceonly", phone: "868 555 0177", repairs: 0, invoices: 1, lastDevice: "iPhone 11" }], "a client with only invoices");
+  assert.deepEqual(k.invoices, [{ type: "invoice", number: kobe.number, customer: "Kobe Invoiceonly", date: kobe.invoiceDate, total: 300, balanceDue: 200 }]);
+  assert.equal(k.repairs.length, 0);
+  assert.equal((await search("5550177")).customers[0].name, "Kobe Invoiceonly", "found by the phone on the invoice");
+  assert.equal((await search(kobe.number)).invoices[0].number, kobe.number, "found by invoice number");
+  const r = await search("rivalto both");
+  assert.equal(r.customers.length, 1, "one customer, not one per record");
+  assert.equal(r.customers[0].repairs, 1);
+  assert.equal(r.customers[0].invoices, 1);
+
+  const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
+  script = [{ text: "Noted." }];
+  await call(orinApi, { action: "ask", question: `How much does @Kobe Invoiceonly owe on @${kobe.number}?`, page: { view: "invoices", mentions: [
+    { type: "customer", name: "Kobe Invoiceonly", phone: "868 555 0177" }, { type: "invoice", number: kobe.number },
+  ] } }, staffCredential);
+  const sent = lastUserText();
+  assert.match(sent, new RegExp(`customer Kobe Invoiceonly \\(868 555 0177\\): no repairs on record; 1 invoice — ${kobe.number} dated [0-9-]+, total TT\\$300, balance due TT\\$200`));
+  assert.match(sent, new RegExp(`invoice ${kobe.number}; Kobe Invoiceonly \\(868 555 0177\\) kobe@example.test; dated [0-9-]+; lines: iPhone 11 — Charging port TT\\$300; total TT\\$300, paid TT\\$100, balance due TT\\$200`));
+  script = [{ text: "Nothing." }];
+  await call(orinApi, { action: "ask", question: "what about @INV-999999", page: { view: "invoices", mentions: [{ type: "invoice", number: "INV-999999" }] } }, staffCredential);
+  assert.match(lastUserText(), /invoice INV-999999: not found/);
+  await db.query("DELETE FROM custom_invoices WHERE id = ANY($1)", [[kobe.id, both.id]]);
+  await db.query("DELETE FROM tickets WHERE id = $1", [repair.id]);
 });
 
 await test("endpoint: owner can switch Sorin off; it stays off for everyone until switched on", async () => {
