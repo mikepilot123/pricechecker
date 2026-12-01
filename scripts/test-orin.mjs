@@ -937,6 +937,21 @@ await test("Sorin is told why a change is unavailable: hidden on this device, ow
   assert.doesNotMatch(owner, /Unavailable on this device|Owner only/);
 });
 
+await test("invoice figures don't matter: staff on a device that hides them can create an invoice through Sorin", async () => {
+  const { confirmMoneyChange } = await import("../lib/orin/change-tools.js");
+  const { listInvoices } = await import("../lib/invoices.js");
+  const hiddenStaff = { ...staffCtx, hidden: ["invoiceFigures", "dashboard", "targets", "accounting", "partsOrders"], canSeeMoney: false, changeIntent: true };
+  assert.ok(toolsFor(hiddenStaff).some((t) => t.name === "draft_invoice"), "offered to Sorin");
+  assert.doesNotMatch(agent.preamble(hiddenStaff, null), /Create invoices/, "not described as unavailable");
+  const out = JSON.parse((await runTool("draft_invoice", { billTo: { name: "Hidden Figures Client (test)" }, items: [{ description: "iPhone 11 charging port", rate: 300 }] }, hiddenStaff)).content);
+  assert.ok(out.changeDraft, JSON.stringify(out));
+  const before = (await listInvoices()).length;
+  const made = await confirmMoneyChange({ payload: out.changeDraft.payload, signature: out.changeDraft.signature }, hiddenStaff);
+  assert.ok(made.number, "created");
+  assert.equal((await listInvoices()).length, before + 1);
+  assert.equal(made.canEmail, false, "emailing still follows its own rules on this device");
+});
+
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
   const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
   script = [{ text: "Two repairs are waiting for parts." }];
