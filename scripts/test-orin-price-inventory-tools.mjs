@@ -1,0 +1,154 @@
+// Sorin's Prices and Inventory edits (lib/orin/change-tools.js) against PGlite,
+// a fake published price sheet and a fake inventory sheet — no network.
+import { registerHooks } from "node:module";
+import { readFileSync, readdirSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import assert from "node:assert/strict";
+
+const standin = new URL("./testing/neon-pglite.mjs", import.meta.url).href;
+registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(specifier === "@neondatabase/serverless" ? standin : specifier, context);
+} });
+process.env.DATABASE_URL = "pglite://memory";
+process.env.INTAKE_PIN = "1234";
+process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL = "test@example.iam.gserviceaccount.com";
+process.env.GOOGLE_PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs8", format: "pem" });
+
+const { db } = await import("./testing/neon-pglite.mjs");
+const { ensureSchema } = await import("../lib/db.js");
+const migrations = new URL("../migrations/", import.meta.url);
+const files = readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort();
+await db.exec(readFileSync(new URL(files[0], migrations), "utf8"));
+await ensureSchema();
+for (const file of files.slice(1)) await db.exec(readFileSync(new URL(file, migrations), "utf8"));
+
+// SCREENS has a quality column, BATTERIES doesn't.
+const sheet = [
+  ["SCREENS"],
+  ["Device", "Quality", "Quantity"],
+  ["iPhone 13", "Soft", "2"],
+  ["iPhone 13", "Hard", "1"],
+  [""],
+  ["BATTERIES"],
+  ["Device", "Quantity"],
+  ["iPhone 12", "3"],
+];
+globalThis.fetch = async (url, init = {}) => {
+  const href = String(url);
+  const json = (data) => new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
+  if (href.includes("/export?format=csv")) return new Response(sheet.map((row) => row.join(",")).join("\n"));
+  if (href.includes("docs.google.com") && href.includes("/pub")) {
+    const gid = new URL(href).searchParams.get("gid");
+    if (gid !== "0") return new Response("Model,Screen\nTest other device,100\n");
+    return new Response(["Model,Incell Screen,OLED Screen,Battery", "iPhone 13,700,950,450", "iPhone 13 Pro,800,1100,500"].join("\n"));
+  }
+  if (href.startsWith("https://oauth2.googleapis.com/token")) return json({ access_token: "token", expires_in: 3600 });
+  if (href.includes("?fields=sheets.properties")) return json({ sheets: [{ properties: { sheetId: 85811363, title: "Inventory" } }] });
+  if (href.endsWith("/values:batchUpdate")) {
+    for (const entry of JSON.parse(init.body).data) {
+      const [, col, row] = entry.range.match(/!([A-Z]+)(\d+)$/);
+      sheet[Number(row) - 1][col.charCodeAt(0) - 65] = String(entry.values[0][0]);
+    }
+    return json({});
+  }
+  if (href.endsWith(":batchUpdate")) {
+    const request = JSON.parse(init.body).requests[0];
+    sheet.splice(request.insertDimension.range.startIndex, 0, ["", "", ""]);
+    return json({});
+  }
+  if (/sheets\.googleapis\.com\/v4\/spreadsheets\/[^/]+\/values\//.test(href) && (init.method || "GET") === "PUT") {
+    const [, col, row] = decodeURIComponent(href).match(/!([A-Z]+)(\d+)/);
+    sheet[Number(row) - 1][col.charCodeAt(0) - 65] = String(JSON.parse(init.body).values[0][0]);
+    return json({});
+  }
+  throw new Error("Unexpected fetch: " + (init.method || "GET") + " " + href);
+};
+
+const { runTool, toolsFor } = await import("../lib/orin/tools.js");
+const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
+const { listShopPrices } = await import("../lib/prices.js");
+const { listInventory } = await import("../lib/inventory.js");
+
+const owner = { role: "owner", hidden: [], changeIntent: true };
+const staff = { role: "employee", hidden: [], changeIntent: true };
+const ok = async (name, input, ctx = owner) => {
+  const result = await runTool(name, input, ctx);
+  assert.equal(result.isError, false, result.content);
+  return JSON.parse(result.content);
+};
+const fails = async (name, input, ctx, pattern) => {
+  const result = await runTool(name, input, ctx);
+  assert.equal(result.isError, true, result.content);
+  const { error = "", issues = [] } = JSON.parse(result.content);
+  assert.match([error, ...issues].join(" "), pattern);
+};
+const price = async (model, type) => (await listShopPrices()).find((m) => m.name === model)?.prices.find((p) => p.type === type)?.value;
+const stock = async (item, quality = "") => (await listInventory()).items.find((i) => i.item === item && i.quality === quality)?.quantity;
+
+let passed = 0;
+async function test(name, fn) { await fn(); passed++; console.log("  ok  " + name); }
+
+await test("price edits are owner-only by default and inventory edits are open to staff", async () => {
+  const names = (ctx) => toolsFor(ctx).map((t) => t.name);
+  for (const name of ["update_price", "create_price", "update_inventory", "create_inventory_item"]) assert.ok(names(owner).includes(name), name);
+  assert.ok(!names(staff).includes("update_price"));
+  assert.ok(!names(staff).includes("create_price"));
+  assert.ok(names(staff).includes("update_inventory"));
+  await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "500" }, staff, /Not permitted/);
+  await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "500" }, { ...owner, perms: { editPrices: "off" } }, /Not permitted/);
+  await fails("update_inventory", { item: "iPhone 12", change: 1 }, { ...staff, perms: { updateInventory: "owner" } }, /Not permitted/);
+  await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "500" }, { ...owner, changeIntent: false }, /Ask explicitly/);
+  assert.equal(await price("iPhone 13", "Battery"), "450");
+  for (const said of ["Change the iPhone 13 battery price to 500", "reduce the iPhone 12 battery stock by 1", "increase screens by 2", "restock the 13 soft screens"]) assert.ok(CHANGE_REQUEST.test(said), said);
+});
+
+await test("update_price changes a listed price and reports old → new", async () => {
+  const out = await ok("update_price", { model: "iphone 13", repairType: "oled screen", price: "990" });
+  assert.deepEqual(out, { model: "iPhone 13", repairType: "OLED Screen", previous: "950", price: "990", currency: "TTD", updated: true });
+  assert.equal(await price("iPhone 13", "OLED Screen"), "990");
+  assert.equal(await price("iPhone 13", "Incell Screen"), "700");
+  assert.equal((await ok("update_price", { model: "iPhone 13", repairType: "OLED Screen", price: "990" })).unchanged, true);
+  await fails("update_price", { model: "iPhone 13", repairType: "Back glass", price: "300" }, owner, /no "Back glass" price\. Its options: Incell Screen, OLED Screen, Battery\. Use create_price/);
+  await fails("update_price", { model: "iPhone 99", repairType: "Battery", price: "300" }, owner, /no "iPhone 99" on the Prices tab/);
+  await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "cheap" }, owner, /Invalid input/);
+});
+
+await test("create_price adds an option or a new model, and won't overwrite an existing price", async () => {
+  const option = await ok("create_price", { model: "iPhone 13 Pro", repairType: "Back Glass", price: "650" });
+  assert.equal(option.newModel, false);
+  assert.equal(await price("iPhone 13 Pro", "Back Glass"), "650");
+  const model = await ok("create_price", { model: "iPhone 17", repairType: "Battery", price: "900", brand: "iPhone" });
+  assert.equal(model.newModel, true);
+  const added = (await listShopPrices()).find((m) => m.name === "iPhone 17");
+  assert.equal(added.brand, "iPhone");
+  assert.deepEqual(added.prices.map((p) => [p.type, p.value]), [["Battery", "900"]]);
+  await fails("create_price", { model: "iPhone 13", repairType: "battery", price: "1" }, owner, /already has a Battery price \(450\)\. Use update_price/);
+  assert.equal(await price("iPhone 13", "Battery"), "450");
+});
+
+await test("update_inventory adds, takes away or sets stock for one exact item", async () => {
+  const out = await ok("update_inventory", { section: "screens", item: "iphone 13", quality: "soft", change: 3 }, staff);
+  assert.deepEqual(out, { section: "SCREENS", item: "iPhone 13", quality: "Soft", previous: 2, quantity: 5, updated: true });
+  assert.equal(await stock("iPhone 13", "Soft"), 5);
+  assert.equal(await stock("iPhone 13", "Hard"), 1);
+  assert.equal((await ok("update_inventory", { item: "iPhone 12", quantity: 7 }, staff)).quantity, 7);
+  assert.equal(await stock("iPhone 12"), 7);
+  assert.equal((await ok("update_inventory", { item: "iPhone 12", change: -2 }, staff)).quantity, 5);
+  await fails("update_inventory", { item: "iPhone 13", change: 1 }, staff, /More than one item matches/);
+  await fails("update_inventory", { item: "iPhone 12", change: -9 }, staff, /Only 5 iPhone 12 in stock/);
+  await fails("update_inventory", { item: "Galaxy S24", change: 1 }, staff, /no "Galaxy S24" in Inventory/);
+  await fails("update_inventory", { item: "iPhone 12", change: 1, quantity: 4 }, staff, /Invalid input/);
+  await fails("update_inventory", { item: "iPhone 12" }, staff, /Invalid input/);
+  assert.equal(await stock("iPhone 12"), 5);
+});
+
+await test("create_inventory_item adds to an existing section only", async () => {
+  const out = await ok("create_inventory_item", { section: "batteries", item: "iPhone 14", quantity: 4 }, staff);
+  assert.deepEqual(out, { added: true, section: "BATTERIES", item: "iPhone 14", quantity: 4 });
+  assert.equal(await stock("iPhone 14"), 4);
+  await fails("create_inventory_item", { section: "CAMERAS", item: "iPhone 14", quantity: 1 }, staff, /no "CAMERAS" section/);
+  await fails("create_inventory_item", { section: "BATTERIES", item: "iPhone 14", quantity: 1 }, staff, /already exists/);
+});
+
+console.log(`\n${passed} Sorin price & inventory tests passed`);
