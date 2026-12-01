@@ -596,5 +596,153 @@
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 
+  // ===================================================================================
+  // Hold to dictate (like Wispr Flow): hold ⌘ (Ctrl elsewhere) on its own, speak, let go.
+  // The words go into the box you're in; with none focused, into the command bar.
+  // The browser's own speech recognition does the listening, as in the chat's mic.
+  // ===================================================================================
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  const HOLD_KEY = isMac ? "Meta" : "Control";
+  const HOLD_MS = 350;
+  const holdEnabled = () => { try { return localStorage.getItem("rpc_hold_dictate") !== "0"; } catch (_) { return true; } };
+  const hold = { timer: null, down: false, session: null };
+  const speechLang = () => ((navigator.language || "").toLowerCase().startsWith("en") ? navigator.language : "en-US");
+
+  // A box words can be typed into.
+  function typable(el) {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.isContentEditable) return true;
+    if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
+    if (el instanceof HTMLInputElement) return TEXT_INPUT_TYPES.has((el.getAttribute("type") || "").toLowerCase()) && !el.readOnly && !el.disabled;
+    return false;
+  }
+
+  function ensurePill() {
+    let el = $("orinHoldPill");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "orinHoldPill";
+    el.className = "orin-hold-pill";
+    el.hidden = true;
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    document.body.appendChild(el);
+    return el;
+  }
+  function pill(html, tone) {
+    const el = ensurePill();
+    el.className = "orin-hold-pill" + (tone ? " is-" + tone : "");
+    el.innerHTML = html;
+    el.hidden = false;
+  }
+  const hidePill = () => { const el = $("orinHoldPill"); if (el) el.hidden = true; };
+
+  function insertAt(target, text) {
+    const el = target.el;
+    el.focus({ preventScroll: true });
+    if (target.range) {
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(target.range);
+    } else if (el.setSelectionRange) {
+      try { el.setSelectionRange(target.start, target.end); } catch (_) { /* some input types */ }
+    }
+    // A space between what was there and what was said.
+    const value = el.isContentEditable ? "" : el.value || "";
+    const before = target.range ? "" : value.slice(0, target.start);
+    const lead = before && !/\s$/.test(before) ? " " : "";
+    const full = lead + text;
+    let done = false;
+    try { done = document.execCommand("insertText", false, full); } catch (_) { done = false; }
+    if (!done && !target.range) {
+      el.setRangeText(full, target.start, target.end, "end");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+
+  function startHold() {
+    hold.timer = null;
+    if (!hold.down || hold.session || !available() || !holdEnabled() || !Recognition || API().voiceBusy()) return;
+    let target = null;
+    let active = document.activeElement;
+    if (!typable(active) || active.closest("#orinHoldPill")) {
+      // Nothing to type into: use the command bar.
+      openBar();
+      active = $("orinBarInput");
+    }
+    if (active.isContentEditable) {
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount && active.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : (() => { const r = document.createRange(); r.selectNodeContents(active); r.collapse(false); return r; })();
+      target = { el: active, range };
+    } else {
+      target = { el: active, start: active.selectionStart ?? active.value.length, end: active.selectionEnd ?? active.value.length };
+    }
+    const rec = new Recognition();
+    const session = { rec, target, heard: "", failed: "", released: false };
+    hold.session = session;
+    rec.lang = speechLang();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e) => {
+      session.heard = Array.from(e.results).map((r) => r[0].transcript.trim()).filter(Boolean).join(" ");
+      if (!session.released) pill(`<span class="orin-hold-dot"></span><span>${esc(session.heard || "Listening…")}</span>`);
+    };
+    rec.onerror = (e) => { session.failed = e.error || "error"; };
+    rec.onend = () => {
+      if (hold.session !== session) return;
+      hold.session = null;
+      if (session.cancelled) { hidePill(); return; }
+      if (session.heard) {
+        insertAt(target, session.heard);
+        hidePill();
+      } else if (session.failed && !["no-speech", "aborted"].includes(session.failed)) {
+        pill(esc(API().voiceError(session.failed)), "error");
+        setTimeout(hidePill, 4000);
+      } else {
+        pill("Didn't catch that — hold " + (isMac ? "⌘" : "Ctrl") + " and try again.");
+        setTimeout(hidePill, 1800);
+      }
+    };
+    try {
+      rec.start();
+      pill(`<span class="orin-hold-dot"></span><span>Listening… let go of ${isMac ? "⌘" : "Ctrl"} to finish</span>`);
+    } catch (_) {
+      hold.session = null;
+      hidePill();
+    }
+  }
+
+  function endHold(discard) {
+    clearTimeout(hold.timer);
+    hold.timer = null;
+    hold.down = false;
+    const session = hold.session;
+    if (!session) return;
+    session.released = true;
+    if (discard) session.cancelled = true;
+    pill(discard ? "Cancelled" : "Finishing…");
+    try { discard ? session.rec.abort() : session.rec.stop(); } catch (_) { hold.session = null; hidePill(); }
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === HOLD_KEY) {
+      if (e.repeat || hold.down) return;
+      // Only when the key is pressed on its own: anything else with it is a shortcut.
+      if (e.shiftKey || e.altKey || (isMac ? e.ctrlKey : e.metaKey)) return;
+      hold.down = true;
+      clearTimeout(hold.timer);
+      hold.timer = setTimeout(startHold, HOLD_MS);
+    } else if (hold.down) {
+      // ⌘+C, ⌘+K and so on: not a dictation hold.
+      if (hold.session) endHold(true);
+      else { clearTimeout(hold.timer); hold.timer = null; hold.down = false; }
+    }
+  }, true);
+  document.addEventListener("keyup", (e) => { if (e.key === HOLD_KEY && hold.down) endHold(false); }, true);
+  // Clicking with the key held (a ⌘-click) or switching away isn't dictation either.
+  document.addEventListener("pointerdown", () => { if (hold.down) { if (hold.session) endHold(true); else { clearTimeout(hold.timer); hold.timer = null; hold.down = false; } } }, true);
+  window.addEventListener("blur", () => { if (hold.down) { if (hold.session) endHold(true); else { clearTimeout(hold.timer); hold.timer = null; hold.down = false; } } });
+
   window.RPC_ORIN_BAR = { open: openBar, close: closeBar };
 })();
