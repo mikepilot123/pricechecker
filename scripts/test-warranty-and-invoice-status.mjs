@@ -163,8 +163,22 @@ async function repairWithInvoice(name, phone) {
   return { ticket, invoice };
 }
 
+// A repair checked in a while ago (not the one being logged right now).
+const checkedInEarlier = (id) => db.query("UPDATE tickets SET created_at = now() - interval '2 hours' WHERE id = $1", [id]);
+
+await test("a repair just checked in stays at Received when its invoice is saved in the editor", async () => {
+  const { ticket, invoice } = await repairWithInvoice("New Check-in Client (fake)", "8680000024");
+  const res = await ok(invoiceApi, {
+    action: "update", id: invoice.id, fromEditor: true,
+    invoice: { items: [{ description: "iPhone 12 screen", detail: "", qty: 1, rate: 650 }], notes: "Logged today" },
+  });
+  assert.deepEqual(res.repairsMoved, []);
+  assert.equal((await ticketById(ticket.id)).status, "Received");
+});
+
 await test("updating the invoice in the editor moves its Received repair to Part to be Ordered", async () => {
   const { ticket, invoice } = await repairWithInvoice("Confirmed Client (fake)", "8680000020");
+  await checkedInEarlier(ticket.id);
   const res = await ok(invoiceApi, {
     action: "update", id: invoice.id, fromEditor: true,
     invoice: { items: [{ description: "iPhone 12 screen — confirmed (OLED)", detail: "", qty: 1, rate: 700 }] },
@@ -191,6 +205,7 @@ await test("repair → invoice syncs (not the editor) never move the status", as
 
 await test("only repairs at Received move — later statuses are left as they are", async () => {
   const { ticket, invoice } = await repairWithInvoice("Diagnosing Client (fake)", "8680000023");
+  await checkedInEarlier(ticket.id);
   await repairs({ action: "update", id: ticket.id, status: "Diagnosing" });
   const res = await ok(invoiceApi, { action: "update", id: invoice.id, fromEditor: true, invoice: { notes: "Client confirmed by phone" } });
   assert.deepEqual(res.repairsMoved, []);

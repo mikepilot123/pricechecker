@@ -334,14 +334,19 @@ function invoiceContentChanged(before, after) {
 // Repairs at Received when their invoice is updated go to Part to be
 // Ordered (the client confirmed). Returns [{ id, device, from, to }]. A repair
 // that can't be moved is skipped rather than failing the invoice save.
+//
+// Not a repair that was only just checked in: saving its invoice is part of
+// logging it (Log device → Invoice → Save), so a new repair starts at Received.
 const CONFIRMED_FROM = "Received";
 const CONFIRMED_TO = "Part to be Ordered";
-async function moveConfirmedRepairs(invoice) {
+export const JUST_CHECKED_IN_MS = 60 * 60 * 1000;
+async function moveConfirmedRepairs(invoice, now = Date.now()) {
   const moved = [];
   for (const id of invoice.ticketIds || []) {
     try {
       const ticket = await getTicketById(id);
       if (!ticket || ticket.status !== CONFIRMED_FROM) continue;
+      if (ticket.created && now - Date.parse(ticket.created) < JUST_CHECKED_IN_MS) continue;
       await updateTicket({ id, status: CONFIRMED_TO });
       moved.push({ id, device: ticket.device, from: CONFIRMED_FROM, to: CONFIRMED_TO });
     } catch (err) {
