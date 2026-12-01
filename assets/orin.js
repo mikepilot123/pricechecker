@@ -189,7 +189,7 @@
           <form class="orin-composer" id="orinForm" autocomplete="off">
             <div class="orin-context" id="orinContext" hidden></div>
             <div class="orin-mentions" id="orinMentions" hidden></div>
-            <div class="orin-mention-menu" id="orinMentionMenu" role="listbox" aria-label="Customers and repairs" hidden></div>
+            <div class="orin-mention-menu" id="orinMentionMenu" role="listbox" aria-label="Customers, repairs and invoices" hidden></div>
             <div class="orin-input-row">
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — type @ to mention someone" aria-autocomplete="list" aria-controls="orinMentionMenu"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
@@ -400,9 +400,10 @@
     if (label) $("orinClearContext").onclick = () => { pageContext = null; renderContext(); };
   }
 
-  // ---- @-mentions: point Sorin at a customer or repair ---------------------------
-  // Typing "@" (at the start or after a space) searches customers and repairs;
-  // picking one puts "@Name" / "@#ID" in the text and a chip above the box.
+  // ---- @-mentions: point Sorin at a customer, repair or invoice -------------------
+  // Typing "@" (at the start or after a space) searches customers (from repairs
+  // and invoices), repairs and invoices; picking one puts "@Name" / "@#ID" /
+  // "@INV-000123" in the text and a chip above the box.
   // The chips go with the next question (page.mentions) and the server hands
   // Sorin those records, so it knows exactly who or what is meant.
   let mentions = [];
@@ -413,7 +414,11 @@
   // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
   let askedHistory = [];
   let recallIndex = 0;
-  const mentionLabel = (m) => (m.type === "repair" ? "#" + m.id : m.name || m.phone);
+  const mentionLabel = (m) => (m.type === "repair" ? "#" + m.id : m.type === "invoice" ? m.number : m.name || m.phone);
+  const MENTION_ICONS = { customer: "i-user", repair: "i-device", invoice: "i-invoice" };
+  const MENTION_HEADS = { customer: "Customers", repair: "Repairs", invoice: "Invoices" };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const tt = (n) => "TT$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   function mentionQuery() {
     const el = $("orinInput");
     if (el.selectionStart !== el.selectionEnd) return null;
@@ -438,7 +443,7 @@
       let data;
       try { data = await post({ action: "mentionSearch", query: q.query.trim() }); } catch (_) { return; }
       if (seq !== mentionSeq) return; // something newer was typed
-      mentionResults = [...(data.customers || []), ...(data.repairs || [])];
+      mentionResults = [...(data.customers || []), ...(data.repairs || []), ...(data.invoices || [])];
       mentionActive = 0;
       renderMentionMenu(q.query.trim());
     }, 150);
@@ -446,20 +451,24 @@
   function renderMentionMenu(query) {
     const menu = $("orinMentionMenu");
     if (!mentionResults.length) {
-      menu.innerHTML = `<p class="orin-mention-empty">${query ? `No customer or repair matches “${esc(query)}”.` : "No repairs yet."}</p>`;
+      menu.innerHTML = `<p class="orin-mention-empty">${query ? `No customer, repair or invoice matches “${esc(query)}”.` : "No repairs or invoices yet."}</p>`;
       menu.hidden = false;
       return;
     }
     let lastType = "";
     menu.innerHTML = mentionResults.map((m, i) => {
-      const head = m.type !== lastType ? `<p class="orin-mention-head">${m.type === "customer" ? "Customers" : "Repairs"}</p>` : "";
+      const head = m.type !== lastType ? `<p class="orin-mention-head">${MENTION_HEADS[m.type] || ""}</p>` : "";
       lastType = m.type;
-      const title = m.type === "customer" ? esc(m.name || m.phone) : `#${esc(m.id)} · ${esc(m.customer || "No name")}`;
+      const title = m.type === "customer" ? esc(m.name || m.phone)
+        : m.type === "invoice" ? `${esc(m.number)} · ${esc(m.customer || "No name")}`
+        : `#${esc(m.id)} · ${esc(m.customer || "No name")}`;
       const sub = m.type === "customer"
-        ? [m.phone, `${m.repairs} repair${m.repairs === 1 ? "" : "s"}`, m.lastDevice].filter(Boolean).map(esc).join(" · ")
-        : [m.device, m.status].filter(Boolean).map(esc).join(" · ");
+        ? [m.phone, m.repairs ? plural(m.repairs, "repair") : "", m.invoices ? plural(m.invoices, "invoice") : "", m.lastDevice].filter(Boolean).map(esc).join(" · ")
+        : m.type === "invoice"
+          ? [m.date, tt(m.total), m.balanceDue > 0.004 ? `${tt(m.balanceDue)} due` : "Paid"].filter(Boolean).map(esc).join(" · ")
+          : [m.device, m.status].filter(Boolean).map(esc).join(" · ");
       return `${head}<button type="button" class="orin-mention-opt" role="option" id="orinMentionOpt${i}" data-mention="${i}" aria-selected="${i === mentionActive}">
-        <svg class="icon" aria-hidden="true"><use href="#${m.type === "customer" ? "i-user" : "i-device"}"></use></svg>
+        <svg class="icon" aria-hidden="true"><use href="#${MENTION_ICONS[m.type] || "i-user"}"></use></svg>
         <span><strong>${title}</strong><small>${sub}</small></span></button>`;
     }).join("");
     menu.hidden = false;
@@ -503,6 +512,7 @@
     const q = mentionQuery();
     if (!m || !q) { closeMentionMenu(); return; }
     const pick = m.type === "repair" ? { type: "repair", id: m.id, hint: [m.customer, m.device].filter(Boolean).join(" · ") }
+      : m.type === "invoice" ? { type: "invoice", number: m.number, hint: [m.customer, m.date].filter(Boolean).join(" · ") }
       : { type: "customer", name: m.name, phone: m.phone, hint: m.phone || "" };
     const el = $("orinInput");
     const token = "@" + mentionLabel(pick) + " ";
@@ -520,7 +530,7 @@
     if (!box) return;
     box.hidden = !mentions.length;
     box.innerHTML = mentions.map((m, i) => `<span class="orin-mention-chip" title="${esc(m.hint || "")}">
-      <svg class="icon" aria-hidden="true"><use href="#${m.type === "customer" ? "i-user" : "i-device"}"></use></svg>@${esc(mentionLabel(m))}
+      <svg class="icon" aria-hidden="true"><use href="#${MENTION_ICONS[m.type] || "i-user"}"></use></svg>@${esc(mentionLabel(m))}
       <button type="button" data-unmention="${i}" aria-label="Remove ${esc(mentionLabel(m))}">×</button></span>`).join("");
   }
   // The picks for this question; cleared once it's sent.
