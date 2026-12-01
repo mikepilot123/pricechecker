@@ -206,6 +206,7 @@
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
     $("orinInput").addEventListener("keydown", (e) => {
       if (mentionKeydown(e)) return;
+      if (recallKeydown(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         // Nothing typed and an expense card is waiting: Enter saves it (or Save all).
@@ -225,7 +226,7 @@
     $("orinMic").hidden = !Recognition;
     $("orinSpeakBtn").hidden = !synth;
     setSpeakAll(speakAll);
-    $("orinNew").addEventListener("click", () => { stopDictation(true); stopSpeaking(); conversationId = ""; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
+    $("orinNew").addEventListener("click", () => { stopDictation(true); stopSpeaking(); conversationId = ""; askedHistory = []; recallIndex = 0; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
     $("orinOwner").addEventListener("click", toggleOwner);
     $("orinSettingsBtn").addEventListener("click", openSettings);
     $("orinHistoryToggle").addEventListener("click", () => $("orinSidebar").classList.toggle("is-open"));
@@ -404,6 +405,9 @@
   let mentionActive = 0;
   let mentionSeq = 0;
   let mentionTimer = null;
+  // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
+  let askedHistory = [];
+  let recallIndex = 0;
   const mentionLabel = (m) => (m.type === "repair" ? "#" + m.id : m.name || m.phone);
   function mentionQuery() {
     const el = $("orinInput");
@@ -472,6 +476,23 @@
     if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Tab") { e.preventDefault(); pickMention(mentionActive); return true; }
     return false;
   }
+  function recallKeydown(e) {
+    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !askedHistory.length) return false;
+    const input = $("orinInput");
+    const recalled = recallIndex < askedHistory.length && input.value === askedHistory[recallIndex];
+    if (e.key === "ArrowUp") {
+      if (input.value && !recalled) return false;
+      recallIndex = recalled ? Math.max(0, recallIndex - 1) : askedHistory.length - 1;
+    } else {
+      if (!recalled) return false;
+      recallIndex = Math.min(askedHistory.length, recallIndex + 1);
+    }
+    e.preventDefault();
+    input.value = askedHistory[recallIndex] ?? "";
+    input.setSelectionRange(input.value.length, input.value.length);
+    autosize();
+    return true;
+  }
   function pickMention(index) {
     const m = mentionResults[index];
     const q = mentionQuery();
@@ -524,6 +545,8 @@
       stopSpeaking();
     }
     const mentioned = takeMentions();
+    askedHistory.push(question);
+    recallIndex = askedHistory.length;
     if (textArg == null) { input.value = ""; autosize(); }
     addMessage("user", `<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
@@ -532,6 +555,7 @@
     let raw = "";
     let meta = {};
     const drafts = [];
+    const undos = [];
     busy = new AbortController();
     $("orinSend").hidden = true;
     $("orinStop").hidden = false;
@@ -573,6 +597,7 @@
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
+          else if (event.type === "undo") undos.push(event.undo);
           else if (event.type === "done") meta = { ...meta, ...event };
           else if (event.type === "error") throw new Error(event.message);
         }
@@ -586,6 +611,7 @@
       answerEl.insertAdjacentHTML("beforeend", nextChipsHtml(next));
       answerEl.dataset.raw = answerText;
       for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
+      if (undos.length) answerEl.insertAdjacentHTML("beforeend", undoRowHtml(undos));
       addSaveAll(answerEl);
       // Something needs the person (a card to save, Save all): bring it into view.
       const needsYou = answerEl.querySelector(".orin-save-all, .orin-expense-card");
@@ -621,7 +647,38 @@
     }
   }
 
+  // Undo for a change Sorin just made (the signed token is held here, not in the page).
+  const undoTokens = new Map();
+  let undoSeq = 0;
+  function undoRowHtml(tokens) {
+    return `<div class="orin-undos">${tokens.map((token) => {
+      const id = "u" + (++undoSeq);
+      undoTokens.set(id, token);
+      return `<button type="button" class="orin-chip orin-undo" data-undo="${id}"><svg class="icon" aria-hidden="true"><use href="#i-undo"></use></svg>Undo: ${esc(token.label || "this change")}</button>`;
+    }).join("")}</div>`;
+  }
+  // Puts back what Sorin changed; resolves to { ok, message }.
+  async function undoChange(token) {
+    try {
+      const out = await post({ action: "undoChange", undo: token });
+      window.RPC_REFRESH_TICKETS?.();
+      window.dispatchEvent(new Event("rpc-sorin-changed"));
+      return { ok: true, message: out.message || "Undone." };
+    } catch (err) { return { ok: false, message: err.message || "Couldn't undo that." }; }
+  }
+  async function onUndoClick(btn) {
+    const token = undoTokens.get(btn.dataset.undo);
+    if (!token || btn.disabled) return;
+    btn.disabled = true;
+    const out = await undoChange(token);
+    btn.textContent = out.message;
+    btn.classList.toggle("is-error", !out.ok);
+    if (out.ok) undoTokens.delete(btn.dataset.undo); else btn.disabled = false;
+  }
+
   function onThreadClick(e) {
+    const undo = e.target.closest("[data-undo]");
+    if (undo) { onUndoClick(undo); return; }
     const chip = e.target.closest("[data-suggest]");
     if (chip) { send(chip.dataset.suggest); return; }
     const copy = e.target.closest("[data-copy]");
@@ -1763,9 +1820,16 @@
     }
     const open = e.target.closest("[data-open]");
     if (!open || busy) return;
+    openConversationById(open.dataset.open);
+  }
+  // Shows an earlier conversation in the chat (the list's tap, and the command bar's "open in chat").
+  async function openConversationById(id) {
+    if (!id || busy) return;
     try {
-      const { messages } = await post({ action: "conversation", id: open.dataset.open });
-      conversationId = open.dataset.open;
+      const { messages } = await post({ action: "conversation", id });
+      conversationId = id;
+      askedHistory = messages.filter((m) => m.role === "user").map((m) => m.content);
+      recallIndex = askedHistory.length;
       $("orinThread").innerHTML = "";
       for (const m of messages) {
         if (m.role === "user") addMessage("user", `<p>${esc(m.content).replace(/\n/g, "<br>")}</p>`);
@@ -2445,6 +2509,47 @@
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installShortcut);
   else installShortcut();
+
+  // What the command bar (assets/orin-bar.js) and the keyboard shortcuts use.
+  const VIEW_NAMES = { intake: "Repairs", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments", prices: "Prices", diagnostics: "Diagnostics" };
+  function openChat({ fresh = false, conversationId: openId = "", focus = true } = {}) {
+    if (window.RPC_CURRENT_VIEW === "orin") {
+      if (!$("orinInput")) window.RPC_SHOW_VIEW?.("orin");
+    } else if (!isDocked()) openDock();
+    const ready = () => {
+      if (fresh && $("orinNew")) $("orinNew").click();
+      if (openId) openConversationById(openId);
+      if (focus) $("orinInput")?.focus();
+    };
+    // The chat is built on first open.
+    if ($("orinInput")) ready(); else setTimeout(ready, 60);
+  }
+  window.RPC_ORIN_API = {
+    available: () => {
+      const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
+      return !!credential() && !!navBtn && !navBtn.hidden;
+    },
+    post,
+    fetchStream: (body, signal) => fetch(ORIN_URL, {
+      method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, ...body }), signal,
+    }),
+    viewName: (view) => VIEW_NAMES[view] || "",
+    // "Ask Sorin about this" from the command bar: a fresh chat about this page or repair, with the question sent.
+    async askInChat({ question, view = "", repairId = "", mentions: picks = [] }) {
+      if (busy) { window.RPC_TOAST?.("Sorin is still answering — try again in a moment."); return; }
+      openChat({ fresh: true, focus: false });
+      await new Promise((r) => setTimeout(r, 80));
+      await enterOrin({ view, repairId });
+      conversationId = "";
+      mentions = picks.slice(0, 6).map((m) => ({ ...m, hint: "" }));
+      renderMentions();
+      send(question);
+    },
+    openChat,
+    newChat: () => openChat({ fresh: true }),
+    undo: undoChange,
+  };
 
   // "Ask Sorin" from elsewhere (e.g. the repair window): open Sorin about that record.
   window.RPC_ASK_ORIN = (context) => {

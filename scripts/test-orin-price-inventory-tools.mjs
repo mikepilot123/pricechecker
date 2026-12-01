@@ -66,12 +66,13 @@ globalThis.fetch = async (url, init = {}) => {
 };
 
 const { runTool, toolsFor } = await import("../lib/orin/tools.js");
+const { undoChange } = await import("../lib/orin/undo.js");
 const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
 const { listShopPrices } = await import("../lib/prices.js");
 const { listInventory } = await import("../lib/inventory.js");
 
-const owner = { role: "owner", hidden: [], changeIntent: true };
-const staff = { role: "employee", hidden: [], changeIntent: true };
+const owner = { role: "owner", hidden: [], changeIntent: true, deviceId: "dev-1" };
+const staff = { role: "employee", hidden: [], changeIntent: true, deviceId: "dev-2" };
 const ok = async (name, input, ctx = owner) => {
   const result = await runTool(name, input, ctx);
   assert.equal(result.isError, false, result.content);
@@ -149,6 +150,43 @@ await test("create_inventory_item adds to an existing section only", async () =>
   assert.equal(await stock("iPhone 14"), 4);
   await fails("create_inventory_item", { section: "CAMERAS", item: "iPhone 14", quantity: 1 }, staff, /no "CAMERAS" section/);
   await fails("create_inventory_item", { section: "BATTERIES", item: "iPhone 14", quantity: 1 }, staff, /already exists/);
+});
+
+await test("Undo puts prices and stock back, and refuses when the stock count has moved on", async () => {
+  // `ok()` returns the tool's result without the token (the model never sees it); runTool's own result carries it.
+  const withUndo = async (name, input, ctx = owner) => {
+    const result = await runTool(name, input, ctx);
+    assert.equal(result.isError, false, result.content);
+    assert.ok(result.undo?.label, "an undo comes back");
+    assert.doesNotMatch(result.content, /signature|payload/, "the model isn't shown the token");
+    return result.undo;
+  };
+  const priced = await price("iPhone 13", "Incell Screen");
+  const priceUndo = await withUndo("update_price", { model: "iPhone 13", repairType: "Incell Screen", price: "777" });
+  assert.equal(await price("iPhone 13", "Incell Screen"), "777");
+  assert.match((await undoChange(priceUndo, owner)).message, /back to/);
+  assert.equal(await price("iPhone 13", "Incell Screen"), priced);
+
+  const optionUndo = await withUndo("create_price", { model: "iPhone 13", repairType: "Speaker", price: "300" });
+  assert.equal(await price("iPhone 13", "Speaker"), "300");
+  await undoChange(optionUndo, owner);
+  assert.equal(await price("iPhone 13", "Speaker"), undefined);
+  const modelUndo = await withUndo("create_price", { model: "iPhone 99 Test", repairType: "Battery", price: "1", brand: "iPhone" });
+  assert.ok((await listShopPrices()).some((m) => m.name === "iPhone 99 Test"));
+  await undoChange(modelUndo, owner);
+  assert.ok(!(await listShopPrices()).some((m) => m.name === "iPhone 99 Test"));
+  await assert.rejects(undoChange(priceUndo, staff), /another device/);
+  await assert.rejects(undoChange(priceUndo, { ...owner, perms: { editPrices: "off" } }), /isn't permitted/);
+
+  const before = await stock("iPhone 12");
+  const stockUndo = await withUndo("update_inventory", { item: "iPhone 12", change: 2 }, staff);
+  assert.equal(await stock("iPhone 12"), before + 2);
+  await undoChange(stockUndo, staff);
+  assert.equal(await stock("iPhone 12"), before);
+  const moved = await withUndo("update_inventory", { item: "iPhone 12", change: 1 }, staff);
+  await ok("update_inventory", { item: "iPhone 12", change: 1 }, staff); // someone else changes it meanwhile
+  await assert.rejects(undoChange(moved, staff), /count changed since/);
+  assert.equal(await stock("iPhone 12"), before + 2, "left as it is");
 });
 
 console.log(`\n${passed} Sorin price & inventory tests passed`);

@@ -22,6 +22,8 @@ import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 import { saveNoteFromChat } from "../lib/orin/notes.js";
 import { searchMentions, cleanMentions } from "../lib/orin/mentions.js";
+import { rewriteText } from "../lib/orin/rewrite.js";
+import { undoChange } from "../lib/orin/undo.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
@@ -251,6 +253,23 @@ export default async function handler(req, res) {
       if (body.thinkHarder === true && ownerOnly()) return;
       return streamAnswer(req, res, body, ctx);
     }
+    // Ctrl/Cmd+K on selected text: reword it (nothing is saved here).
+    if (action === "rewrite") {
+      try {
+        const out = await rewriteText({ text: body.text, instruction: body.instruction, mentions: cleanMentions(body.mentions), ctx });
+        return res.status(200).json({ ok: true, text: out.text });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: String(err?.message || err), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted } : undefined });
+      }
+    }
+    // The Undo button on something Sorin just changed: the signed token says what to put back.
+    if (action === "undoChange") {
+      try {
+        return res.status(200).json({ ok: true, ...(await undoChange(body.undo, ctx)) });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: String(err?.message || err) });
+      }
+    }
     // ---- Live voice: token, tool calls, transcript --------------------------
     if (action === "liveToken") {
       if (settings.provider === "openai") return res.status(200).json({ ok: false, error: "OpenAI uses standard voice mode.", code: "off" });
@@ -359,6 +378,7 @@ async function streamAnswer(req, res, body, ctx) {
         customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,
         customerChannel: String(body.page.customerChannel || "").slice(0, 40) || undefined,
         mentions: cleanMentions(body.page.mentions),
+        quick: body.page.quick === true || undefined,
       }
     : null;
   try {

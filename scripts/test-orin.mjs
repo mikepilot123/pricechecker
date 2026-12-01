@@ -30,10 +30,12 @@ const { chooseModel } = await import("../lib/orin/router.js");
 const metrics = await import("../lib/orin/metrics.js");
 const { toolsFor, runTool, ORIN_TOOLS } = await import("../lib/orin/tools.js");
 const agent = await import("../lib/orin/agent.js");
+const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
 const store = await import("../lib/orin/store.js");
 const { default: orinApi } = await import("../api/orin.js");
 const { default: intake } = await import("../api/intake.js");
 
+const lastUser = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
 let passed = 0;
 async function test(name, fn) { await fn(); passed++; console.log("  ok  " + name); }
 // Most scenarios run on Claude with a fake client; the Gemini scenarios at the end switch provider.
@@ -808,6 +810,117 @@ await test("endpoint: switching to owner mode carries on the staff conversation;
   script = [{ text: "Staff only." }];
   const other = (await call(orinApi, { action: "ask", question: "hello" }, staffCredential)).events.find((e) => e.type === "done").conversationId;
   assert.equal((await call(orinApi, { action: "conversation", id: other, ownerPin: "9876" }, ownerCredential)).status, 404);
+});
+
+await test("quick commands: changes come back with an Undo that puts things right, once, on this device", async () => {
+  const { addTicket, getTicketById, updateTicket } = await import("../lib/tickets.js");
+  const { listReminders, addReminder } = await import("../lib/reminders.js");
+  const { undoChange } = await import("../lib/orin/undo.js");
+  let firstRequest = 0;
+  const quick = async (tools, question = "update it") => {
+    script = [{ tools }, { text: "Done." }];
+    firstRequest = seen.length;
+    const events = (await call(orinApi, { action: "ask", question, page: { view: "intake", quick: true } }, ownerCredential)).events;
+    assert.ok(!events.some((e) => e.type === "error"), JSON.stringify(events));
+    return events.filter((e) => e.type === "undo").map((e) => e.undo);
+  };
+  const undo = (token) => call(orinApi, { action: "undoChange", undo: token }, ownerCredential);
+  for (const said of ["remind us to call him at 3", "schedule a call", "mark this ready"]) assert.ok(CHANGE_REQUEST.test(said), said);
+
+  // A new reminder is removed again — and a second tap can't do it twice.
+  const [made] = await quick([{ name: "create_reminder", input: { title: "Call Undo Test at 3pm" } }], "remind us to call him at 3");
+  assert.ok(made?.label && made.payload && made.signature);
+  const asked = JSON.stringify(seen[firstRequest].messages[0].content); // the same array keeps growing with tool results
+  assert.match(asked, /quick command typed into the command bar/, "the model is told this is a quick command");
+  assert.doesNotMatch(asked, /Action guidance/, "no next-step guidance for quick commands");
+  assert.ok((await listReminders()).some((r) => r.title === "Call Undo Test at 3pm"));
+  assert.equal((await undo(made)).payload.ok, true);
+  assert.ok(!(await listReminders()).some((r) => r.title === "Call Undo Test at 3pm"));
+  assert.equal((await undo(made)).payload.ok, false);
+
+  // A repair change goes back to what it was; if the repair moved on since, it won't.
+  const ticket = await addTicket({ customerName: "Undo Test", device: "Test phone", repairCost: 25 });
+  const [statusUndo] = await quick([{ name: "set_repair_status", input: { id: ticket.id, status: "In Progress" } }]);
+  assert.equal((await getTicketById(ticket.id)).status, "In Progress");
+  assert.equal((await undo(statusUndo)).payload.ok, true);
+  assert.equal((await getTicketById(ticket.id)).status, "Received");
+  const [late] = await quick([{ name: "set_repair_due_date", input: { id: ticket.id, repairDueDate: "2031-02-03" } }]);
+  await updateTicket({ id: ticket.id, status: "Diagnosing" });
+  assert.match((await undo(late)).payload.error, /repair changed/i);
+  assert.equal((await getTicketById(ticket.id)).repairDueDate, "2031-02-03", "left alone");
+
+  // An edited reminder is restored.
+  const reminder = await addReminder({ title: "Undo edit test" });
+  const [edit] = await quick([{ name: "update_reminder", input: { id: reminder.id, done: true, title: "Undo edit test (done)" } }]);
+  assert.equal((await listReminders()).find((r) => r.id === reminder.id).done, true);
+  assert.equal((await undo(edit)).payload.ok, true);
+  const restored = (await listReminders()).find((r) => r.id === reminder.id);
+  assert.deepEqual([restored.done, restored.title], [false, "Undo edit test"]);
+
+  // Appointments, leads and parts orders.
+  const { listAppointments } = await import("../lib/appointments.js");
+  const { listLeads } = await import("../lib/leads.js");
+  const { addPartsOrder, getPartsOrder } = await import("../lib/parts-orders.js");
+  const [booked] = await quick([{ name: "book_appointment", input: { client: "Undo Appt", date: "2031-01-02", time: "09:30" } }]);
+  assert.ok((await listAppointments()).some((a) => a.client === "Undo Appt"));
+  assert.equal((await undo(booked)).payload.ok, true);
+  assert.ok(!(await listAppointments()).some((a) => a.client === "Undo Appt"));
+  const [lead] = await quick([{ name: "create_lead", input: { customerName: "Undo Lead" } }]);
+  const leadId = (await listLeads()).find((l) => l.customerName === "Undo Lead").id;
+  const [leadEdit] = await quick([{ name: "update_lead", input: { id: leadId, status: "Contacted" } }]);
+  assert.equal((await listLeads()).find((l) => l.id === leadId).status, "Contacted");
+  assert.equal((await undo(leadEdit)).payload.ok, true);
+  assert.equal((await listLeads()).find((l) => l.id === leadId).status, "New");
+  assert.equal((await undo(lead)).payload.ok, true);
+  assert.ok(!(await listLeads()).some((l) => l.id === leadId));
+  const part = await addPartsOrder({ part: "Undo part", quantity: 1, unitCost: 0 });
+  const [partEdit] = await quick([{ name: "set_parts_order_status", input: { id: part.id, status: "arrived" } }]);
+  assert.equal((await getPartsOrder(part.id)).status, "arrived");
+  assert.equal((await undo(partEdit)).payload.ok, true);
+  assert.notEqual((await getPartsOrder(part.id)).status, "arrived");
+
+  // The token can't be tampered with, used by another device, kept past its time, or used once the permission is off.
+  const [fresh] = await quick([{ name: "create_reminder", input: { title: "Undo guard test" } }]);
+  assert.equal((await undo({ ...fresh, payload: fresh.payload.replace("reminderNew", "reminder") })).payload.ok, false);
+  assert.equal((await call(orinApi, { action: "undoChange", undo: fresh }, staffCredential)).payload.ok, false, "another device");
+  const ctxFor = { role: "employee", hidden: [], deviceId: ownerDevice };
+  await assert.rejects(undoChange(fresh, { ...ctxFor, perms: { addReminder: "off" } }), /isn't permitted/);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 31 * 60_000;
+  try { await assert.rejects(undoChange(fresh, ctxFor), /too long/); } finally { Date.now = realNow; }
+  assert.ok((await listReminders()).some((r) => r.title === "Undo guard test"), "none of the refused undos changed anything");
+  assert.equal((await undo(fresh)).payload.ok, true);
+  await db.exec("DELETE FROM tickets WHERE customer_name = 'Undo Test'; DELETE FROM reminders WHERE title LIKE 'Undo%'; DELETE FROM parts_orders WHERE part = 'Undo part'"); // later tests count records
+});
+
+await test("endpoint: rewrite swaps in new wording using the open repair's facts, and is counted against the budget", async () => {
+  const { addTicket } = await import("../lib/tickets.js");
+  const t = await addTicket({ customerName: "Rewrite Test", phone: "868 555 0123", device: "iPhone 13", deviceColor: "Blue", issues: "Screen", repairCost: 950, repairDueDate: "2031-05-06" });
+  const rewrite = (body, credential = staffCredential) => call(orinApi, { action: "rewrite", ...body }, credential);
+  script = [{ text: "Hi Rewrite Test, good news — your iPhone 13 is ready to collect." }];
+  const out = await rewrite({ text: "phone done come get", instruction: "friendlier, mention the device", mentions: [{ type: "repair", id: t.id }] });
+  assert.equal(out.payload.ok, true, out.payload.error);
+  assert.equal(out.payload.text, "Hi Rewrite Test, good news — your iPhone 13 is ready to collect.");
+  const sent = lastUser();
+  assert.match(sent, /Instruction: friendlier, mention the device/);
+  assert.match(sent, /<<<\\nphone done come get\\n>>>/);
+  assert.match(sent, new RegExp(`repair #${t.id}; Rewrite Test`), "the open repair's facts come along");
+  assert.deepEqual(seen.at(-1).tools ?? [], [], "no tools: it only rewrites");
+  assert.ok((await db.query("SELECT 1 FROM orin_usage WHERE feature = 'rewrite' AND status = 'settled'")).rows.length > 0, "usage recorded");
+  // Wrappers the model adds are dropped; the person's own quotes are kept.
+  script = [{ text: "```\nShorter note.\n```" }];
+  assert.equal((await rewrite({ text: "a long note about things", instruction: "shorter" })).payload.text, "Shorter note.");
+  script = [{ text: "\"Thanks\"" }];
+  assert.equal((await rewrite({ text: "thx", instruction: "polite" })).payload.text, "Thanks");
+  script = [{ text: "\"Thanks\"" }];
+  assert.equal((await rewrite({ text: "\"thx\"", instruction: "polite" })).payload.text, "\"Thanks\"");
+  for (const bad of [{ text: "", instruction: "shorter" }, { text: "hello", instruction: "  " }, { text: "x".repeat(4001), instruction: "shorter" }]) {
+    const r = await rewrite(bad);
+    assert.equal(r.payload.ok, false);
+    assert.ok(r.payload.error);
+  }
+  assert.equal((await rewrite({ text: "hello", instruction: "shorter" }, "1234")).status, 403, "needs a signed-in device");
+  await db.exec("DELETE FROM tickets WHERE customer_name = 'Rewrite Test'");
 });
 
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
