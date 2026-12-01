@@ -181,6 +181,7 @@
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-history-toggle" id="orinHistoryToggle" title="Conversations" aria-label="Conversations"><svg class="icon"><use href="#i-clock"></use></svg></button>
+              <button type="button" class="ghost-btn orin-icon-btn orin-page-close" id="orinPageClose" title="Close Sorin" aria-label="Close Sorin"><svg class="icon"><use href="#i-xmark"></use></svg></button>
             </div>
           </header>
           <div class="orin-banner" id="orinBanner" hidden></div>
@@ -230,6 +231,10 @@
     $("orinOwner").addEventListener("click", toggleOwner);
     $("orinSettingsBtn").addEventListener("click", openSettings);
     $("orinHistoryToggle").addEventListener("click", () => $("orinSidebar").classList.toggle("is-open"));
+    $("orinPageClose").addEventListener("click", () => {
+      const target = returnView && returnView !== "orin" ? returnView : "prices";
+      if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW(target);
+    });
     let searchTimer;
     $("orinSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadConversations, 250); });
     $("orinConversations").addEventListener("click", onConversationClick);
@@ -2276,7 +2281,16 @@
   });
 
   // ---- Entry --------------------------------------------------------------------
+  // On phones the Sorin page is full screen (CSS: body.orin-page-open), so it
+  // needs its own way back to the page it was opened from.
+  let returnView = "";
+  window.addEventListener("rpc-view-change", (e) => {
+    document.body.classList.toggle("orin-page-open", e.detail === "orin");
+  });
   window.addEventListener("rpc-enter-orin", (e) => {
+    const from = e.detail?.view;
+    if (from && from !== "orin") returnView = from;
+    document.body.classList.add("orin-page-open");
     // Opening the full Sorin page brings the chat back from the floating panel.
     closeDock();
     enterOrin(e.detail || window.RPC_ORIN_CONTEXT || null);

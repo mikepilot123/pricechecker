@@ -9607,6 +9607,30 @@ body.orin-vm-open { overflow: hidden; }
 }
 @media print { .orin-dock { display: none !important; } }
 
+/* The Sorin page on phones: full screen like the dock — no app header, no tab
+   bar, the chat filling the viewport — with a close button back to where you
+   were. body.orin-page-open is set by assets/orin.js while the Sorin view is open. */
+.orin-page-close { display: none; }
+@media (max-width: 767.98px) {
+  body.orin-page-open { overflow: hidden; }
+  body.orin-page-open .app-header,
+  body.orin-page-open .bottom-nav { display: none; }
+  body.orin-page-open #view-orin {
+    position: fixed; inset: 0; z-index: 180; margin: 0; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+    max-width: none; width: auto; display: flex; background: var(--card); overflow: hidden;
+  }
+  body.orin-page-open #view-orin[hidden] { display: none; }
+  body.orin-page-open #view-orin .orin-page { flex: 1; min-height: 0; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); gap: 0; position: relative; }
+  body.orin-page-open #view-orin .orin-sidebar.is-open { position: absolute; inset: 56px 0 auto 0; z-index: 2; max-height: 70%; border-radius: 0; box-shadow: 0 8px 18px rgba(15, 23, 42, 0.15); }
+  body.orin-page-open #view-orin .orin-main { grid-row: 1; border: 0; border-radius: 0; min-height: 0; }
+  body.orin-page-open #view-orin .orin-head { flex-wrap: nowrap; }
+  body.orin-page-open #view-orin .orin-brand p { display: none; }
+  body.orin-page-open #view-orin .orin-brand h2 { font-size: 1.05rem; }
+  body.orin-page-open #view-orin .orin-thread { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
+  body.orin-page-open #view-orin .orin-composer { position: static; }
+  body.orin-page-open #view-orin .orin-page-close { display: inline-flex; }
+}
+
 /* Sorin: save an answer as a repair note */
 .orin-note-editor { display: grid; gap: 6px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--card); }
 .orin-note-editor textarea { resize: vertical; min-height: 90px; line-height: 1.4; }
@@ -9950,7 +9974,9 @@ body.orin-vm-open { overflow: hidden; }
 .orin-bar-nav .orin-kbd { margin-left: auto; }
 .orin-bar-header { grid-column: 2; display: none; width: 40px; height: 40px; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: var(--radius-sm); background-color: var(--card); color: var(--text); cursor: pointer; }
 .orin-bar-header .icon { width: 20px; height: 20px; }
-@media (max-width: 899.98px) {
+/* Tablets only: on phones the header has no room for it (it wrapped onto a
+   second row) and the drawer's "Search or ask" already opens the command bar. */
+@media (min-width: 768px) and (max-width: 899.98px) {
   .header-row.has-orin-bar { grid-template-columns: 40px 40px 1fr 44px; }
   .header-row.has-orin-bar .brand { grid-column: 3; }
   .header-row.has-orin-bar .orin-bar-header { display: inline-flex; }
@@ -10084,3 +10110,5 @@ body.orin-vm-open { overflow: hidden; }
 .orin-bar-mic[hidden] { display: none; }
 .orin-bar-mic .icon { width: 18px; height: 18px; }
 .orin-bar-mic.is-on { color: #dc2626; border-color: #dc2626; background: #fdecec; }
+/* One-line placeholder: the long hint wrapped and was cut in half on phones. */
+.orin-input-row textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
