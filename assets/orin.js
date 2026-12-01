@@ -190,7 +190,7 @@
             <div class="orin-mentions" id="orinMentions" hidden></div>
             <div class="orin-mention-menu" id="orinMentionMenu" role="listbox" aria-label="Customers and repairs" hidden></div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything — type @ for a customer or repair" aria-autocomplete="list" aria-controls="orinMentionMenu"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — type @ to mention someone" aria-autocomplete="list" aria-controls="orinMentionMenu"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
@@ -240,7 +240,10 @@
     el.style.height = "auto";
     el.style.height = Math.min(el.scrollHeight, 160) + "px";
   }
-  function closeHistoryOnPhone() { $("orinSidebar")?.classList.remove("is-open"); }
+  function closeHistoryOnPhone() {
+    $("orinSidebar")?.classList.remove("is-open");
+    document.querySelector("[data-dock-history]")?.setAttribute("aria-expanded", "false");
+  }
 
   function renderThinkControl() {
     const control = $("orinThinkControl");
@@ -603,7 +606,10 @@
         answerEl.insertAdjacentHTML("beforeend", `<p class="orin-note">Stopped.</p>`);
       } else {
         if (raw) paint();
-        answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">${esc(err.message || "Sorin couldn't answer.")}</p>`);
+        // The conversation went away (deleted, or from another mode): the next question starts a new one.
+        const lost = /^Conversation not found/.test(err.message || "") && conversationId;
+        if (lost) { conversationId = ""; loadConversations(); }
+        answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">${lost ? "That conversation isn't available any more — ask again and Sorin will start a new one." : esc(err.message || "Sorin couldn't answer.")}</p>`);
       }
       if (/owner PIN/i.test(err.message || "")) refreshStatus();
       return { raw: "", error: err.name === "AbortError" ? "Stopped." : (err.message || "Sorin couldn't answer.") };
@@ -1785,7 +1791,10 @@
       renderThinkControl();
       window.dispatchEvent(new Event("rpc-owner-mode-change"));
       await refreshStatus();
+      // What the owner was told stays with owner mode: staff start afresh.
+      conversationId = "";
       renderEmpty();
+      loadConversations();
       return;
     }
     if (status && !status.ownerPinSet) { await createOwnerPin(); return; }
@@ -1795,7 +1804,12 @@
     await refreshStatus();
     window.dispatchEvent(new Event("rpc-owner-mode-change"));
     if (status?.role !== "owner") window.RPC_TOAST?.("Wrong owner PIN.");
-    else if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
+    else {
+      // The conversation on screen carries on in owner mode (the server lets
+      // the owner continue this device's staff conversations).
+      if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
+      loadConversations();
+    }
   }
 
   // First time: nobody has an owner PIN yet, so Sorin's owner mode (and device
@@ -2174,11 +2188,23 @@
     dock.hidden = true;
     dock.innerHTML = `
       <div class="orin-dock-bar">
+        <button type="button" class="ghost-btn orin-dock-btn" data-dock-new title="Start a new chat"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>New chat</button>
+        <button type="button" class="ghost-btn orin-dock-btn orin-dock-past" data-dock-history title="Go back to an earlier chat" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>Past chats</button>
         <button type="button" class="ghost-btn orin-dock-full" data-dock-full title="Open Sorin full page">Full page</button>
         <button type="button" class="ghost-btn orin-icon-btn" data-dock-close title="Close" aria-label="Close Sorin chat"><svg class="icon"><use href="#i-xmark"></use></svg></button>
       </div>
       <div class="orin-dock-body"></div>`;
     dock.querySelector("[data-dock-close]").addEventListener("click", closeDock);
+    // New chat / Past chats: the same as the full page's New conversation and
+    // its list of conversations (shown over the chat here).
+    dock.querySelector("[data-dock-new]").addEventListener("click", () => $("orinNew")?.click());
+    dock.querySelector("[data-dock-history]").addEventListener("click", (e) => {
+      const sidebar = $("orinSidebar");
+      if (!sidebar) return;
+      const open = sidebar.classList.toggle("is-open");
+      e.currentTarget.setAttribute("aria-expanded", String(open));
+      if (open) { loadConversations(); sidebar.querySelector("input")?.focus(); }
+    });
     dock.querySelector("[data-dock-full]").addEventListener("click", () => {
       closeDock();
       if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");

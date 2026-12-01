@@ -784,6 +784,32 @@ await test("endpoint: streams an answer; conversations are private to device and
   assert.equal((await call(orinApi, { action: "conversations" }, staffCredential)).payload.conversations.length >= 0, true);
 });
 
+await test("endpoint: switching to owner mode carries on the staff conversation; staff can't read it after", async () => {
+  script = [{ text: "Two expenses noted — owner mode records them." }];
+  const staffAsk = await call(orinApi, { action: "ask", question: "record 2 expenses of 200 for Repair guys" }, ownerCredential);
+  const id = staffAsk.events.find((e) => e.type === "done").conversationId;
+  assert.ok(id);
+  // The owner sees this device's staff conversations and can open them.
+  const listed = (await call(orinApi, { action: "conversations", ownerPin: "9876" }, ownerCredential)).payload.conversations;
+  assert.ok(listed.some((c) => c.id === id), "listed in owner mode");
+  assert.equal((await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages.length, 2);
+  script = [{ text: "Here are the two expense cards." }];
+  const ownerAsk = await call(orinApi, { action: "ask", question: "ok, record them", conversationId: id, ownerPin: "9876" }, ownerCredential);
+  assert.ok(!ownerAsk.events.some((e) => e.type === "error"), JSON.stringify(ownerAsk.events));
+  assert.equal(ownerAsk.events.find((e) => e.type === "done").conversationId, id, "same conversation, picked up where it left off");
+  assert.match(JSON.stringify(seen[seen.length - 1].messages), /record 2 expenses of 200 for Repair guys/, "the staff turns are replayed to the model");
+  assert.equal((await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages.length, 4);
+  // Now it holds owner answers: staff (same device, no owner PIN) can't open or continue it.
+  assert.equal((await call(orinApi, { action: "conversation", id }, ownerCredential)).status, 404);
+  script = [{ text: "x" }];
+  const staffAgain = await call(orinApi, { action: "ask", question: "and now?", conversationId: id }, ownerCredential);
+  assert.match(staffAgain.events.find((e) => e.type === "error").message, /Conversation not found/);
+  // Another device's staff conversation stays out of reach of this owner.
+  script = [{ text: "Staff only." }];
+  const other = (await call(orinApi, { action: "ask", question: "hello" }, staffCredential)).events.find((e) => e.type === "done").conversationId;
+  assert.equal((await call(orinApi, { action: "conversation", id: other, ownerPin: "9876" }, ownerCredential)).status, 404);
+});
+
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
   const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
   script = [{ text: "Two repairs are waiting for parts." }];

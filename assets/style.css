@@ -9574,7 +9574,11 @@ body.orin-vm-open { overflow: hidden; }
 .orin-dock .orin-page { flex: 1; min-height: 0; grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 0; position: relative; }
 .orin-dock .orin-sidebar { display: none; }
 .orin-dock .orin-sidebar.is-open { display: flex; position: absolute; inset: 0 0 auto 0; z-index: 2; max-height: 70%; padding: 10px; background: var(--card); border-bottom: 1px solid var(--border); box-shadow: 0 8px 18px rgba(15, 23, 42, 0.15); }
-.orin-dock .orin-history-toggle { display: inline-flex; }
+.orin-dock .orin-history-toggle { display: none; } /* the dock bar's Past chats does this */
+.orin-dock-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; padding: 6px 10px; }
+.orin-dock-btn .icon { width: 16px; height: 16px; }
+.orin-dock-past { margin-right: auto; }
+@media (max-width: 379.98px) { .orin-dock-btn { padding: 6px 8px; } }
 .orin-dock .orin-main { grid-row: 2; border: 0; border-radius: 0; min-height: 0; }
 .orin-dock .orin-head { padding: 8px 12px; gap: 8px; }
 .orin-dock .orin-brand p { display: none; }
