@@ -1997,6 +1997,7 @@
               </select></div>
               <button type="button" class="ghost-btn" id="orinVoiceSample"><svg class="icon"><use href="#i-speaker"></use></svg>Play sample</button>
             </div>
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetHold" ${localStorage.getItem("rpc_hold_dictate") === "0" ? "" : "checked"} /><span><strong>Hold ${/Mac|iPhone|iPad/i.test(navigator.platform || "") ? "⌘" : "Ctrl"} to dictate (this device)</strong><small>Hold the key on its own for a moment, speak, and let go: what you said is typed into the box you're in, or into the search bar. Saved on this device straight away.</small></span></label>
             <label class="reclaim-toggle"><input type="checkbox" id="orinSetLive" ${s.voice.realtime ? "checked" : ""} /><span><strong>Real-time voice (Gemini Live)</strong><small>Voice mode talks with Gemini's live voice model: answers start almost instantly and you can interrupt by talking. Off uses standard turn-by-turn voice. OpenAI always uses standard voice, so spoken questions follow the selected AI service.</small></span></label>
             <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
@@ -2124,6 +2125,7 @@
     };
     $("orinSupList").onclick = (e) => { if (e.target.closest("[data-sup-remove]")) e.target.closest(".orin-sup-row").remove(); };
     $("orinSetProvider").addEventListener("change", () => { $("orinOpenAiModels").hidden = $("orinSetProvider").value !== "openai"; });
+    $("orinSetHold").onchange = (e) => { try { localStorage.setItem("rpc_hold_dictate", e.target.checked ? "1" : "0"); } catch (_) { /* private mode */ } };
     $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
     $("orinVoiceSample").onclick = async () => {
       const btn = $("orinVoiceSample");
@@ -2535,6 +2537,9 @@
       body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, ...body }), signal,
     }),
     viewName: (view) => VIEW_NAMES[view] || "",
+    // Hold-to-dictate stays out of the way of Sorin's own voice features.
+    voiceBusy: () => !!voiceMode || !!dictation || !!speakingButton,
+    voiceError,
     // "Ask Sorin about this" from the command bar: a fresh chat about this page or repair, with the question sent.
     async askInChat({ question, view = "", repairId = "", mentions: picks = [] }) {
       if (busy) { window.RPC_TOAST?.("Sorin is still answering — try again in a moment."); return; }
