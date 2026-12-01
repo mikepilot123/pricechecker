@@ -264,16 +264,39 @@ await test("records can be found without numbers: repairs by device/status, mode
   assert.deepEqual(inv.lines.map((l) => l.description), ["iPhone 14 Pro Max", "Galaxy S23"]);
   assert.equal(inv.total, 2100);
   assert.equal(inv.balanceDue, 1100);
-  assert.ok(!found.includes("8680009911") && !found.includes("fake@example.test"), "no phone or email sent to the model");
+  assert.equal(inv.phone, "8680009911", "the customer's contact details, as on the invoice");
+  assert.equal(inv.email, "fake@example.test");
 
-  const hidden = JSON.parse((await runTool("search_invoices", { query: "invoice fake" }, { ...staffCtx, canSeeMoney: false })).content).invoices[0];
-  assert.equal(hidden.total, undefined);
-  assert.equal(hidden.lines[0].amount, undefined, "no amounts without invoice figures");
-  assert.equal(hidden.lines[0].detail, "Screen replacement");
+  // "Invoice figures" hides the business-wide totals only: a single invoice's
+  // amounts are on the Invoices page on every device, so Sorin sees them too.
+  const noFigures = JSON.parse((await runTool("search_invoices", { query: "invoice fake" }, { ...staffCtx, canSeeMoney: false })).content).invoices[0];
+  assert.equal(noFigures.total, 2100);
+  assert.equal(noFigures.balanceDue, 1100, "how much they owe");
+  assert.equal(noFigures.lines[0].rate, 1500);
+  assert.equal(noFigures.lines[0].detail, "Screen replacement");
 
   const one = JSON.parse((await runTool("get_invoice", { number: inv.number }, staffCtx)).content);
   assert.equal(one.invoice.lines.length, 2);
   assert.match(JSON.parse((await runTool("get_invoice", { number: "INV-999999" }, staffCtx)).content).error, /No invoice/);
+});
+
+await test("Sorin sees what the portal shows: a repair's contact details, price, paid and balance due on any device", async () => {
+  const { addTicket } = await import("../lib/tickets.js");
+  const t = await addTicket({ customerName: "Vanessa Fake (test)", phone: "868 555 0142", email: "vanessa@example.test", device: "iPhone 11", deviceColor: "Black", issues: "Charging Port", repairCost: 450, amountPaid: 100 });
+  const noFigures = { ...staffCtx, hidden: ["invoiceFigures"], canSeeMoney: false };
+  const one = JSON.parse((await runTool("get_repair", { id: t.id }, noFigures)).content).repair;
+  assert.equal(one.phone, "868 555 0142", "what's Vanessa's contact number?");
+  assert.equal(one.email, "vanessa@example.test");
+  assert.equal(one.color, "Black");
+  assert.deepEqual([one.price, one.paid, one.balanceDue], [450, 100, 350], "how much does she owe?");
+  const history = JSON.parse((await runTool("customer_history", { name: "Vanessa Fake" }, noFigures)).content);
+  assert.equal(history.repairs[0].phone, "868 555 0142");
+  assert.equal(history.repairs[0].balanceDue, 350);
+  const { mentionContext } = await import("../lib/orin/mentions.js");
+  const line = await mentionContext([{ type: "repair", id: t.id }], noFigures);
+  assert.match(line, /868 555 0142/);
+  assert.match(line, /balance due TT\$350/);
+  await db.exec(`DELETE FROM ticket_versions WHERE ticket_id = '${t.id}'; DELETE FROM tickets WHERE id = '${t.id}';`);
 });
 
 await test("notes: Sorin adds a labelled note only when asked, at most 3 per question", async () => {
@@ -316,12 +339,12 @@ await test("notes: Sorin adds a labelled note only when asked, at most 3 per que
   assert.match(off.content, /Not permitted/);
 });
 
-await test("notes: lead search and lead notes; no phone numbers or emails", async () => {
+await test("notes: lead search (with the lead's contact details) and lead notes", async () => {
   const { addLead, listLeadNotes } = await import("../lib/leads.js");
   const lead = await addLead({ customerName: "Lead Fake (test)", phone: "8680004455", email: "lead@example.test", device: "iPad Air 5", issue: "Cracked screen", source: "Instagram" });
   const found = (await runTool("search_leads", { query: "ipad air" }, staffCtx)).content;
   assert.ok(found.includes(lead.id ?? lead.lead?.id ?? "") && found.includes("Lead Fake"));
-  assert.ok(!found.includes("8680004455") && !found.includes("lead@example.test"));
+  assert.ok(found.includes("8680004455") && found.includes("lead@example.test"), "phone and email, as on the Leads page");
   const leadId = JSON.parse(found).leads[0].id;
   const r = JSON.parse((await runTool("add_lead_note", { leadId, note: "Sent the quote on WhatsApp." }, { ...staffCtx, noteIntent: true })).content);
   assert.equal(r.added, true);
@@ -937,6 +960,21 @@ await test("Sorin is told why a change is unavailable: hidden on this device, ow
   assert.doesNotMatch(owner, /Unavailable on this device|Owner only/);
 });
 
+await test("invoice figures don't matter: staff on a device that hides them can create an invoice through Sorin", async () => {
+  const { confirmMoneyChange } = await import("../lib/orin/change-tools.js");
+  const { listInvoices } = await import("../lib/invoices.js");
+  const hiddenStaff = { ...staffCtx, hidden: ["invoiceFigures", "dashboard", "targets", "accounting", "partsOrders"], canSeeMoney: false, changeIntent: true };
+  assert.ok(toolsFor(hiddenStaff).some((t) => t.name === "draft_invoice"), "offered to Sorin");
+  assert.doesNotMatch(agent.preamble(hiddenStaff, null), /Create invoices/, "not described as unavailable");
+  const out = JSON.parse((await runTool("draft_invoice", { billTo: { name: "Hidden Figures Client (test)" }, items: [{ description: "iPhone 11 charging port", rate: 300 }] }, hiddenStaff)).content);
+  assert.ok(out.changeDraft, JSON.stringify(out));
+  const before = (await listInvoices()).length;
+  const made = await confirmMoneyChange({ payload: out.changeDraft.payload, signature: out.changeDraft.signature }, hiddenStaff);
+  assert.ok(made.number, "created");
+  assert.equal((await listInvoices()).length, before + 1);
+  assert.equal(made.canEmail, false, "emailing still follows its own rules on this device");
+});
+
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
   const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
   script = [{ text: "Two repairs are waiting for parts." }];
@@ -1092,7 +1130,7 @@ await test("Gemini: when every model is over the free limit, a clear message", a
   await assert.rejects(agent.askOrin({ question: "hello", ctx: staffCtx }), /free AI service is busy or its limit/);
 });
 
-await test("Gemini: phone numbers are never sent to the AI service", async () => {
+await test("Gemini: a repair's details reach the model, contact number included", async () => {
   geminiCalls.length = 0;
   geminiScript = [
     { chunks: [{ candidates: [{ content: { parts: [{ functionCall: { name: "get_repair", args: { id: r1.id } } }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
@@ -1101,7 +1139,7 @@ await test("Gemini: phone numbers are never sent to the AI service", async () =>
   await agent.askOrin({ question: "Tell me about repair " + r1.id, ctx: ownerCtx, mode: "fast" });
   const sent = JSON.stringify(geminiCalls[1].body);
   assert.ok(sent.includes(r1.id));
-  assert.ok(!/8680003\d{3}/.test(sent), "no phone number in what was sent");
+  assert.ok(/8680003\d{3}/.test(sent), "the customer's phone number, as in the repair window");
 });
 
 await test("endpoint: status reports the provider and its key", async () => {
