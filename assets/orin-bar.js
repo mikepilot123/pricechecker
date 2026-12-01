@@ -45,6 +45,7 @@
         <div class="orin-bar-inputrow">
           <svg class="icon" aria-hidden="true"><use href="#i-orin"></use></svg>
           <input id="orinBarInput" type="text" role="combobox" aria-expanded="true" aria-controls="orinBarList" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search, or tell Sorin what to do…" />
+          <button type="button" class="orin-bar-mic" data-bar-mic aria-label="Dictate" title="Speak instead of typing (or hold ${MOD})" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg></button>
           <button type="button" class="orin-bar-x" data-bar-close aria-label="Close"><span class="orin-kbd">Esc</span></button>
         </div>
         <div class="orin-bar-answer" id="orinBarAnswer" role="status" aria-live="polite" hidden></div>
@@ -71,6 +72,7 @@
     const input = $("orinBarInput");
     input.value = "";
     input.disabled = false;
+    $("orinBar").querySelector("[data-bar-mic]").hidden = !Recognition;
     hideAnswer();
     renderContext();
     refreshRecords("");
@@ -194,6 +196,7 @@
 
   function onBarClick(e) {
     if (e.target.closest("[data-bar-close]")) { closeBar(); return; }
+    if (e.target.closest("[data-bar-mic]")) { toggleBarDictation(); return; }
     if (e.target.closest("[data-bar-drop-ctx]")) { bar.useRepair = false; renderContext(); render(); $("orinBarInput").focus(); return; }
     const item = e.target.closest("[data-bar-item]");
     if (item) { choose(bar.items[Number(item.dataset.barItem)]); return; }
@@ -562,7 +565,15 @@
       const t = rewritable(el) ? targetFor(el, false) : null;
       // Selected text in a box: rewrite it. Otherwise: the command bar.
       const selected = t && (el.isContentEditable ? !window.getSelection().isCollapsed : el.selectionStart !== el.selectionEnd);
-      if (selected) openRewrite(t); else openBar();
+      if (selected) { openRewrite(t); return; }
+      openBar();
+      // Keep holding ⌘ after ⌘K and the bar starts listening (letting go first cancels this).
+      if (holdEnabled() && Recognition && !hold.session) {
+        hold.down = true;
+        clearTimeout(hold.timer);
+        hold.timer = setTimeout(startHold, HOLD_MS + 300);
+        hold.skipNext = true;
+      }
     } else if (e.code === "KeyL" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       closeBar();
@@ -662,7 +673,20 @@
 
   function startHold() {
     hold.timer = null;
-    if (!hold.down || hold.session || !available() || !holdEnabled() || !Recognition || API().voiceBusy()) return;
+    if (!hold.down || !holdEnabled()) return;
+    beginDictation(false);
+  }
+
+  // Dictation from the bar's microphone button: tap to start, tap again to finish.
+  function toggleBarDictation() {
+    if (hold.session) { endHold(false); return; }
+    $("orinBarInput").focus();
+    beginDictation(true);
+  }
+
+  // tap: started from a button (finish by tapping again) rather than by holding the key.
+  function beginDictation(tap) {
+    if (hold.session || !available() || !Recognition || API().voiceBusy()) return;
     let target = null;
     let active = document.activeElement;
     if (!typable(active) || active.closest("#orinHoldPill")) {
@@ -678,7 +702,7 @@
       target = { el: active, start: active.selectionStart ?? active.value.length, end: active.selectionEnd ?? active.value.length };
     }
     const rec = new Recognition();
-    const session = { rec, target, heard: "", failed: "", released: false };
+    const session = { rec, target, heard: "", failed: "", released: false, tap };
     hold.session = session;
     rec.lang = speechLang();
     rec.continuous = true;
@@ -687,11 +711,13 @@
     rec.onresult = (e) => {
       session.heard = Array.from(e.results).map((r) => r[0].transcript.trim()).filter(Boolean).join(" ");
       if (!session.released) pill(`<span class="orin-hold-dot"></span><span>${esc(session.heard || "Listening…")}</span>`);
+      setMicState(true);
     };
     rec.onerror = (e) => { session.failed = e.error || "error"; };
     rec.onend = () => {
       if (hold.session !== session) return;
       hold.session = null;
+      setMicState(false);
       if (session.cancelled) { hidePill(); return; }
       if (session.heard) {
         insertAt(target, session.heard);
@@ -700,17 +726,24 @@
         pill(esc(API().voiceError(session.failed)), "error");
         setTimeout(hidePill, 4000);
       } else {
-        pill("Didn't catch that — hold " + (isMac ? "⌘" : "Ctrl") + " and try again.");
+        pill(session.tap ? "Didn't catch that — tap the microphone and try again." : "Didn't catch that — hold " + (isMac ? "⌘" : "Ctrl") + " and try again.");
         setTimeout(hidePill, 1800);
       }
     };
     try {
       rec.start();
-      pill(`<span class="orin-hold-dot"></span><span>Listening… let go of ${isMac ? "⌘" : "Ctrl"} to finish</span>`);
+      pill(`<span class="orin-hold-dot"></span><span>${tap ? "Listening… tap the microphone to finish" : `Listening… let go of ${isMac ? "⌘" : "Ctrl"} to finish`}</span>`);
+      setMicState(true);
     } catch (_) {
       hold.session = null;
       hidePill();
+      setMicState(false);
     }
+  }
+
+  function setMicState(on) {
+    const btn = $("orinBar")?.querySelector("[data-bar-mic]");
+    if (btn) { btn.classList.toggle("is-on", on); btn.setAttribute("aria-pressed", String(on)); }
   }
 
   function endHold(discard) {
@@ -733,6 +766,8 @@
       hold.down = true;
       clearTimeout(hold.timer);
       hold.timer = setTimeout(startHold, HOLD_MS);
+    } else if (hold.skipNext) {
+      hold.skipNext = false; // the K of the ⌘K that just opened the bar
     } else if (hold.down) {
       // ⌘+C, ⌘+K and so on: not a dictation hold.
       if (hold.session) endHold(true);
