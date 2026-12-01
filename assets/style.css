@@ -9763,6 +9763,11 @@ body.orin-vm-open { overflow: hidden; }
 .orin-perm-row .select-wrap { flex: 0 0 150px; }
 .orin-perms-sub { display: grid; gap: 8px; margin-left: 28px; padding-left: 10px; border-left: 2px solid var(--border); }
 .orin-perms-sub.is-disabled { opacity: 0.5; }
+.orin-perm-groupbox { display: grid; gap: 8px; }
+.orin-perm-groupbox[hidden], .orin-perm-item[hidden] { display: none; }
+.orin-perm-search { position: relative; }
+.orin-perm-search .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-dim); pointer-events: none; }
+.orin-perm-search .text-input { width: 100%; padding-left: 36px; }
 
 /* ---- Sorin shortcut: pixel mascot (replaces the round button) ------------- */
 .orin-fab {

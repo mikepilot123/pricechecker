@@ -1740,7 +1740,9 @@
         ? `<label class="reclaim-toggle"><input type="checkbox" id="${id}" ${level === "owner" ? "checked" : ""} /><span><strong>${esc(label)}</strong><small>${esc(hint)} Owner only.</small></span></label>`
         : `<div class="orin-perm-row"><label for="${id}"><strong>${esc(label)}</strong><small>${esc(hint)}</small></label>
           <span class="select-wrap"><select class="text-input select-input" id="${id}">${levels.map(([value, title]) => `<option value="${value}" ${value === level ? "selected" : ""}>${title}</option>`).join("")}</select></span></div>`;
-      return parent ? `<div class="orin-perms-sub" id="${id}_row">${control}</div>` : control;
+      const row = parent ? `<div class="orin-perms-sub" id="${id}_row">${control}</div>` : control;
+      const words = [permission.group, label, hint, ownerOnly ? "owner only" : ""].join(" ").toLowerCase();
+      return `<div class="orin-perm-item" data-perm-text="${esc(words)}">${row}</div>`;
     };
     modal.innerHTML = `
       <div class="modal-panel orin-settings-panel" role="dialog" aria-modal="true" aria-labelledby="orinSettingsTitle">
@@ -1832,7 +1834,10 @@
             <section class="orin-settings-form orin-perms" data-orin-tab="permissions" aria-labelledby="orinPermsTitle">
               <h4 id="orinPermsTitle">What Sorin can change</h4>
               <p class="orin-fine">Sorin applies allowed routine edits when asked. Financial changes require an owner to save the draft.</p>
-              ${[...groups].map(([group, permissions]) => `<p class="orin-perms-group">${esc(group)}</p>${permissions.map(permissionRow).join("")}`).join("")}
+              <div class="orin-perm-search"><svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+                <input type="search" id="orinPermSearch" class="text-input" placeholder="Search, e.g. prices, stock, invoice" aria-label="Search what Sorin can change" autocomplete="off" /></div>
+              ${[...groups].map(([group, permissions]) => `<div class="orin-perm-groupbox" data-perm-group="${esc(group.toLowerCase())}"><p class="orin-perms-group">${esc(group)}</p>${permissions.map(permissionRow).join("")}</div>`).join("")}
+              <p class="orin-fine" id="orinPermNone" hidden>Nothing matches. Try another word, like price, stock, repair or invoice.</p>
             </section>
           <section class="orin-settings-form orin-pin-section" data-orin-tab="security" aria-labelledby="orinPinTitle">
             <h4 id="orinPinTitle">Owner PIN</h4>
@@ -1954,6 +1959,24 @@
     };
     for (const { key } of catalog) $("orinPerm_" + key).onchange = syncPermSub;
     syncPermSub();
+    // Narrow "What Sorin can change" to the edits matching every typed word
+    // (a group's name shows its whole group). Only hides rows — every
+    // permission is still read and saved.
+    $("orinPermSearch").oninput = (e) => {
+      const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let any = false;
+      modal.querySelectorAll("[data-perm-group]").forEach((box) => {
+        let shown = 0;
+        box.querySelectorAll("[data-perm-text]").forEach((item) => {
+          const text = box.dataset.permGroup + " " + item.dataset.permText;
+          item.hidden = !words.every((word) => text.includes(word));
+          if (!item.hidden) shown++;
+        });
+        box.hidden = !shown;
+        any ||= shown > 0;
+      });
+      $("orinPermNone").hidden = any;
+    };
     const readPermissions = () => Object.fromEntries(catalog.map(({ key }) => [key, readPermission(key)]));
     $("orinSettingsSave").onclick = async () => {
       const budget = Number($("orinSetBudget").value);
