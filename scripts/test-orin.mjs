@@ -923,6 +923,19 @@ await test("endpoint: rewrite swaps in new wording using the open repair's facts
   await db.exec("DELETE FROM tickets WHERE customer_name = 'Rewrite Test'");
 });
 
+await test("Sorin is told why a change is unavailable: hidden on this device, owner only, or switched off", async () => {
+  const perms = { createInvoice: "everyone", editInvoice: "owner", bankTransaction: "off" };
+  const hiddenHere = agent.preamble({ role: "owner", hidden: ["invoiceFigures"], deviceId: "d", perms }, { view: "invoices" });
+  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Invoice figures \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in owner mode: [^.]*Create invoices/);
+  assert.doesNotMatch(hiddenHere.match(/Switched off in Sorin settings[^.]*\./)?.[0] || "", /Create invoices/, "not blamed on Sorin's settings");
+  const staff = agent.preamble({ role: "employee", hidden: [], deviceId: "d", perms }, null);
+  assert.match(staff, /Owner only — they need to tap Owner mode[^.]*Edit existing invoices/);
+  assert.match(staff, /Switched off in Sorin settings \(gear → What Sorin can change\): [^.]*Record cash or bank deposits/);
+  assert.doesNotMatch(staff, /Create invoices/, "allowed for everyone, so not listed");
+  const owner = agent.preamble({ role: "owner", hidden: [], deviceId: "d", perms }, null);
+  assert.doesNotMatch(owner, /Unavailable on this device|Owner only/);
+});
+
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
   const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
   script = [{ text: "Two repairs are waiting for parts." }];

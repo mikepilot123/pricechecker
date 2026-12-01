@@ -33,6 +33,7 @@ import { listReminders, addReminder, updateReminder, deleteReminder } from "../l
 // accountSummary survives, for the Dashboard's residual "card takings owed"
 // tile; the historical data and library code are otherwise untouched.
 import { accountSummary } from "../lib/card-payments.js";
+import { cashCountDays, saveCashCount, deleteCashCount } from "../lib/cash-counts.js";
 import { listBankTransactions, bankAccountSummary, addBankTransaction, updateBankTransaction, deleteBankTransaction, addCashDepositToBank, depositRepairPayment, refundRepairPayment } from "../lib/bank-transactions.js";
 import { listPartsOrders, addPartsOrder, updatePartsOrder, deletePartsOrder, renamePartsShipment, setPartsShipmentPaymentStatus } from "../lib/parts-orders.js";
 import { extractPartsFromPdf } from "../lib/parts-order-extraction.js";
@@ -62,6 +63,9 @@ const SECTION_GUARDED_ACTIONS = {
   updateBankTransaction: ["accounting"],
   deleteBankTransaction: ["accounting"],
   addCashDepositToBank: ["accounting"],
+  listCashCounts: ["accounting"],
+  saveCashCount: ["accounting"],
+  deleteCashCount: ["accounting"],
   listExpenses: ["accounting"],
   deleteExpense: ["accounting"],
   getExpenseCashSync: ["accounting"],
@@ -413,6 +417,16 @@ export default async function handler(req, res) {
     }
     if (action === "syncExpensesToCash") {
       return res.status(200).json({ ok: true, ...(await syncExpensesToCash()) });
+    }
+    // Accounting → Cash count: opening and end-of-day counts of the cash drawer.
+    if (action === "listCashCounts") {
+      return res.status(200).json({ ok: true, ...(await cashCountDays({ from: body.from, to: body.to, days: body.days })) });
+    }
+    if (action === "saveCashCount") {
+      return res.status(200).json({ ok: true, day: await saveCashCount(body) });
+    }
+    if (action === "deleteCashCount") {
+      return res.status(200).json({ ok: true, removed: await deleteCashCount(body) });
     }
     if (action === "listBankTransactions") {
       return res.status(200).json({ ok: true, transactions: await listBankTransactions() });

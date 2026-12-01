@@ -1071,6 +1071,8 @@
     });
   }
 
+  // Sorin created, edited or emailed an invoice (assets/orin.js): refresh the list if it's been opened.
+  window.RPC_INVOICES_RELOAD = () => (list.loaded ? loadInvoiceList() : null);
   window.addEventListener("rpc-enter-invoices", () => {
     bindInvoiceList();
     loadInvoiceList();

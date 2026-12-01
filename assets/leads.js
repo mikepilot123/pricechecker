@@ -812,4 +812,6 @@
   }
 
   window.addEventListener("rpc-enter-leads", () => loadLeads());
+  // Sorin added or changed a lead (assets/orin.js): show it straight away.
+  window.RPC_LEADS_RELOAD = () => loadLeads({ force: true });
 })();
