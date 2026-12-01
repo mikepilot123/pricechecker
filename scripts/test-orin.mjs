@@ -947,11 +947,11 @@ await test("endpoint: rewrite swaps in new wording using the open repair's facts
 });
 
 await test("Sorin is told why a change is unavailable: hidden on this device, owner only, or switched off", async () => {
-  const perms = { createInvoice: "everyone", editInvoice: "owner", bankTransaction: "off" };
-  const hiddenHere = agent.preamble({ role: "owner", hidden: ["invoiceFigures"], deviceId: "d", perms }, { view: "invoices" });
-  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Invoice figures \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in owner mode: [^.]*Edit existing invoices/);
-  assert.doesNotMatch(hiddenHere.match(/Switched off in Sorin settings[^.]*\./)?.[0] || "", /Edit existing invoices/, "not blamed on Sorin's settings");
-  assert.doesNotMatch(hiddenHere, /Create invoices/, "every device can create invoices");
+  const perms = { createInvoice: "everyone", editInvoice: "owner", bankTransaction: "off", updatePartsOrder: "everyone" };
+  const hiddenHere = agent.preamble({ role: "owner", hidden: ["invoiceFigures", "partsOrders"], deviceId: "d", perms }, { view: "invoices" });
+  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Parts orders \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in owner mode: [^.]*Update parts order status/);
+  assert.doesNotMatch(hiddenHere.match(/Switched off in Sorin settings[^.]*\./)?.[0] || "", /Update parts order status/, "not blamed on Sorin's settings");
+  assert.doesNotMatch(hiddenHere, /Invoice figures|Create invoices|Edit existing invoices|Email invoices|Change a repair's price/, "hiding invoice figures blocks no change");
   const staff = agent.preamble({ role: "employee", hidden: [], deviceId: "d", perms }, null);
   assert.match(staff, /Owner only — they need to tap Owner mode[^.]*Edit existing invoices/);
   assert.match(staff, /Switched off in Sorin settings \(gear → What Sorin can change\): [^.]*Record cash or bank deposits/);
@@ -972,7 +972,19 @@ await test("invoice figures don't matter: staff on a device that hides them can 
   const made = await confirmMoneyChange({ payload: out.changeDraft.payload, signature: out.changeDraft.signature }, hiddenStaff);
   assert.ok(made.number, "created");
   assert.equal((await listInvoices()).length, before + 1);
-  assert.equal(made.canEmail, false, "emailing still follows its own rules on this device");
+  assert.equal(made.canEmail, true, "and email it");
+});
+
+await test("invoice figures only hide the summary totals: an owner on such a device can edit and email invoices, and change prices", async () => {
+  const hiddenOwner = { ...ownerCtx, hidden: ["invoiceFigures"], canSeeMoney: false, changeIntent: true };
+  const names = toolsFor(hiddenOwner).map((t) => t.name);
+  for (const name of ["edit_invoice", "draft_invoice_email", "draft_invoice", "draft_repair_price", "draft_lead_quote"]) assert.ok(names.includes(name), name);
+  assert.ok(!names.includes("business_summary") && !names.includes("outstanding_balances"), "the totals stay hidden");
+  const { createInvoice, listInvoices } = await import("../lib/invoices.js");
+  const inv = await createInvoice({ billTo: { name: "Figures Hidden Edit (test)" }, items: [{ description: "Case", qty: 1, rate: 100 }] });
+  const edited = JSON.parse((await runTool("edit_invoice", { invoice: inv.number, notes: "Thanks for your business" }, hiddenOwner)).content);
+  assert.ok(!edited.error, JSON.stringify(edited));
+  assert.equal((await listInvoices()).find((i) => i.number === inv.number).notes, "Thanks for your business");
 });
 
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
@@ -1932,7 +1944,7 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
 
   // Guards: staff, hidden figures, permission off, a tampered address.
   assert.match((await draftOf({ invoice: inv.number }, { ...staffCtx, perms: { emailInvoice: "owner" } })).content, /Not permitted/);
-  assert.match((await draftOf({ invoice: inv.number }, { ...ctx, hidden: ["invoiceFigures"] })).content, /Not permitted/);
+  assert.ok(JSON.parse((await draftOf({ invoice: inv.number }, { ...ctx, hidden: ["invoiceFigures"] })).content).changeDraft, "hiding invoice figures doesn't stop emailing");
   assert.ok(!toolsFor({ ...ctx, perms: { emailInvoice: "off" } }).some((t) => t.name === "draft_invoice_email"));
   assert.equal((await save({ ...draft, payload: draft.payload.replace("mailfake@example.test", "attacker@example.test") })).payload.ok, false, "a changed address doesn't verify");
   assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).payload.ok, false, "another device can't send this draft");
