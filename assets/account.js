@@ -540,5 +540,5 @@
 
   // Let other modules (the ticket form in assets/intake.js) push a change in
   // and have this tab reflect it without a reload.
-  window.RPC_ACCOUNT_REFRESH = () => loadAll(true);
+  window.RPC_ACCOUNT_REFRESH = () => { window.dispatchEvent(new Event("rpc-cash-changed")); return loadAll(true); };
 })();

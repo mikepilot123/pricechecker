@@ -10025,3 +10025,58 @@ body.orin-vm-open { overflow: hidden; }
 @keyframes orin-hold-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.5); opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .orin-hold-dot { animation: none; } }
 @media print { .orin-hold-pill { display: none !important; } }
+
+/* ---- Accounting → Cash count (assets/cash-count.js) ------------------------- */
+.cc-intro { margin: 4px 0 14px; color: var(--text-dim); max-width: 70ch; }
+.cc-today { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.cc-card { display: grid; gap: 8px; align-content: start; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; }
+.cc-card > button { justify-self: start; }
+.cc-amount { font: 600 1.9rem/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.cc-empty { margin: 0; color: var(--text-dim); }
+.cc-fine { margin: 0; font-size: 0.82rem; color: var(--text-dim); }
+.cc-fine.is-short, .cc-table small.is-short { color: var(--danger); }
+.cc-fine.is-over, .cc-table small.is-over { color: #b45309; }
+.cc-sum { display: grid; gap: 4px; margin: 0; }
+.cc-sum div { display: flex; justify-content: space-between; gap: 12px; font-size: 0.9rem; }
+.cc-sum dt { color: var(--text-dim); }
+.cc-sum dd { margin: 0; font-variant-numeric: tabular-nums; }
+.cc-sum .cc-sum-total { border-top: 1px solid var(--border); padding-top: 6px; font-weight: 600; }
+.cc-sum .cc-sum-total dt { color: var(--text); }
+.cc-counted { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cc-counted strong { font: 600 1.4rem/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.cc-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+.cc-badge.is-ok { background: #e7f6ec; color: #17663a; }
+.cc-badge.is-short { background: #fdecec; color: var(--danger); }
+.cc-badge.is-over { background: #fdf3e6; color: #8a4b0c; }
+.cc-tiles strong.cc-neg { color: var(--danger); }
+.cc-table-wrap { overflow-x: auto; }
+.cc-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.cc-table th { text-align: left; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-dim); padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.cc-table td { padding: 10px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; vertical-align: top; white-space: nowrap; }
+.cc-table td small { display: block; font-size: 0.74rem; }
+.cc-row-edit { padding: 4px 10px; font-size: 0.82rem; }
+@media (max-width: 699.98px) {
+  .cc-table thead { display: none; }
+  .cc-table, .cc-table tbody, .cc-table tr, .cc-table td { display: block; width: 100%; }
+  .cc-table tr { border: 1px solid var(--border); border-radius: var(--radius-md, 12px); margin-bottom: 10px; padding: 6px 4px; background: var(--card); }
+  .cc-table td { display: flex; justify-content: space-between; gap: 12px; border: 0; padding: 5px 10px; white-space: normal; }
+  .cc-table td::before { content: attr(data-label); color: var(--text-dim); font-size: 0.8rem; }
+  .cc-table td:first-child { font-weight: 700; }
+  .cc-table td:last-child::before { content: none; }
+  .cc-table td > span { text-align: right; }
+  .cc-table td small { display: block; }
+}
+.cc-modal { max-width: 520px; }
+.cc-day-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.cc-day-pick[hidden] { display: none; }
+.cc-mode { margin-bottom: 10px; }
+.cc-pieces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+.cc-pieces[hidden] { display: none; }
+.cc-piece { display: grid; grid-template-columns: 48px minmax(0, 1fr) 84px; align-items: center; gap: 8px; }
+.cc-piece-label { font-weight: 700; }
+.cc-piece .text-input { min-width: 0; text-align: right; }
+.cc-piece-total { text-align: right; color: var(--text-dim); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.cc-running { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 14px 0 10px; font-size: 0.95rem; }
+.cc-running strong { font: 600 1.4rem/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.cc-remove { margin-right: auto; color: var(--danger); }
+@media (max-width: 459.98px) { .cc-pieces { grid-template-columns: 1fr; } }
