@@ -187,8 +187,10 @@
           <div class="orin-thread" id="orinThread" aria-live="polite"></div>
           <form class="orin-composer" id="orinForm" autocomplete="off">
             <div class="orin-context" id="orinContext" hidden></div>
+            <div class="orin-mentions" id="orinMentions" hidden></div>
+            <div class="orin-mention-menu" id="orinMentionMenu" role="listbox" aria-label="Customers and repairs" hidden></div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything about the shop…"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin anything — type @ for a customer or repair" aria-autocomplete="list" aria-controls="orinMentionMenu"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
@@ -203,6 +205,7 @@
       </section>`;
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
     $("orinInput").addEventListener("keydown", (e) => {
+      if (mentionKeydown(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         // Nothing typed and an expense card is waiting: Enter saves it (or Save all).
@@ -210,7 +213,12 @@
         send();
       }
     });
-    $("orinInput").addEventListener("input", autosize);
+    $("orinInput").addEventListener("input", () => { autosize(); updateMentionMenu(); });
+    $("orinInput").addEventListener("click", updateMentionMenu);
+    $("orinInput").addEventListener("blur", () => setTimeout(closeMentionMenu, 150));
+    $("orinMentionMenu").addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the box
+    $("orinMentionMenu").addEventListener("click", (e) => { const opt = e.target.closest("[data-mention]"); if (opt) pickMention(Number(opt.dataset.mention)); });
+    $("orinMentions").addEventListener("click", (e) => { const b = e.target.closest("[data-unmention]"); if (b) { mentions.splice(Number(b.dataset.unmention), 1); renderMentions(); $("orinInput").focus(); } });
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
     $("orinMic").addEventListener("click", toggleDictation);
     $("orinSpeakBtn").addEventListener("click", () => { unlockSpeech(); setSpeakAll(!speakAll); });
@@ -383,6 +391,118 @@
     if (label) $("orinClearContext").onclick = () => { pageContext = null; renderContext(); };
   }
 
+  // ---- @-mentions: point Sorin at a customer or repair ---------------------------
+  // Typing "@" (at the start or after a space) searches customers and repairs;
+  // picking one puts "@Name" / "@#ID" in the text and a chip above the box.
+  // The chips go with the next question (page.mentions) and the server hands
+  // Sorin those records, so it knows exactly who or what is meant.
+  let mentions = [];
+  let mentionResults = [];
+  let mentionActive = 0;
+  let mentionSeq = 0;
+  let mentionTimer = null;
+  const mentionLabel = (m) => (m.type === "repair" ? "#" + m.id : m.name || m.phone);
+  function mentionQuery() {
+    const el = $("orinInput");
+    if (el.selectionStart !== el.selectionEnd) return null;
+    const before = el.value.slice(0, el.selectionStart);
+    const match = before.match(/(?:^|\s)@([^@\n]{0,40})$/);
+    if (!match || match[1].split(/\s+/).length > 3) return null;
+    return { query: match[1], start: el.selectionStart - match[1].length - 1 };
+  }
+  function closeMentionMenu() {
+    clearTimeout(mentionTimer);
+    mentionSeq++;
+    mentionResults = [];
+    const menu = $("orinMentionMenu");
+    if (menu) { menu.hidden = true; menu.innerHTML = ""; }
+  }
+  function updateMentionMenu() {
+    const q = mentionQuery();
+    if (!q) { closeMentionMenu(); return; }
+    clearTimeout(mentionTimer);
+    const seq = ++mentionSeq;
+    mentionTimer = setTimeout(async () => {
+      let data;
+      try { data = await post({ action: "mentionSearch", query: q.query.trim() }); } catch (_) { return; }
+      if (seq !== mentionSeq) return; // something newer was typed
+      mentionResults = [...(data.customers || []), ...(data.repairs || [])];
+      mentionActive = 0;
+      renderMentionMenu(q.query.trim());
+    }, 150);
+  }
+  function renderMentionMenu(query) {
+    const menu = $("orinMentionMenu");
+    if (!mentionResults.length) {
+      menu.innerHTML = `<p class="orin-mention-empty">${query ? `No customer or repair matches “${esc(query)}”.` : "No repairs yet."}</p>`;
+      menu.hidden = false;
+      return;
+    }
+    let lastType = "";
+    menu.innerHTML = mentionResults.map((m, i) => {
+      const head = m.type !== lastType ? `<p class="orin-mention-head">${m.type === "customer" ? "Customers" : "Repairs"}</p>` : "";
+      lastType = m.type;
+      const title = m.type === "customer" ? esc(m.name || m.phone) : `#${esc(m.id)} · ${esc(m.customer || "No name")}`;
+      const sub = m.type === "customer"
+        ? [m.phone, `${m.repairs} repair${m.repairs === 1 ? "" : "s"}`, m.lastDevice].filter(Boolean).map(esc).join(" · ")
+        : [m.device, m.status].filter(Boolean).map(esc).join(" · ");
+      return `${head}<button type="button" class="orin-mention-opt" role="option" id="orinMentionOpt${i}" data-mention="${i}" aria-selected="${i === mentionActive}">
+        <svg class="icon" aria-hidden="true"><use href="#${m.type === "customer" ? "i-user" : "i-device"}"></use></svg>
+        <span><strong>${title}</strong><small>${sub}</small></span></button>`;
+    }).join("");
+    menu.hidden = false;
+    $("orinInput").setAttribute("aria-activedescendant", "orinMentionOpt" + mentionActive);
+  }
+  function mentionKeydown(e) {
+    const menu = $("orinMentionMenu");
+    if (!menu || menu.hidden) return false;
+    if (e.key === "Escape") { e.preventDefault(); closeMentionMenu(); return true; }
+    if (!mentionResults.length) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      mentionActive = (mentionActive + (e.key === "ArrowDown" ? 1 : -1) + mentionResults.length) % mentionResults.length;
+      menu.querySelectorAll("[data-mention]").forEach((b) => b.setAttribute("aria-selected", String(Number(b.dataset.mention) === mentionActive)));
+      $("orinMentionOpt" + mentionActive)?.scrollIntoView({ block: "nearest" });
+      $("orinInput").setAttribute("aria-activedescendant", "orinMentionOpt" + mentionActive);
+      return true;
+    }
+    if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Tab") { e.preventDefault(); pickMention(mentionActive); return true; }
+    return false;
+  }
+  function pickMention(index) {
+    const m = mentionResults[index];
+    const q = mentionQuery();
+    if (!m || !q) { closeMentionMenu(); return; }
+    const pick = m.type === "repair" ? { type: "repair", id: m.id, hint: [m.customer, m.device].filter(Boolean).join(" · ") }
+      : { type: "customer", name: m.name, phone: m.phone, hint: m.phone || "" };
+    const el = $("orinInput");
+    const token = "@" + mentionLabel(pick) + " ";
+    el.value = el.value.slice(0, q.start) + token + el.value.slice(el.selectionStart);
+    const caret = q.start + token.length;
+    el.setSelectionRange(caret, caret);
+    if (!mentions.some((x) => mentionLabel(x) === mentionLabel(pick)) && mentions.length < 6) mentions.push(pick);
+    closeMentionMenu();
+    renderMentions();
+    autosize();
+    el.focus();
+  }
+  function renderMentions() {
+    const box = $("orinMentions");
+    if (!box) return;
+    box.hidden = !mentions.length;
+    box.innerHTML = mentions.map((m, i) => `<span class="orin-mention-chip" title="${esc(m.hint || "")}">
+      <svg class="icon" aria-hidden="true"><use href="#${m.type === "customer" ? "i-user" : "i-device"}"></use></svg>@${esc(mentionLabel(m))}
+      <button type="button" data-unmention="${i}" aria-label="Remove ${esc(mentionLabel(m))}">×</button></span>`).join("");
+  }
+  // The picks for this question; cleared once it's sent.
+  function takeMentions() {
+    const picked = mentions.map(({ hint, ...m }) => m);
+    mentions = [];
+    renderMentions();
+    closeMentionMenu();
+    return picked.length ? picked : undefined;
+  }
+
   // ---- Asking -------------------------------------------------------------------
   // opts.voiceMode: asked in voice mode — the answer is kept short and voice
   // mode reads it itself. Resolves to { raw, error }.
@@ -400,6 +520,7 @@
       think.checked = false;
       stopSpeaking();
     }
+    const mentioned = takeMentions();
     if (textArg == null) { input.value = ""; autosize(); }
     addMessage("user", `<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
@@ -422,7 +543,7 @@
       const res = await fetch(ORIN_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, page: spoken ? { ...(pageContext || {}), voice: true } : pageContext }),
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, page: spoken || mentioned ? { ...(pageContext || {}), ...(spoken ? { voice: true } : {}), ...(mentioned ? { mentions: mentioned } : {}) } : pageContext }),
         signal: busy.signal,
       });
       const type = res.headers.get("content-type") || "";

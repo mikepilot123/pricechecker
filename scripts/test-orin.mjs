@@ -794,6 +794,39 @@ await test("endpoint: a spoken question asks for a short, speakable answer", asy
   assert.doesNotMatch(lastUserText(), /asked by voice/, "only a real true turns voice on");
 });
 
+await test("endpoint: @-mentioned customers and repairs reach Sorin as context", async () => {
+  const { addTicket } = await import("../lib/tickets.js");
+  const watch = await addTicket({ customerName: "Rivalto Mentiontest", phone: "868 555 0199", device: "Apple Watch SE 44MM", deviceColor: "Midnight", issues: "Screen" });
+  const phone = await addTicket({ customerName: "Rivalto Mentiontest", phone: "868-555-0199", device: "iPhone 12" });
+  const search = async (query) => (await call(orinApi, { action: "mentionSearch", query }, staffCredential)).payload;
+  const byName = await search("rivalto ment");
+  assert.deepEqual(byName.customers, [{ type: "customer", name: "Rivalto Mentiontest", phone: "868-555-0199", repairs: 2, lastDevice: "iPhone 12" }]);
+  assert.deepEqual(byName.repairs.map((r) => r.id).sort(), [watch.id, phone.id].sort());
+  assert.equal((await search("5550199")).customers[0].repairs, 2, "found by phone digits");
+  const byId = await search("#" + watch.id);
+  assert.equal(byId.repairs[0].id, watch.id);
+  assert.deepEqual(byId.customers.length, 0, "a repair number isn't a customer match");
+  assert.equal((await search("apple watch se")).customers.length, 0, "a device match doesn't offer its owner as a customer");
+  assert.ok((await search("")).repairs.length > 0, "recent repairs before anything is typed");
+
+  const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
+  script = [{ text: "Noted." }];
+  await call(orinApi, { action: "ask", question: "Remind us to call @Rivalto Mentiontest about @#" + watch.id, page: { view: "intake", mentions: [
+    { type: "repair", id: "#" + watch.id }, { type: "customer", name: "Rivalto Mentiontest", phone: "868 555 0199" }, { type: "bogus", id: "x" },
+  ] } }, staffCredential);
+  const sent = lastUserText();
+  assert.match(sent, /@-mentioned these records/);
+  assert.match(sent, new RegExp(`repair #${watch.id}; Rivalto Mentiontest \\(868 555 0199\\); Apple Watch SE 44MM · Midnight; issues: Screen`));
+  assert.match(sent, new RegExp(`customer Rivalto Mentiontest \\(868 555 0199\\): 2 repairs — #${phone.id} iPhone 12`));
+  script = [{ text: "Nothing there." }];
+  await call(orinApi, { action: "ask", question: "what about @#NOPE", page: { view: "intake", mentions: [{ type: "repair", id: "NOPE" }] } }, staffCredential);
+  assert.match(lastUserText(), /repair #NOPE: not found/);
+  script = [{ text: "Plain." }];
+  await call(orinApi, { action: "ask", question: "what's waiting on parts", page: { view: "intake" } }, staffCredential);
+  assert.doesNotMatch(lastUserText(), /@-mentioned/);
+  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[watch.id, phone.id]]); // later tests count repairs
+});
+
 await test("endpoint: owner can switch Sorin off; it stays off for everyone until switched on", async () => {
   await call(orinApi, { action: "saveSettings", settings: { enabled: false, monthlyBudgetUsd: 25 }, ownerPin: "9876" }, ownerCredential);
   const st = await call(orinApi, { action: "status" }, staffCredential);

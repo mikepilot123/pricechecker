@@ -21,6 +21,7 @@ import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../
 import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 import { saveNoteFromChat } from "../lib/orin/notes.js";
+import { searchMentions, cleanMentions } from "../lib/orin/mentions.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
@@ -202,6 +203,10 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, suggestions: [] });
       }
     }
+    // "@" in the chat box: customers and repairs to pick from (no AI call).
+    if (action === "mentionSearch") {
+      return res.status(200).json({ ok: true, ...(await searchMentions(body.query)) });
+    }
     if (action === "status") {
       const budget = await budgetStatus(settings);
       purgeOldConversations(settings.retentionDays).catch(() => {});
@@ -353,6 +358,7 @@ async function streamAnswer(req, res, body, ctx) {
         customer: String(body.page.customer || "").slice(0, 80) || undefined,
         customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,
         customerChannel: String(body.page.customerChannel || "").slice(0, 40) || undefined,
+        mentions: cleanMentions(body.page.mentions),
       }
     : null;
   try {
