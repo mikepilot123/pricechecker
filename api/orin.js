@@ -22,6 +22,8 @@ import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 import { saveNoteFromChat } from "../lib/orin/notes.js";
 import { searchMentions, cleanMentions } from "../lib/orin/mentions.js";
+import { listSenders } from "../lib/email.js";
+import { buildBriefing, listReports, saveReport, deleteReport, sendReport, describeReport, REPORT_KINDS, WEEKDAYS } from "../lib/orin/briefing.js";
 import { rewriteText } from "../lib/orin/rewrite.js";
 import { undoChange } from "../lib/orin/undo.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
@@ -203,6 +205,28 @@ export default async function handler(req, res) {
       } catch (err) {
         console.warn("Sorin suggestions failed:", err?.message || err);
         return res.status(200).json({ ok: true, suggestions: [] });
+      }
+    }
+    // Today's briefing: built from the records, no AI call (so it's free and can't invent anything).
+    if (action === "briefing") {
+      return res.status(200).json({ ok: true, briefing: await buildBriefing(ctx) });
+    }
+    // Scheduled report emails (owner): list, add/change, remove, send one now.
+    if (["listReports", "saveReport", "deleteReport", "sendReportNow"].includes(action)) {
+      if (ownerOnly()) return;
+      try {
+        if (action === "saveReport") await saveReport(body.report || {});
+        if (action === "deleteReport") await deleteReport(String(body.id || ""));
+        if (action === "sendReportNow") {
+          const report = (await listReports()).find((r) => r.id === String(body.id || ""));
+          if (!report) throw new Error("There's no such report.");
+          const sent = await sendReport(report);
+          return res.status(200).json({ ok: true, sent });
+        }
+        const senders = await listSenders();
+        return res.status(200).json({ ok: true, reports: (await listReports()).map((r) => ({ ...r, label: describeReport(r) })), kinds: REPORT_KINDS, weekdays: WEEKDAYS, canSend: senders.length > 0 });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: err.message });
       }
     }
     // "@" in the chat box: customers and repairs to pick from (no AI call).

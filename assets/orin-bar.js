@@ -123,7 +123,10 @@
     const items = [];
     if (!q) {
       // Mid-conversation the box is for replying, so the starter examples step aside.
-      if (!threadLive()) for (const [text, hint] of examples()) items.push({ kind: "fill", icon: "i-orin", title: text.trim() || text, sub: hint, text });
+      if (!threadLive()) {
+        items.push({ kind: "briefing", icon: "i-clipboard", title: "Today's briefing", sub: "What needs attention today" });
+        for (const [text, hint] of examples()) items.push({ kind: "fill", icon: "i-orin", title: text.trim() || text, sub: hint, text });
+      }
       for (const r of bar.records.repairs.slice(0, 4)) items.push(repairItem(r, "Recent repair"));
       return items;
     }
@@ -133,15 +136,16 @@
       .filter((p) => p.label && p.target !== "orin" && p.label.toLowerCase().includes(lower))
       .slice(0, 3)
       .map((p) => ({ kind: "page", icon: "i-arrow-up", title: `Go to ${p.label}`, sub: "Page", target: p.target }));
-    const customers = bar.records.customers.map((c) => ({ kind: "customer", icon: "i-user", title: c.name || c.phone, sub: [c.phone, `${c.repairs} repair${c.repairs === 1 ? "" : "s"}`, c.lastDevice].filter(Boolean).join(" · "), customer: c }));
+    const customers = bar.records.customers.map((c) => ({ kind: "customer", icon: "i-user", title: c.name || c.phone, sub: [c.phone, c.repairs ? `${c.repairs} repair${c.repairs === 1 ? "" : "s"}` : "", c.invoices ? `${c.invoices} invoice${c.invoices === 1 ? "" : "s"}` : "", c.lastDevice].filter(Boolean).join(" · "), customer: c }));
     const repairs = bar.records.repairs.map((r) => repairItem(r, "Repair"));
     const chat = { kind: "chat", icon: "i-chat", title: "Ask Sorin about this in the chat", sub: "Opens a new chat with what you're looking at" };
+    if (/^(today'?s )?brief/i.test(q)) items.push({ kind: "briefing", icon: "i-clipboard", title: "Today's briefing", sub: "What needs attention today" });
     if (threadLive()) {
       const reply = { kind: "run", icon: "i-orin", title: `Reply: “${q}”`, sub: "Continues this conversation with Sorin" };
-      return [reply, ...pages, ...customers, ...repairs];
+      return [reply, ...items, ...pages, ...customers, ...repairs];
     }
     const run = { kind: "run", icon: "i-orin", title: `Do it: “${q}”`, sub: "Sorin does it now — you can undo it" };
-    return looksLikeRequest(q) ? [run, chat, ...pages, ...customers, ...repairs] : [...pages, ...customers, ...repairs, run, chat];
+    return looksLikeRequest(q) ? [run, chat, ...items, ...pages, ...customers, ...repairs] : [...items, ...pages, ...customers, ...repairs, run, chat];
   }
   const repairItem = (r, sub) => ({ kind: "repair", icon: "i-device", title: `#${r.id} · ${r.customer || "No name"}`, sub: [sub, r.device, r.status].filter(Boolean).join(" · "), repair: r });
 
@@ -234,6 +238,7 @@
     if (!item) return;
     const q = bar.query.trim();
     if (item.kind === "fill") { fillInput(item.text); return; }
+    if (item.kind === "briefing") { closeBar(); API().showBriefing?.(); return; }
     if (item.kind === "run") { if (q) runQuick(q); return; }
     const repairId = bar.useRepair ? currentRepairId() : "";
     const view = currentView();

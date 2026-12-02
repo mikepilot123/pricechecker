@@ -683,7 +683,7 @@ await test("permissions: the owner chooses what Sorin can change, and every path
   assert.ok(okDraft, "an ordinary change still works");
   // The save path checks too (a card prepared before the switch changed).
   assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: { id: plain.id, updatedAt: okDraft.updatedAt, amount: 25, date: okDraft.date, category: "Parts", vendor: "Perm (test)", notes: "", repairId: r1.id }, ownerPin: "9876" }, ownerCredential)).payload.error, /Linking expenses to repairs is switched off/);
-  assert.match(agent.preamble(o, null), /Prepare new expenses.*bank or cash withdrawals.*repair supplier costs.*Link expenses to repairs/);
+  assert.match(agent.preamble(o, null), /Add new expenses.*bank or cash withdrawals.*repair supplier costs.*Link expenses to repairs/);
   // Changing off entirely.
   await save({ editExpenses: false });
   s = await settingsNow();
@@ -985,6 +985,148 @@ await test("invoice figures only hide the summary totals: an owner on such a dev
   const edited = JSON.parse((await runTool("edit_invoice", { invoice: inv.number, notes: "Thanks for your business" }, hiddenOwner)).content);
   assert.ok(!edited.error, JSON.stringify(edited));
   assert.equal((await listInvoices()).find((i) => i.number === inv.number).notes, "Thanks for your business");
+});
+
+await test("no invented records: a repair or invoice number that isn't in the system is never shown", async () => {
+  await reset();
+  const { recordNumbers, inventedRecords } = await import("../lib/orin/grounding.js");
+  const fake = "There are 41 repairs currently in progress or ready:\n- Received (6):\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50\n- Keisha Gomez — Samsung S23 Ultra, [repair #TMX1R2W61](#repair/TMX1R2W61)\n- Marcus Singh — MacBook Pro 14, repair #TMX1R3X72";
+  assert.deepEqual(recordNumbers(fake).repairs, ["TMX1R1V50", "TMX1R2W61", "TMX1R3X72"]);
+  assert.deepEqual((await inventedRecords(fake)).map((r) => r.id), ["TMX1R1V50", "TMX1R2W61", "TMX1R3X72"]);
+  assert.deepEqual(await inventedRecords(`Repair #${r4.id} is waiting for parts; repair #${r1.id.toLowerCase()} is in.`), [], "real numbers pass, in any case");
+  assert.deepEqual(await inventedRecords("There is no repair #TMNOPE99.", "status of repair #TMNOPE99?"), [], "a number the person typed can be talked about");
+  assert.deepEqual((await inventedRecords("Invoice INV-987654 is unpaid.")).map((r) => r.id), ["INV-987654"]);
+
+  // The list behind the counts: every open repair is in the tool's result, under its status.
+  const wip = JSON.parse((await runTool("work_in_progress", {}, staffCtx)).content);
+  const listed = Object.values(wip.repairsByStatus).flat();
+  assert.equal(listed.length, wip.totals.inProgress + wip.totals.readyForCollection, "every open repair is listed");
+  assert.ok(wip.repairsByStatus["Waiting for Parts"].some((line) => line.startsWith(r4.id + " — ")));
+  assert.equal(wip.repairsNotListed, 0);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Only state records that the tools returned/);
+
+  // Made-up rows: taken off the screen, and the model is told to answer again from the records.
+  const events = [];
+  script = [{ tools: [{ name: "work_in_progress" }] }, { text: fake }, { text: `One repair is open: repair #${r4.id}, waiting for parts.` }];
+  const fixed = await agent.askOrin({ question: "List the repairs in progress by status", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(fixed.answer, `One repair is open: repair #${r4.id}, waiting for parts.`);
+  assert.ok(events.some((e) => e.type === "restart"), "the invented answer is cleared from the screen");
+  const retry = JSON.stringify(seen.at(-1).messages.at(-1).content);
+  assert.match(retry, /do not exist in the shop's system: repair #TMX1R1V50, repair #TMX1R2W61, repair #TMX1R3X72/);
+  assert.match(retry, /Never invent or guess/);
+  assert.doesNotMatch(retry, /Daniel Roberts/, "the invented rows aren't fed back as if they were facts");
+  const saved = (await store.getMessages(fixed.conversationId)).at(-1);
+  assert.doesNotMatch(saved.content, /TMX1R1V50|Daniel Roberts/, "nothing invented is saved in the conversation");
+
+  // Still inventing on the second try: those lines are removed and the person is told.
+  events.length = 0;
+  script = [{ text: fake }, { text: `Open repairs:\n- Real one, repair #${r4.id}\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50` }];
+  const stripped = await agent.askOrin({ question: "List the repairs in progress", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.match(stripped.answer, new RegExp(`repair #${r4.id}`));
+  assert.doesNotMatch(stripped.answer.split("_Sorin left out")[0], /TMX1R1V50|Daniel Roberts/);
+  assert.match(stripped.answer, /Sorin left out 1 record it couldn't find in your system \(repair #TMX1R1V50\)/);
+  const shown = events.slice(events.map((e) => e.type).lastIndexOf("restart")).filter((e) => e.type === "text").map((e) => e.delta).join("");
+  assert.doesNotMatch(shown.split("_Sorin left out")[0], /Daniel Roberts/, "what's on screen has no invented row");
+
+  // A truthful answer isn't asked twice.
+  script = [{ tools: [{ name: "work_in_progress" }] }, { text: `Repair #${r4.id} is waiting for parts.` }];
+  const before = seen.length;
+  await agent.askOrin({ question: "What's open?", ctx: staffCtx });
+  assert.equal(seen.length - before, 2, "no extra request");
+});
+
+await test("a single expense is saved straight away with Undo; a batch gets one Undo for all of it", async () => {
+  await reset();
+  const { listExpenses } = await import("../lib/expenses.js");
+  const { undoChange } = await import("../lib/orin/undo.js");
+  const o = { ...ownerCtx, hidden: [] };
+  const active = async () => (await listExpenses()).filter((e) => !e.deleted);
+  const before = (await active()).length;
+  const events = [];
+  // "I paid…" isn't phrased as a command, and still saves.
+  script = [{ tools: [{ name: "log_expense", input: { amount: 350, vendor: "Ainsley (undo test)", category: "Parts", notes: "iPhone screen" } }] }, { text: "Saved: TT$350 to Ainsley for parts today. You can undo it." }];
+  const out = await agent.askOrin({ question: "I paid Ainsley 350 for the iPhone screen", ctx: o, emit: (e) => events.push(e) });
+  assert.match(out.answer, /Saved/);
+  const saved = (await active()).find((e) => e.vendor === "Ainsley (undo test)");
+  assert.ok(saved, "saved without a card");
+  assert.equal(Number(saved.amount), 350);
+  assert.ok(!events.some((e) => e.type === "expenseDraft"), "no confirm card");
+  const undo = events.find((e) => e.type === "undo")?.undo;
+  assert.match(undo.label, /Remove the TT\$350 expense to Ainsley/);
+  assert.ok(!JSON.stringify(seen.at(-1).messages).includes(undo.signature), "the model never sees the undo token");
+  assert.match((await undoChange(undo, o)).message, /Removed the expense/);
+  assert.equal((await active()).length, before, "undone");
+  await assert.rejects(undoChange(undo, { ...o, deviceId: "another" }), /another device/);
+
+  // Guards are the same as before: owner, Accounting visible, permission on.
+  assert.match((await runTool("log_expense", { amount: 10 }, staffCtx)).content, /Not permitted/);
+  assert.match((await runTool("log_expense", { amount: 10 }, { ...o, hidden: ["accounting"] })).content, /Not permitted/);
+  assert.ok(!toolsFor({ ...o, perms: { addExpenses: "off" } }).some((t) => t.name === "log_expense"));
+  assert.match((await runTool("log_expense", { amount: 10, date: "2999-01-01" }, o)).content, /error/i);
+
+  const batch = await runTool("log_expenses", { expenses: [{ amount: 20, vendor: "Batch A (undo test)" }, { amount: 30, vendor: "Batch B (undo test)" }] }, o);
+  assert.equal(JSON.parse(batch.content).count, 2);
+  assert.equal(JSON.parse(batch.content).undo, undefined, "stripped from what the model reads");
+  assert.match(batch.undo.label, /Remove these 2 expenses/);
+  await undoChange(batch.undo, o);
+  assert.equal((await active()).length, before);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /To add ONE expense: log_expense/);
+});
+
+await test("payments and check-ins by chat: a card first, then the same records the repair window makes", async () => {
+  await reset();
+  const { addTicket, getTicketById } = await import("../lib/tickets.js");
+  const { confirmMoneyChange } = await import("../lib/orin/change-tools.js");
+  const { createInvoice, getInvoiceForTicket } = await import("../lib/invoices.js");
+  const staff = { ...staffCtx, hidden: ["invoiceFigures", "dashboard", "targets", "accounting", "partsOrders"] };
+  for (const name of ["draft_repair_payment", "draft_checkin"]) assert.ok(toolsFor(staff).some((t) => t.name === name), name + " is offered to staff");
+  const draftOf = async (name, input, ctx = staff) => JSON.parse((await runTool(name, input, ctx)).content);
+  const cashIn = async (id) => Number((await db.query("SELECT COALESCE(SUM(amount), 0) AS n FROM bank_transactions WHERE deleted_at IS NULL AND account_type = 'cash' AND kind = 'deposit' AND reference = $1", ["Repair #" + id])).rows[0].n);
+
+  // ---- "Kobe paid $300 cash for the charging port" ----
+  const t = await addTicket({ customerName: "Kobe Paytest", phone: "868 555 0111", device: "iPhone 11", deviceColor: "Black", issues: "Charging Port", repairCost: 500, amountPaid: 100 });
+  await createInvoice({ billTo: { name: "Kobe Paytest" }, items: [{ description: "iPhone 11 Repair", detail: "Charging Port", qty: 1, rate: 500 }], paymentMade: 100, ticketIds: [t.id] });
+  const pay = await draftOf("draft_repair_payment", { id: t.id, amount: 300, method: "cash" });
+  assert.equal(pay.changeDraft.button, "Record payment");
+  assert.match(pay.changeDraft.lines.join("\n"), /TT\$300\.00 by cash → Cash on hand/);
+  assert.match(pay.changeDraft.lines.join("\n"), /Paid so far TT\$100\.00 of TT\$500\.00 · after this TT\$100\.00 still due/);
+  assert.equal(Number((await getTicketById(t.id)).amountPaid), 100, "nothing recorded until the card is confirmed");
+  const done = await confirmMoneyChange(pay.changeDraft, staff);
+  assert.match(done.message, /Payment recorded on repair #\w+: TT\$300\.00 by cash\. Paid so far TT\$400\.00, TT\$100\.00 still due/);
+  const after = await getTicketById(t.id);
+  assert.equal(Number(after.amountPaid), 400);
+  assert.equal(after.paymentMethod, "cash");
+  assert.equal(await cashIn(t.id), 300, "the cash is in Cash on hand");
+  assert.equal(Number((await getInvoiceForTicket(t.id)).paymentMade), 400, "and on the repair's invoice");
+  await assert.rejects(confirmMoneyChange(pay.changeDraft, staff), /changed since the card was made/);
+  assert.equal(Number((await getTicketById(t.id)).amountPaid), 400, "a second tap doesn't record it twice");
+  assert.equal(await cashIn(t.id), 300);
+  // Guards.
+  assert.match((await draftOf("draft_repair_payment", { id: t.id, amount: 150, method: "transfer" })).error, /more than the TT\$100\.00 still due/);
+  assert.match((await draftOf("draft_repair_payment", { id: "NOPE12345", amount: 10, method: "cash" })).error, /Repair not found/);
+  assert.match((await runTool("draft_repair_payment", { id: t.id, amount: 50, method: "card" }, staff)).content, /Invalid input/);
+  assert.ok(!toolsFor({ ...staff, perms: { recordPayment: "off" } }).some((x) => x.name === "draft_repair_payment"));
+  await assert.rejects(confirmMoneyChange((await draftOf("draft_repair_payment", { id: t.id, amount: 100, method: "transfer" })).changeDraft, { ...staff, deviceId: "another" }), /another device/);
+  await assert.rejects(confirmMoneyChange((await draftOf("draft_repair_payment", { id: t.id, amount: 100, method: "transfer" })).changeDraft, { ...staff, perms: { recordPayment: "owner" } }), /not permitted/);
+
+  // ---- "New repair: Vanessa, iPhone 13, black, cracked screen" ----
+  const count = async () => Number((await db.query("SELECT COUNT(*) AS n FROM tickets WHERE customer_name = 'Vanessa Checkintest'")).rows[0].n);
+  assert.match((await runTool("draft_checkin", { customerName: "Vanessa Checkintest", device: "iPhone 13", issues: "Cracked screen" }, staff)).content, /deviceColor/, "the colour is required");
+  const check = await draftOf("draft_checkin", { customerName: "Vanessa Checkintest", phone: "868 555 0122", device: "iPhone 13", deviceColor: "Black", issues: "Cracked screen", repairCost: 900 });
+  assert.equal(check.changeDraft.button, "Check in");
+  assert.match(check.changeDraft.lines.join("\n"), /Vanessa Checkintest · 868 555 0122\niPhone 13 · Black\nIssue: Cracked screen\nPrice TT\$900\.00\nStatus: Received/);
+  assert.equal(await count(), 0, "nothing logged until the card is confirmed");
+  const made = await confirmMoneyChange(check.changeDraft, staff);
+  assert.match(made.message, /checked in for Vanessa Checkintest: iPhone 13 · Black — Received/);
+  const logged = await getTicketById(made.id);
+  assert.deepEqual([logged.customerName, logged.phone, logged.device, logged.deviceColor, logged.issues, logged.status, Number(logged.repairCost)], ["Vanessa Checkintest", "868 555 0122", "iPhone 13", "Black", "Cracked screen", "Received", 900]);
+  assert.equal((await confirmMoneyChange(check.changeDraft, staff)).id, made.id, "a second tap returns the same repair");
+  assert.equal(await count(), 1);
+  assert.ok(!toolsFor({ ...staff, perms: { checkInRepair: "off" } }).some((x) => x.name === "draft_checkin"));
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_repair_payment/);
+  assert.doesNotMatch(agent.ORIN_SYSTEM_PROMPT, /You cannot send money, record a repair payment/);
+
+  await db.exec(`DELETE FROM bank_transactions WHERE reference = 'Repair #${t.id}'; DELETE FROM custom_invoices WHERE ticket_id = '${t.id}'; DELETE FROM ticket_versions WHERE ticket_id IN ('${t.id}', '${made.id}'); DELETE FROM tickets WHERE id IN ('${t.id}', '${made.id}');`);
 });
 
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
@@ -1378,6 +1520,22 @@ await test("live voice: tool calls run with chat's permissions and note rules; t
   assert.notEqual(other.payload.conversationId, id, "another device can't write into this conversation");
 });
 
+await test("Gemini: invented repair numbers are caught and the answer is asked again from the records", async () => {
+  geminiCalls.length = 0;
+  const say = (text) => ({ chunks: [{ candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] });
+  geminiScript = [
+    { chunks: [{ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "work_in_progress", args: {} } }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
+    say("Received (6):\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50\n- Keisha Gomez — Samsung S23 Ultra, repair #TMX1R2W61"),
+    say(`One repair is open: repair #${r4.id}, waiting for parts.`),
+  ];
+  const events = [];
+  const result = await agent.askOrin({ question: "List repairs in progress by status", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(result.answer, `One repair is open: repair #${r4.id}, waiting for parts.`);
+  assert.ok(events.some((e) => e.type === "restart"));
+  assert.equal(geminiCalls.length, 3);
+  assert.match(JSON.stringify(geminiCalls[2].body.contents.at(-1)), /do not exist in the shop's system: repair #TMX1R1V50, repair #TMX1R2W61/);
+});
+
 await test("save as note: by repair number or customer + device; asks which when several match", async () => {
   const { listTicketNotes } = await import("../lib/tickets.js");
   const byId = await call(orinApi, { action: "saveNote", repair: "#" + r1.id, note: "**Screen** ordered from Ainsley." }, staffCredential);
@@ -1705,7 +1863,7 @@ await test("edit tools respect their catalog levels; invoice previews validate w
     assert.equal(visible("employee", "owner"), false, tool.name);
     assert.equal(visible("employee", "everyone"), !(permissionDef(tool.perm).ownerOnly || tool.access.owner), tool.name);
     const result = await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } });
-    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : /Ask explicitly/);
+    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : ["draft_repair_payment", "draft_checkin"].includes(tool.name) ? /Invalid input/ : /Ask explicitly/);
   }
   assert.equal(config.may({ editExpenses: false }, "editWithdrawals", "owner"), false);
 });
