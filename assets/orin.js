@@ -1970,7 +1970,7 @@
   }
 
   // Sorin settings are split into tabs; the last one opened is reopened.
-  const SETTINGS_TABS = [["usage", "Usage"], ["ai", "AI & budget"], ["voice", "Voice"], ["suppliers", "Suppliers"], ["permissions", "What Sorin can change"], ["security", "Owner PIN"]];
+  const SETTINGS_TABS = [["usage", "Usage"], ["ai", "AI & budget"], ["voice", "Voice"], ["suppliers", "Suppliers"], ["permissions", "What Sorin can change"], ["reports", "Scheduled reports"], ["security", "Owner PIN"]];
   let settingsTab = "usage";
   const supplierRow = (x) => `<div class="orin-sup-row">
       <input class="text-input" data-sup-name maxlength="60" placeholder="Name, e.g. MobileSentrix" aria-label="Supplier name" value="${esc(x.name || "")}" />
@@ -2115,6 +2115,29 @@
               ${[...groups].map(([group, permissions]) => `<div class="orin-perm-groupbox" data-perm-group="${esc(group.toLowerCase())}"><p class="orin-perms-group">${esc(group)}</p>${permissions.map(permissionRow).join("")}</div>`).join("")}
               <p class="orin-fine" id="orinPermNone" hidden>Nothing matches. Try another word, like price, stock, repair or invoice.</p>
             </section>
+          <section class="orin-settings-form orin-reports" data-orin-tab="reports" aria-labelledby="orinReportsTitle">
+            <h4 id="orinReportsTitle">Scheduled reports</h4>
+            <p class="orin-fine">Emails Sorin sends you on a schedule, around 6am, from the shop's email account (Settings → Email). Built straight from your records — no AI, so they're free and can't invent anything.</p>
+            <div id="orinReportsList"><p class="orin-fine">Loading…</p></div>
+            <div class="orin-report-form">
+              <label class="field-label" for="orinReportKind">Report</label>
+              <div class="select-wrap"><select id="orinReportKind" class="text-input select-input">
+                <option value="briefing">Morning briefing — what needs attention today</option>
+                <option value="weekly">Weekly summary — revenue, invoiced, expenses, what's unpaid</option>
+              </select></div>
+              <label class="field-label" for="orinReportFreq">How often</label>
+              <div class="orin-report-when">
+                <div class="select-wrap"><select id="orinReportFreq" class="text-input select-input"><option value="daily">Every day</option><option value="weekly">Once a week</option></select></div>
+                <div class="select-wrap" id="orinReportDayWrap" hidden><select id="orinReportDay" class="text-input select-input" aria-label="Day of the week">
+                  ${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((d, i) => `<option value="${i}" ${i === 5 ? "selected" : ""}>${d}</option>`).join("")}
+                </select></div>
+              </div>
+              <label class="field-label" for="orinReportTo">Send to</label>
+              <input id="orinReportTo" class="text-input" type="email" multiple autocomplete="email" placeholder="you@example.com" />
+              <p class="field-error" id="orinReportError" role="status" hidden></p>
+              <div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinReportAdd">Add report</button></div>
+            </div>
+          </section>
           <section class="orin-settings-form orin-pin-section" data-orin-tab="security" aria-labelledby="orinPinTitle">
             <h4 id="orinPinTitle">Owner PIN</h4>
             ${data.ownerPinSource === "server"
@@ -2201,6 +2224,52 @@
     };
     $("orinSupList").onclick = (e) => { if (e.target.closest("[data-sup-remove]")) e.target.closest(".orin-sup-row").remove(); };
     $("orinSetProvider").addEventListener("change", () => { $("orinOpenAiModels").hidden = $("orinSetProvider").value !== "openai"; });
+    // ---- Scheduled reports ----
+    const reportError = (msg) => { const el = $("orinReportError"); el.textContent = msg || ""; el.hidden = !msg; };
+    const drawReports = (out) => {
+      const list = $("orinReportsList");
+      if (!list) return;
+      if (!out.ok) { list.innerHTML = `<p class="field-error">${esc(out.error || "Couldn't load the reports.")}</p>`; return; }
+      list.innerHTML = (out.canSend ? "" : `<p class="field-error">No email account is set up to send from yet — add one in Settings → Email first.</p>`)
+        + (out.reports.length ? out.reports.map((r) => `<div class="orin-report-row">
+            <div><strong>${esc(r.label)}</strong><small>To ${esc(r.to.join(", "))}${r.lastSent ? ` · last sent ${esc(r.lastSent)}` : " · not sent yet"}${r.lastError ? ` · <span class="field-error">last attempt failed: ${esc(r.lastError)}</span>` : ""}</small></div>
+            <div class="orin-report-actions"><button type="button" class="ghost-btn" data-report-send="${esc(r.id)}">Send now</button><button type="button" class="ghost-btn" data-report-del="${esc(r.id)}">Remove</button></div>
+          </div>`).join("") : `<p class="orin-fine">No scheduled reports yet.</p>`);
+    };
+    const loadReports = async () => { try { drawReports(await post({ action: "listReports" })); } catch (err) { drawReports({ ok: false, error: err.message }); } };
+    if (ownerPin()) loadReports(); else $("orinReportsList").innerHTML = `<p class="orin-fine">Tap Owner mode to set up scheduled reports.</p>`;
+    $("orinReportFreq").onchange = (e) => { $("orinReportDayWrap").hidden = e.target.value !== "weekly"; };
+    $("orinReportKind").onchange = (e) => { if (e.target.value === "weekly") { $("orinReportFreq").value = "weekly"; $("orinReportDayWrap").hidden = false; } };
+    $("orinReportAdd").onclick = async (e) => {
+      reportError("");
+      e.target.disabled = true;
+      try {
+        const out = await post({ action: "saveReport", report: { kind: $("orinReportKind").value, frequency: $("orinReportFreq").value, weekday: Number($("orinReportDay").value), to: $("orinReportTo").value } });
+        if (!out.ok) throw new Error(out.error);
+        $("orinReportTo").value = "";
+        drawReports(out);
+        window.RPC_TOAST?.("Report scheduled.", { tone: "success" });
+      } catch (err) { reportError(err.message); } finally { e.target.disabled = false; }
+    };
+    $("orinReportsList").onclick = async (e) => {
+      const send = e.target.closest("[data-report-send]");
+      const del = e.target.closest("[data-report-del]");
+      if (!send && !del) return;
+      const btn = send || del;
+      btn.disabled = true;
+      try {
+        if (send) {
+          const out = await post({ action: "sendReportNow", id: send.dataset.reportSend });
+          if (!out.ok) throw new Error(out.error);
+          window.RPC_TOAST?.(`Sent to ${out.sent.to.join(", ")}.`, { tone: "success" });
+          btn.disabled = false;
+        } else {
+          const out = await post({ action: "deleteReport", id: del.dataset.reportDel });
+          if (!out.ok) throw new Error(out.error);
+          drawReports(out);
+        }
+      } catch (err) { window.RPC_TOAST?.(err.message); btn.disabled = false; }
+    };
     $("orinSetHold").onchange = (e) => { try { localStorage.setItem("rpc_hold_dictate", e.target.checked ? "1" : "0"); } catch (_) { /* private mode */ } };
     $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
     $("orinVoiceSample").onclick = async () => {
@@ -2611,7 +2680,64 @@
     // The chat is built on first open.
     if ($("orinInput")) ready(); else setTimeout(ready, 60);
   }
+  // ---- Today's briefing: once a day when the app opens, and on request ------------------
+  // Built from the records on the server (no AI), so it's instant and free.
+  const BRIEFING_SEEN = "rpc_briefing_seen";
+  async function showBriefing({ auto = false } = {}) {
+    if (!credential()) return;
+    let data;
+    try { data = await post({ action: "briefing" }); } catch (err) { if (!auto) window.RPC_TOAST?.("Couldn't load today's briefing: " + err.message); return; }
+    const b = data.briefing;
+    if (auto) {
+      store.set(BRIEFING_SEEN, b.date);
+      if (!b.sections.length) return; // nothing needs attention: don't interrupt
+    }
+    let panel = $("orinBriefing");
+    if (!panel) {
+      panel = document.createElement("section");
+      panel.id = "orinBriefing";
+      panel.className = "orin-briefing";
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-labelledby", "orinBriefingTitle");
+      document.body.appendChild(panel);
+      panel.addEventListener("click", (e) => {
+        if (e.target.closest("[data-briefing-close]")) { panel.hidden = true; return; }
+        const ask = e.target.closest("[data-briefing-ask]");
+        if (ask) { panel.hidden = true; window.RPC_ORIN_API.askInChat({ question: ask.dataset.briefingAsk, view: window.RPC_CURRENT_VIEW || "" }); }
+      });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) panel.hidden = true; });
+    }
+    const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "America/Port_of_Spain" }).format(new Date()));
+    const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+    panel.innerHTML = `
+      <div class="orin-briefing-head">
+        <div><p class="modal-eyebrow">Sorin · ${esc(b.date)}</p><h3 id="orinBriefingTitle">${greeting} — today's briefing</h3></div>
+        <button type="button" class="modal-close" data-briefing-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
+      </div>
+      <p class="orin-briefing-headline">${esc(b.headline)}</p>
+      <div class="orin-briefing-body">
+        ${b.sections.length ? b.sections.map((s) => `<details class="orin-briefing-sec${s.alert ? " is-alert" : ""}" ${b.sections.length <= 3 ? "open" : ""}>
+          <summary><strong>${esc(s.title)}</strong><span class="orin-briefing-count">${s.count}</span></summary>
+          <ul>${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}${s.more ? `<li class="orin-fine">…and ${s.more} more</li>` : ""}</ul>
+          <button type="button" class="orin-chip" data-briefing-ask="${esc(s.ask)}">Ask Sorin about this</button>
+        </details>`).join("") : `<p class="orin-fine">${b.totals.openRepairs} repair${b.totals.openRepairs === 1 ? "" : "s"} in progress and ${b.totals.readyForCollection} ready for collection — nothing overdue.</p>`}
+      </div>
+      <p class="orin-fine orin-briefing-foot">Open it again any time from the search bar (${/Mac|iPhone|iPad/i.test(navigator.platform || "") ? "⌘K" : "Ctrl+K"} → Today's briefing).</p>`;
+    panel.hidden = false;
+    panel.querySelector("[data-briefing-close]").focus({ preventScroll: true });
+  }
+  function maybeShowBriefing() {
+    const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
+    if (!credential() || !navBtn || navBtn.hidden) return;
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Port_of_Spain" }).format(new Date());
+    if (store.get(BRIEFING_SEEN) === today) return;
+    showBriefing({ auto: true });
+  }
+  // A moment after the app has loaded (and signed in), so it doesn't compete with the first paint.
+  window.addEventListener("load", () => setTimeout(maybeShowBriefing, 2500));
+
   window.RPC_ORIN_API = {
+    showBriefing: () => showBriefing(),
     available: () => {
       const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
       return !!credential() && !!navBtn && !navBtn.hidden;

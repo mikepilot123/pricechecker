@@ -11,6 +11,7 @@ import { ensureSchema, sql } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden, listDevices } from "../lib/devices.js";
+import { runScheduledReports } from "../lib/orin/briefing.js";
 import {
   getCiSettings, saveCiSettings, ciAllowed, audit, getChannel, upsertChannel, channelError, ingestMessages, getContact,
   siblingContacts, messagesForContacts, ticketsForContact, findContacts, listContacts, linkContact, unlinkTicket,
@@ -145,8 +146,11 @@ async function dailyJob(req, res) {
   if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(403).json({ ok: false });
   if (isReadOnlyDeployment()) return res.status(200).json({ ok: true, skipped: "preview" });
   await ensureSchema();
+  // Sorin's scheduled report emails go first, so a problem elsewhere can't hold them up.
+  let reports;
+  try { reports = await runScheduledReports(); } catch (err) { reports = { error: String(err?.message || err).slice(0, 200) }; }
   const report = await runDaily();
-  return res.status(200).json({ ok: true, ...report });
+  return res.status(200).json({ ok: true, ...report, reports });
 }
 
 export async function runDaily({ now = new Date() } = {}) {
