@@ -2175,7 +2175,7 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
   // Natural requests count; Sorin is told how.
   const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
   for (const q of ["Email the invoice to Lorenzo", "send Marcus his invoice", "Can you email INV-000123 to the customer?", "resend the invoice"]) assert.ok(CHANGE_REQUEST.test(q), q);
-  assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_invoice_email/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /send_invoice_email/);
   const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
   assert.ok(catalog.some((p) => p.key === "emailInvoice" && p.group === "Invoices"));
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'; DELETE FROM email_accounts;");
@@ -2223,13 +2223,13 @@ await test("owner PIN: Sorin settings can change it — owner session plus the c
   await call(intake, { action: "setOwnerPin", ownerPin: "4321", newOwnerPin: "9876" }, ownerCredential); // restore for any later tests
 });
 
-await test("owner can edit an existing invoice directly without changing payments or repair links", async () => {
+await test("Sorin edits an existing invoice directly (owner or staff) without changing payments or repair links", async () => {
   const { createInvoice, getInvoiceById, updateInvoice } = await import("../lib/invoices.js");
   const inv = await createInvoice({ billTo: { name: "Edit Fake (test)", email: "old@example.test" }, items: [{ description: "Case", qty: 1, rate: 100 }], paymentMade: 20 });
   const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { editInvoice: "owner" } };
   const edit = (input, c = ctx) => runTool("edit_invoice", { invoice: inv.number, ...input }, c);
   assert.equal((await edit({ lineEdits: [{ line: 1, rate: 150 }] }, { ...ctx, changeIntent: false })).isError, true);
-  assert.equal((await edit({ notes: "test" }, staffCtx)).isError, true);
+  assert.equal((await edit({ notes: "test" }, { ...staffCtx, changeIntent: true, perms: { editInvoice: "owner" } })).isError, true, "staff are refused when the owner restricts it");
   assert.equal((await edit({ notes: "test" }, { ...ctx, perms: { editInvoice: "off" } })).isError, true);
   assert.equal((await edit({ paymentMade: 0 })).isError, true);
   assert.equal((await edit({ lineEdits: [{ line: 1, rate: 10 }] })).isError, true);
@@ -2242,7 +2242,14 @@ await test("owner can edit an existing invoice directly without changing payment
   assert.equal(saved.billTo.name, "Corrected Fake (test)");
   await assert.rejects(updateInvoice(inv.id, { notes: "stale" }, { expectedRevision: inv.updatedAt }), /changed/);
   const linked = await createInvoice({ billTo: { name: "Linked Edit Fake (test)" }, items: [{ description: "Repair", rate: 100 }], ticketIds: [r1.id] });
-  assert.equal((await runTool("edit_invoice", { invoice: linked.number, lineEdits: [{ line: 1, rate: 150 }] }, ctx)).isError, true);
+  // A repair-linked invoice can be edited too; the repair's price follows the invoice.
+  const { getTicketById, updateTicket } = await import("../lib/tickets.js");
+  const before = (await getTicketById(r1.id)).repairCost;
+  const linkedEdit = await runTool("edit_invoice", { invoice: linked.number, lineEdits: [{ line: 1, rate: 150 }] }, ctx);
+  assert.equal(linkedEdit.isError, false, linkedEdit.content);
+  assert.equal(Number((await getTicketById(r1.id)).repairCost), 150);
+  assert.equal(JSON.parse(linkedEdit.content).repairsUpdated[0].repair, r1.id);
+  await updateTicket({ id: r1.id, repairCost: before });
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%';");
 
 });
@@ -2729,6 +2736,53 @@ await test("supplier emails: asking about a supplier by name searches Gmail for 
   await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
   delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   setGmailFetch(null); gemini.setGeminiFetch(null);
+});
+
+await test("invoice from chat: staff change 'Diagnostic' to 'Battery Replacement' on a repair's invoice, then Sorin sends it", async () => {
+  const { createInvoice, getInvoiceById } = await import("../lib/invoices.js");
+  const { saveSender, dryRunOutbox } = await import("../lib/email.js");
+  const { getTicketById } = await import("../lib/tickets.js");
+  process.env.EMAIL_DRY_RUN = "1";
+  await db.exec("DELETE FROM email_accounts");
+  await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
+  const rep = await addRepair({ customerName: "Battery Fake (test)", device: "iPhone 11", issues: "Diagnostic", repairCost: "150" });
+  const inv = await createInvoice({ billTo: { name: "Battery Fake (test)", email: "battery@example.test" }, items: [{ description: "Diagnostic", qty: 1, rate: 150 }], ticketIds: [rep.id] });
+  // Staff, default settings (no stored levels): editing and sending are allowed.
+  const staff = { ...staffCtx, changeIntent: true, baseUrl: "https://app.test", perms: config.normalizeOrinSettings({}).permissions };
+  const edited = await runTool("edit_invoice", { invoice: inv.number, lineEdits: [{ line: 1, description: "Battery Replacement", rate: 450 }] }, staff);
+  assert.equal(edited.isError, false, edited.content);
+  const e = JSON.parse(edited.content);
+  assert.equal(e.lines[0].description, "Battery Replacement");
+  assert.equal(e.total, 450);
+  assert.equal(Number((await getTicketById(rep.id)).repairCost), 450, "the repair's price follows the invoice");
+  // Send straight from chat — no card.
+  const outBefore = dryRunOutbox.length;
+  const sent = JSON.parse((await runTool("send_invoice_email", { invoice: inv.number }, staff)).content);
+  assert.equal(sent.sent, true);
+  assert.deepEqual(sent.to, ["battery@example.test"]);
+  assert.equal(dryRunOutbox.length, outBefore + 1);
+  assert.equal(dryRunOutbox.at(-1).attachments.length, 1, "PDF attached");
+  assert.equal((await getInvoiceById(inv.id)).emails.at(-1).via, "Sorin");
+  // Asking again right away doesn't send a duplicate; "resend" does.
+  const again = JSON.parse((await runTool("send_invoice_email", { invoice: inv.number }, staff)).content);
+  assert.equal(again.alreadySent, true);
+  assert.equal(dryRunOutbox.length, outBefore + 1);
+  assert.equal(JSON.parse((await runTool("send_invoice_email", { invoice: inv.number, resend: true }, staff)).content).sent, true);
+  assert.equal(dryRunOutbox.length, outBefore + 2);
+  // Another address when given; switched off → refused; not offered without a request to change/send.
+  assert.deepEqual(JSON.parse((await runTool("send_invoice_email", { invoice: inv.number, to: "boss@example.test" }, staff)).content).to, ["boss@example.test"]);
+  assert.match((await runTool("send_invoice_email", { invoice: inv.number }, { ...staff, perms: { emailInvoice: "off" } })).content, /Not permitted|switched off/);
+  // Nothing is changed or sent unless the person's own message asked for it.
+  assert.equal((await runTool("send_invoice_email", { invoice: inv.number, resend: true }, { ...staff, changeIntent: false })).isError, true);
+  assert.equal((await runTool("edit_invoice", { invoice: inv.number, notes: "x" }, { ...staff, changeIntent: false })).isError, true);
+  // Settings saved under the old owner-only default open up once; a later choice is kept.
+  const migrated = config.normalizeOrinSettings({ permissions: { editInvoice: "owner", emailInvoice: "owner" } }).permissions;
+  assert.equal(migrated.editInvoice, "everyone"); assert.equal(migrated.emailInvoice, "everyone");
+  assert.equal(config.normalizeOrinSettings({ invoiceAccessV2: true, permissions: { editInvoice: "owner" } }).permissions.editInvoice, "owner");
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Don't send anyone to the invoice editor/);
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%'; DELETE FROM email_accounts;");
+  await db.query("DELETE FROM tickets WHERE id = $1", [rep.id]);
+  delete process.env.EMAIL_DRY_RUN;
 });
 
 console.log(`All ${passed} Sorin tests passed`);
