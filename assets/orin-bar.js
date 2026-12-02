@@ -30,7 +30,12 @@
   const REQUEST_START = /^(add|assign|book|cancel|change|clear|complete|create|mark|move|put|remind|record|remove|reopen|reschedule|schedule|set|tick|update|log|note|text|call|tell|send|email|draft|show|find|what|which|who|how|when|why|is|are|do|does|can|could|please|i )\b/i;
   const looksLikeRequest = (q) => /\s/.test(q) && (REQUEST_START.test(q) || /\?\s*$/.test(q) || q.trim().split(/\s+/).length >= 4);
 
-  const bar = { open: false, query: "", items: [], active: 0, records: { customers: [], repairs: [] }, seq: 0, timer: null, useRepair: true, running: null, returnFocus: null };
+  const bar = { open: false, query: "", items: [], active: 0, records: { customers: [], repairs: [] }, seq: 0, timer: null, useRepair: true, running: null, returnFocus: null, thread: null };
+  // The conversation in the bar: what was asked and answered, so the next thing
+  // typed continues it (same Sorin conversation) instead of starting over. Kept
+  // while the bar is closed and reopened, until "New" or 15 minutes of quiet.
+  const THREAD_IDLE_MS = 15 * 60 * 1000;
+  const threadLive = () => !!(bar.thread && bar.thread.conversationId && Date.now() - bar.thread.at < THREAD_IDLE_MS);
 
   function ensureBar() {
     let el = $("orinBar");
@@ -73,7 +78,8 @@
     input.value = "";
     input.disabled = false;
     $("orinBar").querySelector("[data-bar-mic]").hidden = !Recognition;
-    hideAnswer();
+    if (threadLive()) renderThread();
+    else { bar.thread = null; hideAnswer(); }
     renderContext();
     refreshRecords("");
     render();
@@ -116,7 +122,8 @@
     const q = bar.query.trim();
     const items = [];
     if (!q) {
-      for (const [text, hint] of examples()) items.push({ kind: "fill", icon: "i-orin", title: text.trim() || text, sub: hint, text });
+      // Mid-conversation the box is for replying, so the starter examples step aside.
+      if (!threadLive()) for (const [text, hint] of examples()) items.push({ kind: "fill", icon: "i-orin", title: text.trim() || text, sub: hint, text });
       for (const r of bar.records.repairs.slice(0, 4)) items.push(repairItem(r, "Recent repair"));
       return items;
     }
@@ -128,8 +135,12 @@
       .map((p) => ({ kind: "page", icon: "i-arrow-up", title: `Go to ${p.label}`, sub: "Page", target: p.target }));
     const customers = bar.records.customers.map((c) => ({ kind: "customer", icon: "i-user", title: c.name || c.phone, sub: [c.phone, `${c.repairs} repair${c.repairs === 1 ? "" : "s"}`, c.lastDevice].filter(Boolean).join(" · "), customer: c }));
     const repairs = bar.records.repairs.map((r) => repairItem(r, "Repair"));
-    const run = { kind: "run", icon: "i-orin", title: `Do it: “${q}”`, sub: "Sorin does it now — you can undo it" };
     const chat = { kind: "chat", icon: "i-chat", title: "Ask Sorin about this in the chat", sub: "Opens a new chat with what you're looking at" };
+    if (threadLive()) {
+      const reply = { kind: "run", icon: "i-orin", title: `Reply: “${q}”`, sub: "Continues this conversation with Sorin" };
+      return [reply, ...pages, ...customers, ...repairs];
+    }
+    const run = { kind: "run", icon: "i-orin", title: `Do it: “${q}”`, sub: "Sorin does it now — you can undo it" };
     return looksLikeRequest(q) ? [run, chat, ...pages, ...customers, ...repairs] : [...pages, ...customers, ...repairs, run, chat];
   }
   const repairItem = (r, sub) => ({ kind: "repair", icon: "i-device", title: `#${r.id} · ${r.customer || "No name"}`, sub: [sub, r.device, r.status].filter(Boolean).join(" · "), repair: r });
@@ -140,7 +151,7 @@
     const list = $("orinBarList");
     let lastGroup = "";
     list.innerHTML = bar.items.map((it, i) => {
-      const group = it.kind === "run" || it.kind === "chat" ? "Sorin" : it.kind === "page" ? "Pages" : it.kind === "customer" ? "Customers" : it.kind === "repair" ? "Repairs" : "Try";
+      const group = it.kind === "run" || it.kind === "chat" ? (threadLive() ? "Reply" : "Sorin") : it.kind === "page" ? "Pages" : it.kind === "customer" ? "Customers" : it.kind === "repair" ? "Repairs" : "Try";
       const head = group !== lastGroup ? `<p class="orin-bar-head">${group}</p>` : "";
       lastGroup = group;
       return `${head}<button type="button" class="orin-bar-opt" role="option" id="orinBarOpt${i}" data-bar-item="${i}" aria-selected="${i === bar.active}"><svg class="icon" aria-hidden="true"><use href="#${it.icon}"></use></svg><span><strong>${esc(it.title)}</strong><small>${esc(it.sub)}</small></span>${i === bar.active ? `<span class="orin-kbd" aria-hidden="true">↵</span>` : ""}</button>`;
@@ -158,7 +169,6 @@
   function onBarInput(e) {
     bar.query = e.target.value;
     bar.active = 0;
-    hideAnswer();
     render();
     refreshRecords(bar.query.trim());
   }
@@ -197,6 +207,7 @@
   function onBarClick(e) {
     if (e.target.closest("[data-bar-close]")) { closeBar(); return; }
     if (e.target.closest("[data-bar-mic]")) { toggleBarDictation(); return; }
+    if (e.target.closest("[data-bar-new]")) { newThread(); return; }
     if (e.target.closest("[data-bar-drop-ctx]")) { bar.useRepair = false; renderContext(); render(); $("orinBarInput").focus(); return; }
     const item = e.target.closest("[data-bar-item]");
     if (item) { choose(bar.items[Number(item.dataset.barItem)]); return; }
@@ -248,10 +259,43 @@
   const showAnswer = (html, tone = "") => { const a = $("orinBarAnswer"); a.hidden = false; a.className = "orin-bar-answer" + (tone ? " is-" + tone : ""); a.innerHTML = html; };
   const NEXT_LINE = /\n[ \t]*\**[ \t]*Next:[\s\S]*$/i;
   const plain = (text) => String(text || "").replace(NEXT_LINE, "").replace(/\[Records this answer used[^\]]*\]/g, "").replace(/\*\*|__|`/g, "").trim();
-  const oneLine = (text) => {
-    const first = plain(text).split(/\n\s*\n|\n(?=[-•*] )/)[0].replace(/\s+/g, " ").trim();
-    return first.length > 260 ? first.slice(0, 257).trimEnd() + "…" : first;
+  const answerText = (text) => {
+    const t = plain(text).replace(/\n{3,}/g, "\n\n");
+    return t.length > 1500 ? t.slice(0, 1497).trimEnd() + "…" : t;
   };
+
+  // The conversation so far: each question (muted) and Sorin's answer, newest
+  // last, then the latest answer's undo/card buttons and the chat link.
+  function renderThread(working = false) {
+    const t = bar.thread;
+    if (!t) { hideAnswer(); return; }
+    const last = t.turns[t.turns.length - 1];
+    const turns = t.turns.map((turn, i) => `
+      <div class="orin-bar-turn">
+        <p class="orin-bar-q">${esc(turn.q)}</p>
+        ${turn.pending ? `<p class="orin-bar-working"><span class="orin-dots"><i></i><i></i><i></i></span><span>Sorin is working…</span></p>`
+          : `<p class="orin-bar-a${turn.error ? " is-error" : ""}">${esc(turn.a)}</p>`}
+        ${!turn.pending && i === t.turns.length - 1 ? `<div class="orin-bar-actions">
+          ${(turn.undos || []).map((u, j) => `<button type="button" class="orin-chip orin-undo" data-bar-undo="${j}"><svg class="icon" aria-hidden="true"><use href="#i-undo"></use></svg>Undo: ${esc(u.label || "this change")}</button>`).join("")}
+          ${turn.drafts ? `<button type="button" class="orin-chip" data-bar-chat="${esc(t.conversationId)}">Review the card in chat</button>` : ""}
+          ${t.conversationId ? `<button type="button" class="orin-bar-link" data-bar-chat="${esc(t.conversationId)}">Open in chat</button>` : ""}
+          ${t.conversationId ? `<button type="button" class="orin-bar-link" data-bar-new>New</button>` : ""}
+        </div>` : ""}
+      </div>`).join("");
+    showAnswer(`<div class="orin-bar-thread">${turns}</div>`, last?.drafts && !working ? "draft" : "");
+    bar.undos = last?.undos || [];
+    const box = $("orinBarAnswer");
+    box.scrollTop = box.scrollHeight;
+    $("orinBarInput").placeholder = t.conversationId && !working ? "Reply to Sorin…" : "Search, or tell Sorin what to do…";
+  }
+
+  function newThread() {
+    bar.thread = null;
+    hideAnswer();
+    $("orinBarInput").placeholder = "Search, or tell Sorin what to do…";
+    render();
+    $("orinBarInput").focus();
+  }
 
   async function runQuick(question) {
     if (bar.running) return;
@@ -259,12 +303,16 @@
     const controller = new AbortController();
     bar.running = controller;
     input.disabled = true;
+    input.value = "";
     $("orinBarList").innerHTML = "";
-    showAnswer(`<p class="orin-bar-working"><span class="orin-dots"><i></i><i></i><i></i></span><span id="orinBarWorking">Sorin is working…</span></p>`);
+    if (!threadLive()) bar.thread = { conversationId: "", turns: [], at: Date.now() };
+    const turn = { q: question, a: "", pending: true, undos: [], drafts: 0 };
+    bar.thread.turns.push(turn);
+    renderThread(true);
     const repairId = bar.useRepair ? currentRepairId() : "";
-    const out = { text: "", undos: [], drafts: 0, conversationId: "", tools: [], error: "" };
+    const out = { text: "", undos: [], drafts: 0, conversationId: bar.thread.conversationId, tools: [], error: "" };
     try {
-      const res = await API().fetchStream({ action: "ask", question, conversationId: "", page: { view: currentView(), repairId: repairId || undefined, quick: true, mentions: mentionsForRepair() } }, controller.signal);
+      const res = await API().fetchStream({ action: "ask", question, conversationId: bar.thread.conversationId || "", page: { view: currentView(), repairId: repairId || undefined, quick: true, mentions: mentionsForRepair() } }, controller.signal);
       if (!(res.headers.get("content-type") || "").includes("text/event-stream")) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${res.status}`);
@@ -286,7 +334,7 @@
           else if (event.type === "restart") { out.text = ""; out.undos = []; out.drafts = 0; }
           else if (event.type === "undo") out.undos.push(event.undo);
           else if (event.type === "expenseDraft" || event.type === "changeDraft") out.drafts++;
-          else if (event.type === "tool") { out.tools.push(event.name); const w = $("orinBarWorking"); if (w) w.textContent = "Sorin is working…"; }
+          else if (event.type === "tool") out.tools.push(event.name);
           else if (event.type === "meta") out.conversationId = event.conversationId;
           else if (event.type === "done") out.conversationId = event.conversationId || out.conversationId;
           else if (event.type === "error") throw new Error(event.message);
@@ -301,21 +349,13 @@
     input.value = "";
     bar.query = "";
     // A request that failed part-way may still have changed something.
-    if (out.error) {
-      API().changed(out.tools);
-      showAnswer(`<p>${esc(out.error)}</p>`, "error");
-    } else {
-      const line = oneLine(out.text) || "Done.";
-      API().changed(out.tools);
-      showAnswer(`
-        <p>${esc(line)}</p>
-        <div class="orin-bar-actions">
-          ${out.undos.map((u, i) => `<button type="button" class="orin-chip orin-undo" data-bar-undo="${i}"><svg class="icon" aria-hidden="true"><use href="#i-undo"></use></svg>Undo: ${esc(u.label || "this change")}</button>`).join("")}
-          ${out.drafts ? `<button type="button" class="orin-chip" data-bar-chat="${esc(out.conversationId)}">Review the card in chat</button>` : ""}
-          ${out.conversationId ? `<button type="button" class="orin-bar-link" data-bar-chat="${esc(out.conversationId)}">Open in chat</button>` : ""}
-        </div>`, out.drafts ? "draft" : "");
-      bar.undos = out.undos;
-    }
+    API().changed(out.tools);
+    turn.pending = false;
+    if (out.error) { turn.a = out.error; turn.error = true; }
+    else { turn.a = answerText(out.text) || "Done."; turn.undos = out.undos; turn.drafts = out.drafts; }
+    if (out.conversationId) bar.thread.conversationId = out.conversationId;
+    bar.thread.at = Date.now();
+    renderThread();
     refreshRecords("");
     render();
     input.focus();

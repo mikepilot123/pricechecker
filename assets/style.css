@@ -9997,6 +9997,12 @@ body.orin-vm-open { overflow: hidden; }
 .orin-bar-answer { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--bg-soft); }
 .orin-bar-answer[hidden] { display: none; }
 .orin-bar-answer p { margin: 0; line-height: 1.45; }
+.orin-bar-answer { max-height: min(46vh, 420px); overflow-y: auto; }
+.orin-bar-thread { display: grid; gap: 14px; }
+.orin-bar-q { color: var(--text-dim); font-size: 0.85rem; }
+.orin-bar-q::before { content: "You: "; font-weight: 600; }
+.orin-bar-a { white-space: pre-line; margin-top: 4px !important; }
+.orin-bar-a.is-error { color: #8a1c1c; }
 .orin-bar-answer.is-error { background: #fdecec; color: #8a1c1c; }
 .orin-bar-working { display: flex; align-items: center; gap: 10px; color: var(--text-dim); }
 .orin-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
