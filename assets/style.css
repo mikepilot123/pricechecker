@@ -9403,6 +9403,11 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-composer { border-top: 1px solid var(--border); padding: 10px 16px 12px; display: grid; gap: 6px; }
 .orin-think { justify-self: end; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--orin-ink); font-size: 0.85rem; cursor: pointer; }
 .orin-think[hidden] { display: none; }
+.orin-composer-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.orin-status-ref { gap: 6px; min-height: 36px; padding: 4px 8px; font-size: 0.82rem; }
+.orin-status-ref .icon { width: 15px; height: 15px; }
+.orin-status-ref[aria-expanded="true"] { background: var(--orin-soft); color: var(--orin-ink); }
+@media (hover: none) { .orin-status-ref kbd { display: none; } }
 .orin-think input { appearance: none; box-sizing: border-box; display: flex; align-items: center; width: 34px; height: 20px; margin: 0; padding: 2px; border: 1px solid var(--text-dim); border-radius: 999px; background: var(--bg-soft); color: var(--text-dim); cursor: inherit; }
 .orin-think input::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
 .orin-think input:checked { justify-content: end; border-color: var(--orin); background: var(--orin); color: #fff; }
@@ -9420,6 +9425,9 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-mention-chip button { border: 0; background: none; color: inherit; font-size: 1rem; cursor: pointer; padding: 0 6px; }
 .orin-mention-menu { position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); z-index: 5; max-height: min(300px, 50vh); overflow-y: auto; padding: 6px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md, 12px); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18); }
 .orin-mention-menu[hidden] { display: none; }
+.orin-status-filter { position: sticky; top: -6px; z-index: 1; background: var(--card); padding: 6px 0; }
+.orin-status-filter .text-input { width: 100%; }
+.orin-status-filter:not([hidden]) + [role="listbox"] .orin-mention-opt { scroll-margin-top: 54px; }
 .orin-mention-head { margin: 6px 8px 4px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); }
 .orin-mention-opt { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .orin-mention-opt .icon { width: 18px; height: 18px; flex: none; color: var(--orin-ink); }

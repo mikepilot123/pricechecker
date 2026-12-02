@@ -1172,6 +1172,41 @@ await test("endpoint: @-mentioned customers and repairs reach Sorin as context",
   await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[watch.id, phone.id]]); // later tests count repairs
 });
 
+await test("endpoint: repair status references give Sorin exact, live repair context", async () => {
+  await reset();
+  const { addTicket, TICKET_STATUSES } = await import("../lib/tickets.js");
+  const status = "Being Repaired by Tyrone";
+  const query = { action: "mentionSearch", scope: "repairStatus" };
+  assert.equal((await call(orinApi, query, "1234")).status, 403);
+  const { statuses } = (await call(orinApi, query, staffCredential)).payload;
+  assert.deepEqual(statuses.map((m) => m.status), TICKET_STATUSES);
+  const inline = (await call(orinApi, { action: "mentionSearch", query: "tyrone repaired" }, staffCredential)).payload;
+  assert.deepEqual(inline.statuses, [{ type: "repairStatus", status }]);
+  const repair = await addTicket({ customerName: "Status reference test", device: "Test device" });
+  const removed = await addTicket({ customerName: "Deleted status reference test", device: "Test device" });
+  await db.query("UPDATE tickets SET status = $1 WHERE id = ANY($2)", [status, [repair.id, removed.id]]);
+  await db.query("UPDATE tickets SET deleted_at = now() WHERE id = $1", [removed.id]);
+  const lastUserText = () => JSON.stringify(seen.at(-1).messages.at(-1).content);
+  script = [{ tools: [{ name: "search_repairs", input: { status } }] }, { text: `One matching repair: #${repair.id}.` }];
+  const firstTurn = seen.length;
+  const first = await call(orinApi, { action: "ask", question: "Which repairs are in this group?", page: { mentions: [
+    { type: "repairStatus", status }, { type: "repairStatus", status }, { type: "repairStatus", status: "Invented status" },
+  ] } }, staffCredential);
+  const convId = first.events.find((e) => e.type === "meta")?.conversationId;
+  assert.ok(convId);
+  const sent = JSON.stringify(seen[firstTurn].messages[0].content);
+  assert.match(sent, /exact repair statuses: .*Being Repaired by Tyrone.*: 1\./);
+  assert.match(sent, /call search_repairs with the exact status/);
+  assert.doesNotMatch(sent, /Invented status/);
+  assert.ok(first.events.some((e) => e.type === "tool" && e.name === "search_repairs"));
+  assert.ok(first.events.filter((e) => e.type === "text").map((e) => e.delta).join("").includes(repair.id));
+  script = [{ text: "The same group." }];
+  await call(orinApi, { action: "ask", conversationId: convId, question: "What about those from today?" }, staffCredential);
+  assert.match(JSON.stringify(seen.at(-1).messages.slice(0, -1)), /exact repair statuses: .*Being Repaired by Tyrone/);
+  assert.doesNotMatch(lastUserText(), /exact repair statuses/);
+  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[repair.id, removed.id]]);
+});
+
 await test("endpoint: @ finds clients on invoices and invoices themselves, and Sorin gets them as context", async () => {
   const { createInvoice } = await import("../lib/invoices.js");
   const { addTicket } = await import("../lib/tickets.js");

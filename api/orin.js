@@ -229,9 +229,9 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: false, error: err.message });
       }
     }
-    // "@" in the chat box: customers and repairs to pick from (no AI call).
+    // "@" and the dedicated repair status picker (no AI call).
     if (action === "mentionSearch") {
-      return res.status(200).json({ ok: true, ...(await searchMentions(body.query)) });
+      return res.status(200).json({ ok: true, ...(await searchMentions(body.query, { statusesOnly: body.scope === "repairStatus" })) });
     }
     if (action === "status") {
       const budget = await budgetStatus(settings);

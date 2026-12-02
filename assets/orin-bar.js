@@ -9,6 +9,7 @@
 //   Ctrl/Cmd+L            open / focus the Sorin chat
 //   Ctrl/Cmd+Shift+N      new chat (browsers keep this one for a private window, so
 //   Ctrl/Cmd+Alt+N        …this works everywhere too)
+//   /                     attach a repair status (outside text fields or in Sorin's composer)
 //   Esc                   closes the bar
 (() => {
   "use strict";
@@ -601,6 +602,14 @@
   // Keyboard shortcuts
   // ===================================================================================
   function onShortcut(e) {
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.defaultPrevented || e.isComposing || e.repeat || e.target.isContentEditable || e.target.closest?.("input, textarea, select") || !available()
+        || API().voiceBusy() || document.querySelector(".modal-backdrop:not([hidden])")) return;
+      e.preventDefault();
+      closeBar();
+      API().openChat({ pickStatus: true });
+      return;
+    }
     if ((!e.ctrlKey && !e.metaKey) || e.isComposing || !available()) return;
     if (e.code === "KeyK" && !e.shiftKey && !e.altKey) {
       e.preventDefault();

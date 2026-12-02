@@ -189,18 +189,26 @@
           <form class="orin-composer" id="orinForm" autocomplete="off">
             <div class="orin-context" id="orinContext" hidden></div>
             <div class="orin-mentions" id="orinMentions" hidden></div>
-            <div class="orin-mention-menu" id="orinMentionMenu" role="listbox" aria-label="Customers, repairs and invoices" hidden></div>
+            <div class="orin-mention-menu" id="orinMentionMenu" hidden>
+              <div class="orin-status-filter" id="orinStatusFilter" hidden>
+                <input type="search" class="text-input" id="orinStatusQuery" placeholder="Search repair statuses…" aria-label="Search repair statuses" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="orinMentionList" />
+              </div>
+              <div id="orinMentionList" role="listbox" aria-label="Sorin references"></div>
+            </div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — type @ to mention someone" aria-autocomplete="list" aria-controls="orinMentionMenu"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — type @ to add a reference" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
-            <label class="orin-think" id="orinThinkControl" hidden>
-              <input type="checkbox" role="switch" id="orinThinkHarder" />
-              Think harder
-            </label>
+            <div class="orin-composer-tools">
+              <button type="button" class="ghost-btn orin-status-ref" id="orinStatusRef" aria-controls="orinMentionMenu" aria-expanded="false" aria-keyshortcuts="/"><svg class="icon" aria-hidden="true"><use href="#i-filter"></use></svg>Repair status <kbd class="orin-kbd" aria-hidden="true">/</kbd></button>
+              <label class="orin-think" id="orinThinkControl" hidden>
+                <input type="checkbox" role="switch" id="orinThinkHarder" />
+                Think harder
+              </label>
+            </div>
           </form>
         </div>
       </section>`;
@@ -215,10 +223,31 @@
         send();
       }
     });
-    $("orinInput").addEventListener("input", () => { autosize(); updateMentionMenu(); });
-    $("orinInput").addEventListener("click", updateMentionMenu);
-    $("orinInput").addEventListener("blur", () => setTimeout(closeMentionMenu, 150));
-    $("orinMentionMenu").addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the box
+    $("orinInput").addEventListener("input", () => { autosize(); if (!statusPicker) updateMentionMenu(); });
+    $("orinInput").addEventListener("click", () => { if (!statusPicker) updateMentionMenu(); });
+    $("orinInput").addEventListener("beforeinput", (e) => {
+      if (e.inputType !== "insertText" || e.data !== "/" || e.isComposing || !e.cancelable) return;
+      const { value, selectionStart, selectionEnd } = e.currentTarget;
+      // A slash at the start of a word opens the picker. Keep slashes in URLs and text such as "and/or".
+      if (selectionStart !== selectionEnd || (selectionStart > 0 && !/\s/.test(value[selectionStart - 1]))) return;
+      e.preventDefault();
+      openStatusPicker();
+    });
+    const closeOnBlur = () => setTimeout(() => {
+      if (document.activeElement !== mentionInput() && document.activeElement !== $("orinStatusRef")) closeMentionMenu();
+    }, 150);
+    $("orinInput").addEventListener("blur", closeOnBlur);
+    $("orinStatusQuery").addEventListener("blur", closeOnBlur);
+    $("orinStatusQuery").addEventListener("input", filterRepairStatuses);
+    $("orinStatusQuery").addEventListener("keydown", (e) => {
+      if (mentionKeydown(e)) return;
+      if (e.key === "Enter") e.preventDefault();
+    });
+    $("orinStatusRef").addEventListener("click", () => {
+      if (statusPicker) { closeMentionMenu(); $("orinInput").focus(); }
+      else openStatusPicker();
+    });
+    $("orinMentionMenu").addEventListener("mousedown", (e) => { if (e.target.closest("[data-mention]")) e.preventDefault(); });
     $("orinMentionMenu").addEventListener("click", (e) => { const opt = e.target.closest("[data-mention]"); if (opt) pickMention(Number(opt.dataset.mention)); });
     $("orinMentions").addEventListener("click", (e) => { const b = e.target.closest("[data-unmention]"); if (b) { mentions.splice(Number(b.dataset.unmention), 1); renderMentions(); $("orinInput").focus(); } });
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
@@ -400,7 +429,7 @@
     if (label) $("orinClearContext").onclick = () => { pageContext = null; renderContext(); };
   }
 
-  // ---- @-mentions: point Sorin at a customer, repair or invoice -------------------
+  // ---- @-mentions: point Sorin at a record or a repair status ----------------------
   // Typing "@" (at the start or after a space) searches customers (from repairs
   // and invoices), repairs and invoices; picking one puts "@Name" / "@#ID" /
   // "@INV-000123" in the text and a chip above the box.
@@ -411,20 +440,23 @@
   let mentionActive = 0;
   let mentionSeq = 0;
   let mentionTimer = null;
+  let statusPicker = false;
+  let repairStatuses = null;
   // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
   let askedHistory = [];
   let recallIndex = 0;
-  const mentionLabel = (m) => (m.type === "repair" ? "#" + m.id : m.type === "invoice" ? m.number : m.name || m.phone);
-  const MENTION_ICONS = { customer: "i-user", repair: "i-device", invoice: "i-invoice" };
-  const MENTION_HEADS = { customer: "Customers", repair: "Repairs", invoice: "Invoices" };
+  const mentionLabel = (m) => (m.type === "repair" ? "#" + m.id : m.type === "invoice" ? m.number : m.type === "repairStatus" ? m.status : m.name || m.phone);
+  const MENTION_ICONS = { customer: "i-user", repair: "i-device", invoice: "i-invoice", repairStatus: "i-filter" };
+  const MENTION_HEADS = { customer: "Customers", repair: "Repairs", invoice: "Invoices", repairStatus: "Repair statuses" };
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const tt = (n) => "TT$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const mentionInput = () => $(statusPicker ? "orinStatusQuery" : "orinInput");
   function mentionQuery() {
     const el = $("orinInput");
     if (el.selectionStart !== el.selectionEnd) return null;
     const before = el.value.slice(0, el.selectionStart);
     const match = before.match(/(?:^|\s)@([^@\n]{0,40})$/);
-    if (!match || match[1].split(/\s+/).length > 3) return null;
+    if (!match || match[1].split(/\s+/).length > 6) return null;
     return { query: match[1], start: el.selectionStart - match[1].length - 1 };
   }
   function closeMentionMenu() {
@@ -432,62 +464,111 @@
     mentionSeq++;
     mentionResults = [];
     const menu = $("orinMentionMenu");
-    if (menu) { menu.hidden = true; menu.innerHTML = ""; }
+    if (!menu) return;
+    mentionInput().removeAttribute("aria-activedescendant");
+    statusPicker = false;
+    menu.hidden = true;
+    $("orinMentionList").innerHTML = "";
+    $("orinStatusFilter").hidden = true;
+    $("orinStatusRef").setAttribute("aria-expanded", "false");
+    $("orinStatusQuery").setAttribute("aria-expanded", "false");
+  }
+  async function openStatusPicker() {
+    closeMentionMenu();
+    statusPicker = true;
+    $("orinStatusFilter").hidden = false;
+    $("orinStatusRef").setAttribute("aria-expanded", "true");
+    $("orinStatusQuery").setAttribute("aria-expanded", "true");
+    $("orinStatusQuery").value = "";
+    if (repairStatuses) filterRepairStatuses();
+    else renderMentionMenu("", "Loading repair statuses…");
+    $("orinStatusQuery").focus();
+    if (repairStatuses) return;
+    const seq = ++mentionSeq;
+    try {
+      const { statuses } = await post({ action: "mentionSearch", scope: "repairStatus" });
+      if (!Array.isArray(statuses)) throw new Error("Missing statuses");
+      if (seq !== mentionSeq) return;
+      repairStatuses = statuses;
+      filterRepairStatuses();
+    } catch (_) {
+      if (seq === mentionSeq) renderMentionMenu("", "Couldn't load repair statuses. Reopen to try again.");
+    }
+  }
+  function filterRepairStatuses() {
+    if (!repairStatuses) return;
+    const query = $("orinStatusQuery").value.trim();
+    const words = query.toLowerCase().split(/\s+/);
+    mentionResults = repairStatuses.filter((m) => words.every((word) => m.status.toLowerCase().includes(word)));
+    mentionActive = 0;
+    renderMentionMenu(query);
   }
   function updateMentionMenu() {
-    const q = mentionQuery();
-    if (!q) { closeMentionMenu(); return; }
+    const q = mentionQuery()?.query.trim();
+    if (q == null) { closeMentionMenu(); return; }
     clearTimeout(mentionTimer);
     const seq = ++mentionSeq;
     mentionTimer = setTimeout(async () => {
       let data;
-      try { data = await post({ action: "mentionSearch", query: q.query.trim() }); } catch (_) { return; }
+      try { data = await post({ action: "mentionSearch", query: q }); } catch (_) { return; }
       if (seq !== mentionSeq) return; // something newer was typed
-      mentionResults = [...(data.customers || []), ...(data.repairs || []), ...(data.invoices || [])];
+      mentionResults = [...(data.customers || []), ...(data.repairs || []), ...(data.invoices || []), ...(data.statuses || [])];
       mentionActive = 0;
-      renderMentionMenu(q.query.trim());
-    }, 150);
+      renderMentionMenu(q);
+    }, q ? 150 : 0);
   }
-  function renderMentionMenu(query) {
+  function renderMentionMenu(query, message) {
     const menu = $("orinMentionMenu");
+    const list = $("orinMentionList");
     if (!mentionResults.length) {
-      menu.innerHTML = `<p class="orin-mention-empty">${query ? `No customer, repair or invoice matches “${esc(query)}”.` : "No repairs or invoices yet."}</p>`;
+      const emptyMessage = query ? `No ${statusPicker ? "repair status" : "reference"} matches “${query}”.` : "No references found.";
+      list.innerHTML = `<p class="orin-mention-empty" role="status">${esc(message || emptyMessage)}</p>`;
       menu.hidden = false;
+      mentionInput().removeAttribute("aria-activedescendant");
       return;
     }
     let lastType = "";
-    menu.innerHTML = mentionResults.map((m, i) => {
-      const head = m.type !== lastType ? `<p class="orin-mention-head">${MENTION_HEADS[m.type] || ""}</p>` : "";
+    list.innerHTML = mentionResults.map((m, i) => {
+      const head = m.type !== lastType ? `<p class="orin-mention-head" role="presentation">${MENTION_HEADS[m.type] || ""}</p>` : "";
       lastType = m.type;
       const title = m.type === "customer" ? esc(m.name || m.phone)
         : m.type === "invoice" ? `${esc(m.number)} · ${esc(m.customer || "No name")}`
+        : m.type === "repairStatus" ? esc(m.status)
         : `#${esc(m.id)} · ${esc(m.customer || "No name")}`;
       const sub = m.type === "customer"
         ? [m.phone, m.repairs ? plural(m.repairs, "repair") : "", m.invoices ? plural(m.invoices, "invoice") : "", m.lastDevice].filter(Boolean).map(esc).join(" · ")
         : m.type === "invoice"
           ? [m.date, tt(m.total), m.balanceDue > 0.004 ? `${tt(m.balanceDue)} due` : "Paid"].filter(Boolean).map(esc).join(" · ")
-          : [m.device, m.status].filter(Boolean).map(esc).join(" · ");
-      return `${head}<button type="button" class="orin-mention-opt" role="option" id="orinMentionOpt${i}" data-mention="${i}" aria-selected="${i === mentionActive}">
+          : m.type === "repair" ? [m.device, m.status].filter(Boolean).map(esc).join(" · ") : "";
+      return `${head}<button type="button" class="orin-mention-opt" role="option" tabindex="-1" id="orinMentionOpt${i}" data-mention="${i}" aria-selected="${i === mentionActive}">
         <svg class="icon" aria-hidden="true"><use href="#${MENTION_ICONS[m.type] || "i-user"}"></use></svg>
-        <span><strong>${title}</strong><small>${sub}</small></span></button>`;
+        <span><strong>${title}</strong>${sub ? `<small>${sub}</small>` : ""}</span></button>`;
     }).join("");
     menu.hidden = false;
-    $("orinInput").setAttribute("aria-activedescendant", "orinMentionOpt" + mentionActive);
+    menu.scrollTop = 0;
+    mentionInput().setAttribute("aria-activedescendant", "orinMentionOpt" + mentionActive);
   }
   function mentionKeydown(e) {
     const menu = $("orinMentionMenu");
     if (!menu || menu.hidden) return false;
-    if (e.key === "Escape") { e.preventDefault(); closeMentionMenu(); return true; }
+    if (e.isComposing) return false;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      const restore = statusPicker;
+      closeMentionMenu();
+      if (restore) $("orinInput").focus();
+      return true;
+    }
     if (!mentionResults.length) return false;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       mentionActive = (mentionActive + (e.key === "ArrowDown" ? 1 : -1) + mentionResults.length) % mentionResults.length;
       menu.querySelectorAll("[data-mention]").forEach((b) => b.setAttribute("aria-selected", String(Number(b.dataset.mention) === mentionActive)));
       $("orinMentionOpt" + mentionActive)?.scrollIntoView({ block: "nearest" });
-      $("orinInput").setAttribute("aria-activedescendant", "orinMentionOpt" + mentionActive);
+      mentionInput().setAttribute("aria-activedescendant", "orinMentionOpt" + mentionActive);
       return true;
     }
-    if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || e.key === "Tab") { e.preventDefault(); pickMention(mentionActive); return true; }
+    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) { e.preventDefault(); pickMention(mentionActive); return true; }
     return false;
   }
   function recallKeydown(e) {
@@ -510,16 +591,17 @@
   function pickMention(index) {
     const m = mentionResults[index];
     const q = mentionQuery();
-    if (!m || !q) { closeMentionMenu(); return; }
+    if (!m || (!statusPicker && !q)) { closeMentionMenu(); return; }
     const pick = m.type === "repair" ? { type: "repair", id: m.id, hint: [m.customer, m.device].filter(Boolean).join(" · ") }
       : m.type === "invoice" ? { type: "invoice", number: m.number, hint: [m.customer, m.date].filter(Boolean).join(" · ") }
+      : m.type === "repairStatus" ? { type: "repairStatus", status: m.status, hint: "Repair status" }
       : { type: "customer", name: m.name, phone: m.phone, hint: m.phone || "" };
     const el = $("orinInput");
-    const token = "@" + mentionLabel(pick) + " ";
-    el.value = el.value.slice(0, q.start) + token + el.value.slice(el.selectionStart);
-    const caret = q.start + token.length;
-    el.setSelectionRange(caret, caret);
-    if (!mentions.some((x) => mentionLabel(x) === mentionLabel(pick)) && mentions.length < 6) mentions.push(pick);
+    const alreadyPicked = mentions.some((x) => x.type === pick.type && mentionLabel(x) === mentionLabel(pick));
+    if (alreadyPicked || mentions.length < 6) {
+      if (!statusPicker) el.setRangeText("@" + mentionLabel(pick) + " ", q.start, el.selectionStart, "end");
+      if (!alreadyPicked) mentions.push(pick);
+    } else window.RPC_TOAST?.("You can add up to six references per message.");
     closeMentionMenu();
     renderMentions();
     autosize();
@@ -2390,7 +2472,7 @@
     await refreshStatus();
     if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
     loadConversations();
-    if (!voiceMode && (isDocked() || window.matchMedia("(min-width: 900px)").matches)) $("orinInput").focus();
+    if (!voiceMode && !statusPicker && (isDocked() || window.matchMedia("(min-width: 900px)").matches)) $("orinInput").focus();
   }
 
   // ---- Floating chat panel ---------------------------------------------------------
@@ -2429,7 +2511,7 @@
       closeDock();
       if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("orin");
     });
-    dock.addEventListener("keydown", (e) => { if (e.key === "Escape" && !voiceMode && !document.querySelector(".modal-backdrop:not([hidden])")) closeDock(); });
+    dock.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !voiceMode && !document.querySelector(".modal-backdrop:not([hidden])")) closeDock(); });
     document.body.appendChild(dock);
     return dock;
   }
@@ -2448,6 +2530,7 @@
     stopDictation(true);
     const dock = $("orinDock");
     if (!dock || dock.hidden) return;
+    closeMentionMenu();
     const page = dock.querySelector(".orin-page");
     if (page) $("view-orin")?.appendChild(page);
     dock.hidden = true;
@@ -2668,14 +2751,15 @@
 
   // What the command bar (assets/orin-bar.js) and the keyboard shortcuts use.
   const VIEW_NAMES = { intake: "Repairs", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments", prices: "Prices", diagnostics: "Diagnostics" };
-  function openChat({ fresh = false, conversationId: openId = "", focus = true } = {}) {
+  function openChat({ fresh = false, conversationId: openId = "", focus = true, pickStatus = false } = {}) {
     if (window.RPC_CURRENT_VIEW === "orin") {
       if (!$("orinInput")) window.RPC_SHOW_VIEW?.("orin");
     } else if (!isDocked()) openDock();
     const ready = () => {
       if (fresh && $("orinNew")) $("orinNew").click();
       if (openId) openConversationById(openId);
-      if (focus) $("orinInput")?.focus();
+      if (pickStatus) openStatusPicker();
+      else if (focus) $("orinInput")?.focus();
     };
     // The chat is built on first open.
     if ($("orinInput")) ready(); else setTimeout(ready, 60);
