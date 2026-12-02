@@ -2724,8 +2724,22 @@
       </div>
       <p class="orin-fine orin-briefing-foot">Open it again any time from the search bar (${/Mac|iPhone|iPad/i.test(navigator.platform || "") ? "⌘K" : "Ctrl+K"} → Today's briefing).</p>`;
     panel.hidden = false;
+    placeBriefing(panel);
     panel.querySelector("[data-briefing-close]").focus({ preventScroll: true });
   }
+  // Sits just above the reminders pill and to its left, so it never covers the
+  // pill or Sorin's button; falls back to the corner when there's no pill.
+  function placeBriefing(panel) {
+    if (window.matchMedia("(max-width: 599.98px)").matches) { panel.style.right = panel.style.bottom = ""; return; }
+    const stack = document.getElementById("reminderAlerts");
+    const fab = $("orinFab");
+    const pill = stack && !stack.hidden && stack.getClientRects().length ? stack.getBoundingClientRect() : null;
+    const fabLeft = fab && fab.getClientRects().length ? fab.getBoundingClientRect().left : window.innerWidth;
+    const right = pill ? Math.max(16, window.innerWidth - Math.min(pill.left, fabLeft) + 12) : Math.max(16, window.innerWidth - fabLeft + 16);
+    panel.style.right = right + "px";
+    panel.style.bottom = pill ? Math.max(16, window.innerHeight - pill.top + 12) + "px" : "96px";
+  }
+  window.addEventListener("resize", () => { const p = $("orinBriefing"); if (p && !p.hidden) placeBriefing(p); });
   function maybeShowBriefing() {
     const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
     if (!credential() || !navBtn || navBtn.hidden) return;
