@@ -99,7 +99,7 @@ await test("price edits are owner-only by default and inventory edits are open t
   await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "500" }, staff, /Not permitted/);
   await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "500" }, { ...owner, perms: { editPrices: "off" } }, /Not permitted/);
   await fails("update_inventory", { item: "iPhone 12", change: 1 }, { ...staff, perms: { updateInventory: "owner" } }, /Not permitted/);
-  await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "500" }, { ...owner, changeIntent: false }, /Ask explicitly/);
+  await fails("update_price", { model: "iPhone 13", repairType: "Battery", price: "500" }, { ...owner, changeIntent: false }, /didn.t ask for a change/);
   assert.equal(await price("iPhone 13", "Battery"), "450");
   for (const said of ["Change the iPhone 13 battery price to 500", "reduce the iPhone 12 battery stock by 1", "increase screens by 2", "restock the 13 soft screens"]) assert.ok(CHANGE_REQUEST.test(said), said);
 });

@@ -1129,6 +1129,34 @@ await test("payments and check-ins by chat: a card first, then the same records 
   await db.exec(`DELETE FROM bank_transactions WHERE reference = 'Repair #${t.id}'; DELETE FROM custom_invoices WHERE ticket_id = '${t.id}'; DELETE FROM ticket_versions WHERE ticket_id IN ('${t.id}', '${made.id}'); DELETE FROM tickets WHERE id IN ('${t.id}', '${made.id}');`);
 });
 
+await test("changes in everyday wording: an @-mention first, two changes in one message, or a yes to Sorin's offer", async () => {
+  await reset();
+  const { addTicket, getTicketById, listTicketNotes } = await import("../lib/tickets.js");
+  for (const q of ["@Kobe Wallace Update status to Repaired and Add note: screen replaced", "@Kobe Wallace status repaired, add a note that the screen was replaced", "Kobe's iPhone is done, mark it ready", "@#TMX123 add note customer called", "status to repaired for @Kobe"]) assert.ok(CHANGE_REQUEST.test(q), q);
+  for (const q of ["What is the status of @Kobe Wallace?", "Did you update the status?", "How many invoices did we make?", "Which invoices are unpaid?"]) assert.ok(!CHANGE_REQUEST.test(q), q);
+
+  const t = await addTicket({ customerName: "Kobe Wordingtest", phone: "868 555 0133", device: "iPhone 11", deviceColor: "Black", issues: "Screen" });
+  const o = { ...ownerCtx, hidden: [] };
+  script = [
+    { tools: [{ name: "set_repair_status", input: { id: t.id, status: "Repaired" } }, { name: "add_repair_note", input: { repairId: t.id, note: "Screen replaced." } }] },
+    { text: "Done: repair #" + t.id + " is Repaired and the note is added." },
+  ];
+  await agent.askOrin({ question: "@Kobe Wordingtest Update status to Repaired and Add note: screen replaced", ctx: o, page: { mentions: [{ type: "customer", name: "Kobe Wordingtest", phone: "868 555 0133" }] } });
+  assert.equal((await getTicketById(t.id)).status, "Repaired", "the status changed");
+  assert.equal((await listTicketNotes(t.id))[0].note, "Sorin: Screen replaced.", "and the note was added");
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /didn.t ask for a change/);
+
+  // Not asked: Sorin offers instead of telling them how to word it; "yes" then does it.
+  script = [{ tools: [{ name: "set_repair_status", input: { id: t.id, status: "In Progress" } }] }, { text: "Should I move repair #" + t.id + " to In Progress?" }];
+  const first = await agent.askOrin({ question: "@Kobe Wordingtest the screen didn't fit", ctx: o });
+  assert.equal((await getTicketById(t.id)).status, "Repaired", "nothing changed without being asked");
+  assert.match(JSON.stringify(seen.at(-1).messages), /a yes is enough/);
+  script = [{ tools: [{ name: "set_repair_status", input: { id: t.id, status: "In Progress" } }] }, { text: "Moved to In Progress." }];
+  await agent.askOrin({ question: "yes", conversationId: first.conversationId, ctx: o });
+  assert.equal((await getTicketById(t.id)).status, "In Progress", "a yes to the offer counts");
+  await db.exec(`DELETE FROM ticket_notes WHERE ticket_id = '${t.id}'; DELETE FROM ticket_versions WHERE ticket_id = '${t.id}'; DELETE FROM tickets WHERE id = '${t.id}';`);
+});
+
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
   const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
   script = [{ text: "Two repairs are waiting for parts." }];
@@ -1863,7 +1891,7 @@ await test("edit tools respect their catalog levels; invoice previews validate w
     assert.equal(visible("employee", "owner"), false, tool.name);
     assert.equal(visible("employee", "everyone"), !(permissionDef(tool.perm).ownerOnly || tool.access.owner), tool.name);
     const result = await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } });
-    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : ["draft_repair_payment", "draft_checkin"].includes(tool.name) ? /Invalid input/ : /Ask explicitly/);
+    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : ["draft_repair_payment", "draft_checkin"].includes(tool.name) ? /Invalid input/ : /didn.t ask for a change/);
   }
   assert.equal(config.may({ editExpenses: false }, "editWithdrawals", "owner"), false);
 });
