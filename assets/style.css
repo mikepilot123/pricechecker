@@ -9709,7 +9709,60 @@ body.orin-vm-open { overflow: hidden; }
 .ci-recent time { font-size: 0.78rem; color: var(--text-dim); white-space: nowrap; }
 .ci-weekly { margin-bottom: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg-soft); }
 .ci-weekly p { margin: 0 0 6px; }
-.ci-drawer-panel { max-width: 760px; width: 100%; }
+.ci-workspace, .ci-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.ci-main { min-width: 0; }
+.ci-workspace > .ci-saved-followups { grid-row: 1; }
+.ci-saved-followups {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.ci-saved-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 12px 14px; flex: none; }
+.ci-saved-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; }
+.ci-saved-head h3 span:not([hidden]) { border-radius: 999px; padding: 1px 7px; background: var(--orin-soft); color: var(--orin-ink); font-size: 0.75rem; }
+.ci-saved-head .ghost-btn, .ci-saved-actions .ghost-btn { min-height: 32px; padding: 4px 9px; font-size: 0.82rem; }
+.ci-saved-message { width: 100%; margin: 0; color: var(--text-dim); font-size: 0.82rem; }
+.ci-saved-message:empty { width: 0; }
+.ci-saved-contents { overflow: auto; overscroll-behavior: contain; padding: 0 14px; }
+.ci-saved-contents > p { margin: 0 0 12px; }
+.ci-saved-contents > button { margin-bottom: 12px; }
+.ci-saved-list { list-style: none; margin: 0; padding: 0; }
+.ci-saved-list li { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border); }
+.ci-saved-customer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 8px; }
+.ci-saved-open { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.ci-saved-open:hover { text-decoration: underline; }
+.ci-saved-note { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: 0.87rem; }
+.ci-saved-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ci-saved-form:not([hidden]) { display: grid; gap: 6px; }
+.ci-saved-form textarea { width: 100%; resize: vertical; }
+.ci-drawer-panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.ci-drawer-conversation { display: contents; }
+.ci-drawer-panel .modal-header { grid-row: 1; gap: 8px; }
+.ci-drawer-panel .modal-header h3 { overflow-wrap: anywhere; }
+.ci-drawer-panel .modal-close { flex: none; }
+.ci-drawer-panel .modal-body { grid-row: 2; min-width: 0; }
+.ci-drawer-panel .modal-footer { grid-row: 4; }
+.ci-drawer-panel .form-actions { flex-wrap: wrap; }
+.ci-drawer-panel .modal-footer .form-actions > button { flex: 1 1 120px; }
+.ci-drawer-panel > .ci-saved-followups { grid-row: 3; height: min(28dvh, 210px); border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.ci-workspace > .ci-saved-followups { max-height: 36dvh; }
+@media (min-width: 560px) {
+  .ci-drawer-panel { max-width: 1100px; height: min(82dvh, 640px); }
+}
+@media (min-width: 800px) {
+  .ci-drawer-panel { grid-template-columns: minmax(0, 1fr) minmax(240px, 29%); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .ci-drawer-panel .modal-footer { grid-row: 3; }
+  .ci-drawer-panel > .ci-saved-followups { grid-column: 2; grid-row: 1 / -1; height: auto; border-top: 0; border-left: 1px solid var(--border); border-radius: 0 var(--radius) var(--radius) 0; }
+}
+@media (min-width: 1180px) {
+  .ci-workspace { grid-template-columns: minmax(0, 1fr) minmax(235px, 26%); align-items: start; }
+  .ci-workspace > .ci-saved-followups { grid-column: 2; position: sticky; top: 14px; max-height: 75dvh; }
+}
 .ci-drawer-body { display: grid; gap: 16px; }
 .ci-drawer-body h4 { margin: 0 0 8px; }
 .ci-sub { margin: 2px 0 0; color: var(--text-dim); font-size: 0.85rem; }
@@ -9724,7 +9777,7 @@ body.orin-vm-open { overflow: hidden; }
 .ci-msg-in { justify-self: start; background: var(--bg-soft); border-bottom-left-radius: 4px; }
 .ci-msg-out { justify-self: end; background: var(--orin-soft); color: var(--orin-ink); border-bottom-right-radius: 4px; }
 .ci-link-form { display: flex; gap: 8px; margin-top: 8px; }
-.ci-link-form .text-input { flex: 1; }
+.ci-link-form .text-input { flex: 1; min-width: 0; }
 .ci-settings-panel { max-width: 720px; }
 .ci-settings-body { display: grid; gap: 18px; }
 .ci-settings-body h4 { margin: 0 0 8px; }

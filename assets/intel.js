@@ -71,6 +71,13 @@
   let accessCheck = 0;
   let filters = { from: "", to: "", channel: "", priority: "", search: "", tab: "followup" };
   let lastStatusCheck = 0;
+  let savedFollowups = null;
+  let followupsError = "";
+  let followupsRequest = 0;
+  let followupsSaving = false;
+  let conversationRequest = 0;
+  let conversationContacts = [];
+  let drawerOpener = null;
 
   // ---- Access: the nav button shows only where allowed -----------------------
   async function refreshAccess(force = false, { owner = false } = {}) {
@@ -124,6 +131,8 @@
             <button type="button" class="ghost-btn orin-icon-btn" id="ciSettingsBtn" title="Connections & settings" aria-label="Connections & settings"><svg class="icon"><use href="#i-gear"></use></svg></button>
           </div>
         </header>
+        <div class="ci-workspace">
+        <div class="ci-main">
         <div id="ciNotes"></div>
         <form class="ci-filters" id="ciFilters" autocomplete="off">
           <label><span class="field-label">From</span><input type="date" class="text-input" name="from" /></label>
@@ -149,6 +158,9 @@
           <section class="ci-card"><h3>Channels</h3><div id="ciChannels"></div></section>
           <section class="ci-card ci-span-2"><div class="ci-card-head"><h3>Recent conversations</h3><button type="button" class="ghost-btn" id="ciWeeklyBtn">Weekly report</button></div><div id="ciWeekly"></div><div id="ciRecent"></div></section>
         </div>
+        </div>
+        ${followupsPanel("ciFollowupsTitle")}
+        </div>
       </section>`;
     $("ciUnlock").addEventListener("click", () => openIntel({ owner: true }));
     $("ciRetryAccess").addEventListener("click", () => openIntel());
@@ -161,6 +173,7 @@
     $("ciSettingsBtn").addEventListener("click", openSettings);
     $("ciAsk").addEventListener("click", () => window.RPC_ASK_ORIN?.({ view: "intel" }));
     $("ciWeeklyBtn").addEventListener("click", loadWeekly);
+    bindFollowups(view.querySelector(".ci-saved-followups"));
     view.addEventListener("click", onClick);
   }
 
@@ -293,7 +306,7 @@
     if (demo) {
       try {
         if (demo.dataset.ciDemo === "load") { await post({ action: "loadDemo" }, { owner: true }); toast("Demo conversations loaded — marked “Demo” everywhere."); }
-        else { await post({ action: "removeDemo" }, { owner: true }); toast("Demo data removed."); }
+        else { await post({ action: "removeDemo" }, { owner: true }); loadFollowups(); toast("Demo data removed."); }
         load();
       } catch (err) { toast(err.message); }
     }
@@ -315,6 +328,131 @@
     catch (err) { toast(err.message); }
   }
 
+  // ---- Shared, manually saved follow-ups -----------------------------------------
+  function followupsPanel(titleId, inDrawer = false) {
+    return `<aside class="ci-saved-followups" aria-labelledby="${titleId}">
+      <header class="ci-saved-head">
+        <h3 id="${titleId}" tabindex="-1">Follow-up list <span data-ci-saved-count hidden></span></h3>
+        ${inDrawer ? '<button type="button" class="ghost-btn" data-ci-add-followup disabled>Add to follow-up list</button>' : ''}
+        <p class="ci-saved-message" role="status"></p>
+      </header>
+      <div class="ci-saved-contents"></div>
+    </aside>`;
+  }
+
+  function renderFollowups() {
+    document.querySelectorAll(".ci-saved-followups").forEach((panel) => {
+      const count = panel.querySelector("[data-ci-saved-count]");
+      count.hidden = !savedFollowups?.length;
+      count.textContent = savedFollowups?.length || "";
+      const contents = panel.querySelector(".ci-saved-contents");
+      const markup = followupsError ? `<p class="orin-error">${esc(followupsError)}</p><button type="button" class="ghost-btn" data-ci-retry-followups>Try again</button>`
+        : !savedFollowups ? empty("Loading follow-ups…")
+        : !savedFollowups.length ? empty(panel.closest(".ci-drawer") ? "No customers yet." : "Open a conversation to add a customer.")
+        : `<ul class="ci-saved-list">${savedFollowups.map((f) => {
+          const name = esc(f.name || "Customer");
+          return `<li data-ci-saved-id="${esc(f.contactId)}">
+            <div class="ci-saved-customer"><button type="button" class="ci-saved-open" data-ci-open-saved>${name}</button>
+              <span class="ci-sub">${esc(CHANNEL[f.channel] || f.channel)}${f.demo ? " · Demo" : ""}</span></div>
+            ${f.note ? `<p class="ci-saved-note">${esc(f.note)}</p>` : ""}
+            <div class="ci-saved-actions">
+              <button type="button" class="ghost-btn" data-ci-edit-note>${f.note ? "Edit note" : "Add note"}</button>
+              <button type="button" class="ghost-btn" data-ci-complete-followup aria-label="Mark follow-up for ${name} done">Done</button>
+            </div>
+            <form class="ci-saved-form" hidden>
+              <label><span class="field-label">Follow-up note</span><textarea class="text-input" name="note" rows="2" maxlength="1000"></textarea></label>
+              <div class="ci-saved-actions"><button type="submit" class="ghost-btn">Save note</button><button type="button" class="ghost-btn" data-ci-cancel-note>Cancel</button></div>
+            </form>
+          </li>`;
+        }).join("")}</ul>`;
+      if (contents.savedMarkup !== markup) {
+        contents.innerHTML = markup;
+        contents.savedMarkup = markup;
+      }
+    });
+    updateFollowupButton();
+  }
+
+  function updateFollowupButton() {
+    const button = $("ciDrawer")?.querySelector("[data-ci-add-followup]");
+    if (!button) return;
+    const added = savedFollowups?.some((f) => conversationContacts.includes(f.contactId));
+    button.textContent = added ? "On follow-up list" : "Add to follow-up list";
+    button.disabled = followupsSaving || !savedFollowups || !conversationContacts.length || added;
+  }
+
+  async function loadFollowups() {
+    if (followupsSaving) return;
+    const request = ++followupsRequest;
+    try {
+      const data = await post({ action: "savedFollowups" });
+      if (request !== followupsRequest) return;
+      savedFollowups = data.followups;
+      followupsError = "";
+    } catch (err) {
+      if (request !== followupsRequest) return;
+      savedFollowups = null;
+      followupsError = err.message;
+    }
+    renderFollowups();
+  }
+
+  async function changeFollowup(panel, button, operation, contactId, note) {
+    if (followupsSaving) return;
+    ++followupsRequest;
+    followupsSaving = true;
+    button.disabled = true;
+    updateFollowupButton();
+    const message = panel.querySelector(".ci-saved-message");
+    message.textContent = "";
+    try {
+      const data = await post({ action: "updateSavedFollowup", do: operation, contactId, note });
+      savedFollowups = data.followups;
+      followupsError = "";
+      message.textContent = { add: "Customer added.", edit: "Note saved.", remove: "Follow-up marked done." }[operation];
+      if (operation === "edit") button.closest("form").hidden = true;
+      renderFollowups();
+      if (panel.getClientRects().length && document.activeElement === document.body) {
+        const row = Array.from(panel.querySelectorAll("[data-ci-saved-id]")).find((item) => item.dataset.ciSavedId === contactId);
+        (row?.querySelector("[data-ci-edit-note]") || panel.querySelector("h3")).focus({ preventScroll: true });
+      }
+    } catch (err) {
+      message.textContent = err.message;
+    } finally {
+      followupsSaving = false;
+      button.disabled = false;
+      updateFollowupButton();
+    }
+  }
+
+  function bindFollowups(panel) {
+    panel.addEventListener("click", (e) => {
+      const button = e.target.closest("button");
+      if (!button) return;
+      const row = button.closest("[data-ci-saved-id]");
+      const contactId = row?.dataset.ciSavedId;
+      if (button.matches("[data-ci-add-followup]")) changeFollowup(panel, button, "add", $("ciDrawer").dataset.contact);
+      if (button.matches("[data-ci-retry-followups]")) loadFollowups();
+      if (button.matches("[data-ci-open-saved]")) openConversation(contactId);
+      if (button.matches("[data-ci-complete-followup]")) changeFollowup(panel, button, "remove", contactId);
+      if (button.matches("[data-ci-edit-note], [data-ci-cancel-note]")) {
+        const form = row.querySelector("form");
+        form.hidden = button.matches("[data-ci-cancel-note]");
+        if (form.hidden) {
+          row.querySelector("[data-ci-edit-note]").focus();
+        } else {
+          form.elements.note.value = row.querySelector(".ci-saved-note")?.textContent || "";
+          form.elements.note.focus();
+        }
+      }
+    });
+    panel.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const form = e.target;
+      changeFollowup(panel, e.submitter || form.querySelector('[type="submit"]'), "edit", form.closest("[data-ci-saved-id]").dataset.ciSavedId, form.elements.note.value);
+    });
+  }
+
   // ---- Conversation drawer -------------------------------------------------------
   function drawerEl() {
     let el = $("ciDrawer");
@@ -323,25 +461,74 @@
       el.id = "ciDrawer";
       el.className = "modal-backdrop ci-drawer";
       el.hidden = true;
+      el.innerHTML = `<div class="modal-panel ci-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="ciDrawerTitle">
+        <div class="ci-drawer-conversation"></div>
+        ${followupsPanel("ciDrawerFollowupsTitle", true)}
+      </div>`;
       document.body.appendChild(el);
+      bindFollowups(el.querySelector(".ci-saved-followups"));
+      renderFollowups();
       el.addEventListener("click", (e) => { if (e.target === el || e.target.closest("[data-ci-close]")) closeDrawer(); else onDrawerClick(e); });
-      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !el.hidden) closeDrawer(); });
+      document.addEventListener("keydown", (e) => {
+        if (el.hidden) return;
+        if (e.key === "Escape") closeDrawer();
+        if (e.key !== "Tab" || e.defaultPrevented) return;
+        const controls = Array.from(el.querySelectorAll("button:not(:disabled), input:not(:disabled), textarea:not(:disabled), a[href], summary"))
+          .filter((control) => control.getClientRects().length);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (!el.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
+      });
     }
     return el;
   }
-  function closeDrawer() { const el = $("ciDrawer"); if (el) el.hidden = true; }
+  function closeDrawer() {
+    const el = $("ciDrawer");
+    if (!el || el.hidden) return;
+    el.hidden = true;
+    ++conversationRequest;
+    conversationContacts = [];
+    drawerOpener?.focus({ preventScroll: true });
+    drawerOpener = null;
+  }
+
+  function refreshConversation(contactId) {
+    const el = $("ciDrawer");
+    if (el && !el.hidden && el.dataset.contact === contactId) openConversation(contactId);
+  }
 
   async function openConversation(contactId) {
     const el = drawerEl();
-    // Already open (refreshing after an action): don't replay the open animation.
-    el.classList.toggle("ci-stay", !el.hidden && el.dataset.contact === contactId);
+    const request = ++conversationRequest;
+    const conversation = el.querySelector(".ci-drawer-conversation");
+    const switching = el.dataset.contact !== contactId;
+    const wasHidden = el.hidden;
+    if (wasHidden) drawerOpener = document.activeElement;
+    el.classList.toggle("ci-stay", !wasHidden);
     el.dataset.contact = contactId;
     el.hidden = false;
-    el.innerHTML = `<div class="modal-panel ci-drawer-panel"><div class="modal-body"><p class="ops-empty">Loading…</p></div></div>`;
+    conversationContacts = [];
+    updateFollowupButton();
+    if (wasHidden || switching) {
+      el.querySelector(".ci-saved-message").textContent = "";
+      loadFollowups();
+    }
+    const close = `<button type="button" class="modal-close" data-ci-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>`;
+    conversation.innerHTML = `<div class="modal-header"><h3 id="ciDrawerTitle">Conversation</h3>${close}</div><div class="modal-body"><p class="ops-empty">Loading…</p></div>`;
+    conversation.querySelector("[data-ci-close]").focus({ preventScroll: true });
     let data;
     try { data = await post({ action: "conversation", contactId }); }
-    catch (err) { el.innerHTML = `<div class="modal-panel ci-drawer-panel"><div class="modal-body"><p class="orin-error">${esc(err.message)}</p><button type="button" class="ghost-btn" data-ci-close>Close</button></div></div>`; return; }
+    catch (err) {
+      if (request === conversationRequest) conversation.querySelector(".modal-body").innerHTML = `<p class="orin-error" role="alert">${esc(err.message)}</p>`;
+      return;
+    }
+    if (request !== conversationRequest) return;
     const c = data.contact;
+    conversationContacts = data.contacts.filter((contact) => contact.demo === c.demo).map((contact) => contact.id);
+    updateFollowupButton();
     // Stashed for "Ask Sorin about this customer" — so it can hand Sorin who this is
     // without the person having to say the name again.
     el.dataset.customerName = c.name || "";
@@ -359,11 +546,11 @@
     const matchBox = c.match === "suggested"
       ? `<div class="ci-note"><p>Possible match by name only — confirm before linking:</p>${c.candidates.map((k) => `<button type="button" class="ghost-btn" data-ci-link-phone="${esc(k.key)}">${esc(k.name)} (${esc(k.source)}, …${esc(String(k.key).slice(-4))})</button>`).join(" ")}<button type="button" class="ghost-btn" data-ci-reject>Not the same person</button></div>`
       : "";
-    el.innerHTML = `
-      <div class="modal-panel ci-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="ciDrawerTitle">
+    const focusClose = conversation.contains(document.activeElement);
+    conversation.innerHTML = `
         <div class="modal-header"><div><p class="modal-eyebrow">${data.contacts.map((x) => esc(CHANNEL[x.channel] || x.channel)).join(" · ")}${c.demo ? " · DEMO" : ""}</p><h3 id="ciDrawerTitle">${esc(c.name || "Customer")}</h3>
           <p class="ci-sub">${c.phone ? esc(formatPhone(c.phone)) + " · " : ""}${esc(c.matchReason || "")}</p></div>
-          <button type="button" class="modal-close" data-ci-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button></div>
+          ${close}</div>
         <div class="modal-body ci-drawer-body">
           ${matchBox}
           <section class="ci-summary">
@@ -385,14 +572,17 @@
           ${owner ? `<button type="button" class="ghost-btn" data-ci-export>Export</button><button type="button" class="ghost-btn danger-btn" data-ci-delete>Delete data</button>` : ""}
           <button type="button" class="ghost-btn" data-ci-ask>Ask Sorin about this customer</button>
           <button type="button" class="primary-btn" data-ci-close>Close</button>
-        </div></div>
-      </div>`;
-    el.querySelector(".ci-timeline")?.lastElementChild?.scrollIntoView({ block: "end" });
-    el.querySelector("[data-ci-link-form]")?.addEventListener("submit", async (e) => {
+        </div></div>`;
+    if (focusClose) conversation.querySelector("[data-ci-close]").focus({ preventScroll: true });
+    const timelineEl = conversation.querySelector(".ci-timeline");
+    timelineEl.scrollTop = timelineEl.scrollHeight;
+    const body = conversation.querySelector(".ci-drawer-body");
+    body.scrollTop = body.scrollHeight;
+    conversation.querySelector("[data-ci-link-form]").addEventListener("submit", async (e) => {
       e.preventDefault();
       const ticket = e.target.ticket.value.trim();
       if (!ticket) return;
-      try { await post({ action: "link", contactId: c.id, ticketId: ticket }); openConversation(c.id); load(); } catch (err) { toast(err.message); }
+      try { await post({ action: "link", contactId: c.id, ticketId: ticket }); refreshConversation(c.id); load(); } catch (err) { toast(err.message); }
     });
   }
 
@@ -406,7 +596,7 @@
     if (e.target.closest("[data-ci-summarize]")) {
       const btn = e.target.closest("[data-ci-summarize]");
       btn.disabled = true; btn.textContent = "Summarising…";
-      try { await post({ action: "summarize", contactId }); openConversation(contactId); } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = "Try again"; }
+      try { await post({ action: "summarize", contactId }); refreshConversation(contactId); } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = "Try again"; }
       return;
     }
     if (e.target.closest("[data-ci-copy]")) {
@@ -415,8 +605,8 @@
       return;
     }
     const linkPhone = e.target.closest("[data-ci-link-phone]");
-    if (linkPhone) { try { await post({ action: "link", contactId, customerPhone: linkPhone.dataset.ciLinkPhone }); openConversation(contactId); load(); } catch (err) { toast(err.message); } return; }
-    if (e.target.closest("[data-ci-reject]")) { try { await post({ action: "link", contactId, reject: true }); openConversation(contactId); } catch (err) { toast(err.message); } return; }
+    if (linkPhone) { try { await post({ action: "link", contactId, customerPhone: linkPhone.dataset.ciLinkPhone }); refreshConversation(contactId); load(); } catch (err) { toast(err.message); } return; }
+    if (e.target.closest("[data-ci-reject]")) { try { await post({ action: "link", contactId, reject: true }); refreshConversation(contactId); } catch (err) { toast(err.message); } return; }
     if (e.target.closest("[data-ci-ask]")) {
       const { customerName, customerPhone, customerChannel } = el.dataset;
       closeDrawer();
@@ -434,8 +624,14 @@
       return;
     }
     if (e.target.closest("[data-ci-delete]")) {
-      if (!window.confirm("Delete every message, finding and summary held for this conversation? This can't be undone. (Nothing changes in WhatsApp or Messenger.)")) return;
-      try { await post({ action: "deleteConversation", contactId }, { owner: true }); closeDrawer(); load(); toast("Conversation data deleted."); } catch (err) { toast(err.message); }
+      if (!window.confirm("Permanently delete this conversation's messages, findings, summary and saved follow-up from JQ Price Checker?")) return;
+      try {
+        await post({ action: "deleteConversation", contactId }, { owner: true });
+        if (el.dataset.contact === contactId) closeDrawer();
+        load();
+        loadFollowups();
+        toast("Conversation data deleted.");
+      } catch (err) { toast(err.message); }
     }
   }
 
@@ -592,7 +788,7 @@
     }
     if (e.target.closest("[data-ci-retry]")) return guard(async () => { const r = await post({ action: "retryFailed" }, { owner: true }); toast(`Retried ${r.retried}: ${r.succeeded} succeeded.`); openSettings(); });
     const demo = e.target.closest("[data-ci-demo]");
-    if (demo) return guard(async () => { await post({ action: demo.dataset.ciDemo === "load" ? "loadDemo" : "removeDemo" }, { owner: true }); toast(demo.dataset.ciDemo === "load" ? "Demo conversations loaded." : "Demo data removed."); load(); });
+    if (demo) return guard(async () => { await post({ action: demo.dataset.ciDemo === "load" ? "loadDemo" : "removeDemo" }, { owner: true }); toast(demo.dataset.ciDemo === "load" ? "Demo conversations loaded." : "Demo data removed."); load(); loadFollowups(); });
     if (e.target.closest("[data-ci-audit]")) return guard(async () => {
       const { entries } = await post({ action: "auditLog" }, { owner: true });
       $("ciAudit").innerHTML = entries.length ? `<ul class="ci-list-plain">${entries.map((a) => `<li>${esc(dateTime(a.at))} · ${esc(a.role)} · ${esc(a.action)} ${esc(a.target || "")}</li>`).join("")}</ul>` : empty("No activity yet.");
@@ -674,7 +870,7 @@
       return;
     }
     $("ciSettingsBtn").hidden = !(status.isOwner || status.ownerPinSet);
-    await load();
+    await Promise.all([load(), loadFollowups()]);
   }
   window.addEventListener("rpc-enter-intel", () => openIntel());
   window.addEventListener("rpc-view-change", (event) => {

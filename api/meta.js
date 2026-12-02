@@ -14,6 +14,7 @@ import { effectiveHidden, listDevices } from "../lib/devices.js";
 import {
   getCiSettings, saveCiSettings, ciAllowed, audit, getChannel, upsertChannel, channelError, ingestMessages, getContact,
   siblingContacts, messagesForContacts, ticketsForContact, findContacts, listContacts, linkContact, unlinkTicket,
+  listSavedFollowups, addSavedFollowup, editSavedFollowup, removeSavedFollowup,
   deleteContactData, purgeExpired, removeDemoData, dataStatus, CHANNELS,
 } from "../lib/ci/store.js";
 import {
@@ -228,6 +229,27 @@ async function appAction(req, res) {
         const row = await updateItem(Number(body.id), { action: body.do, until: body.until, assignee: body.assignee }, ctx);
         await audit(ctx, "item_" + body.do, String(body.id));
         return out({ item: row });
+      }
+      case "savedFollowups": return out({ followups: await listSavedFollowups() });
+      case "updateSavedFollowup": {
+        const { contactId, do: operation } = body;
+        if (typeof contactId !== "string" || !contactId || !["add", "edit", "remove"].includes(operation)) {
+          return res.status(400).json({ ok: false, error: "A conversation and follow-up action are required." });
+        }
+        if (operation === "add" && !await addSavedFollowup(contactId)) {
+          return res.status(404).json({ ok: false, error: "Conversation not found." });
+        }
+        if (operation === "edit") {
+          if (typeof body.note !== "string" || body.note.length > 1000) {
+            return res.status(400).json({ ok: false, error: "Follow-up notes must be 1,000 characters or fewer." });
+          }
+          if (!await editSavedFollowup(contactId, body.note.trim())) {
+            return res.status(404).json({ ok: false, error: "This customer is no longer on the follow-up list." });
+          }
+        }
+        if (operation === "remove") await removeSavedFollowup(contactId);
+        await audit(ctx, "saved_followup_" + operation, contactId);
+        return out({ followups: await listSavedFollowups() });
       }
       case "conversation": {
         const contact = await getContact(String(body.contactId || ""));

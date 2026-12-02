@@ -276,6 +276,8 @@ await test("permissions: staff need the owner's permission; money and profit fol
   assert.equal((await app({ action: "status" }, staff)).payload.allowed, false);
   assert.equal((await app({ action: "dashboard" }, staff)).status, 403);
   assert.equal((await app({ action: "getSettings" }, staff)).status, 403);
+  assert.equal((await app({ action: "savedFollowups" }, staff)).status, 403);
+  assert.equal((await app({ action: "updateSavedFollowup", do: "add", contactId: "test" }, staff)).status, 403);
   const own = await asOwner({ action: "dashboard" });
   assert.equal(own.status, 200);
   assert.ok(own.payload.dashboard.potential.estRevenue > 0);
@@ -286,6 +288,35 @@ await test("permissions: staff need the owner's permission; money and profit fol
   assert.equal(st.payload.dashboard.potential, undefined, "staff device without invoice figures sees no money");
   assert.equal((await app({ action: "loadDemo" }, staff)).status, 403, "owner-only actions refused");
   assert.equal((await app({ action: "deleteConversation", contactId: "x" }, staff)).status, 403);
+});
+
+await test("manual follow-ups are shared across devices and linked conversations", async () => {
+  const [tanya] = (await db.query("SELECT id, customer_key FROM comm_contacts WHERE external_id = '18685550199'")).rows;
+  const siblingId = "test-followup-messenger";
+  await db.query("INSERT INTO comm_contacts (id, channel, external_id, customer_key) VALUES ($1, 'messenger', $1, $2)", [siblingId, tanya.customer_key]);
+  const change = (operation, contactId, note) => ({ action: "updateSavedFollowup", do: operation, contactId, note });
+  assert.deepEqual((await asOwner({ action: "savedFollowups" })).payload.followups, []);
+  assert.equal((await asOwner(change("add", "missing-contact"))).status, 404);
+  const adds = await Promise.all([app(change("add", siblingId), staff), asOwner(change("add", tanya.id))]);
+  for (const added of adds) assert.equal(added.status, 200, added.payload.error);
+  const entries = (await asOwner({ action: "savedFollowups" })).payload.followups;
+  assert.equal(entries.length, 1);
+  const savedId = entries[0].contactId;
+  assert.ok([siblingId, tanya.id].includes(savedId));
+  assert.equal((await asOwner(change("edit", savedId, "x".repeat(1001)))).status, 400);
+  assert.equal((await app(change("edit", savedId, " Check part availability.\nCall Friday. "), staff)).status, 200);
+  const retry = await asOwner(change("add", tanya.id));
+  assert.deepEqual(retry.payload.followups.map((f) => f.note), ["Check part availability.\nCall Friday."]);
+  const old = "test-followup-old";
+  await db.query("INSERT INTO comm_contacts (id, channel, external_id, updated_at) VALUES ($1, 'messenger', $1, now() - interval '800 days')", [old]);
+  assert.equal((await asOwner(change("add", old))).payload.followups.length, 2);
+  await store.purgeExpired({ retentionDays: 365 });
+  assert.equal((await app({ action: "savedFollowups" }, staff)).payload.followups.length, 2);
+  assert.deepEqual((await app(change("remove", savedId), staff)).payload.followups.map((f) => f.contactId), [old]);
+  assert.equal((await asOwner(change("edit", savedId, "Stale edit"))).status, 404);
+  assert.equal((await asOwner({ action: "deleteConversation", contactId: old })).payload.deleted, true);
+  assert.deepEqual((await asOwner({ action: "savedFollowups" })).payload.followups, []);
+  await db.query("DELETE FROM comm_contacts WHERE id = $1", [siblingId]);
 });
 
 await test("Sorin's tools: conversation lookup is redacted, permission-checked and cites messages", async () => {
@@ -365,7 +396,10 @@ await test("demo data is clearly marked and removable without touching real conv
   assert.ok((await store.dataStatus()).notes.some((n) => /DEMO/.test(n)));
   const dash = (await asOwner({ action: "dashboard" })).payload.dashboard;
   assert.ok(dash.priorities.some((p) => p.demo));
+  const [demoContact] = (await db.query("SELECT id FROM comm_contacts WHERE is_demo LIMIT 1")).rows;
+  assert.equal((await asOwner({ action: "updateSavedFollowup", do: "add", contactId: demoContact.id })).payload.followups[0].demo, true);
   await asOwner({ action: "removeDemo" });
+  assert.deepEqual((await asOwner({ action: "savedFollowups" })).payload.followups, []);
   assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM comm_messages WHERE is_demo")).rows[0].n, 0);
   assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM ci_items WHERE is_demo")).rows[0].n, 0);
   assert.equal((await db.query("SELECT COUNT(*)::int AS n FROM comm_messages WHERE NOT is_demo")).rows[0].n, realBefore);
