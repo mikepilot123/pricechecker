@@ -987,6 +987,54 @@ await test("invoice figures only hide the summary totals: an owner on such a dev
   assert.equal((await listInvoices()).find((i) => i.number === inv.number).notes, "Thanks for your business");
 });
 
+await test("no invented records: a repair or invoice number that isn't in the system is never shown", async () => {
+  await reset();
+  const { recordNumbers, inventedRecords } = await import("../lib/orin/grounding.js");
+  const fake = "There are 41 repairs currently in progress or ready:\n- Received (6):\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50\n- Keisha Gomez — Samsung S23 Ultra, [repair #TMX1R2W61](#repair/TMX1R2W61)\n- Marcus Singh — MacBook Pro 14, repair #TMX1R3X72";
+  assert.deepEqual(recordNumbers(fake).repairs, ["TMX1R1V50", "TMX1R2W61", "TMX1R3X72"]);
+  assert.deepEqual((await inventedRecords(fake)).map((r) => r.id), ["TMX1R1V50", "TMX1R2W61", "TMX1R3X72"]);
+  assert.deepEqual(await inventedRecords(`Repair #${r4.id} is waiting for parts; repair #${r1.id.toLowerCase()} is in.`), [], "real numbers pass, in any case");
+  assert.deepEqual(await inventedRecords("There is no repair #TMNOPE99.", "status of repair #TMNOPE99?"), [], "a number the person typed can be talked about");
+  assert.deepEqual((await inventedRecords("Invoice INV-987654 is unpaid.")).map((r) => r.id), ["INV-987654"]);
+
+  // The list behind the counts: every open repair is in the tool's result, under its status.
+  const wip = JSON.parse((await runTool("work_in_progress", {}, staffCtx)).content);
+  const listed = Object.values(wip.repairsByStatus).flat();
+  assert.equal(listed.length, wip.totals.inProgress + wip.totals.readyForCollection, "every open repair is listed");
+  assert.ok(wip.repairsByStatus["Waiting for Parts"].some((line) => line.startsWith(r4.id + " — ")));
+  assert.equal(wip.repairsNotListed, 0);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Only state records that the tools returned/);
+
+  // Made-up rows: taken off the screen, and the model is told to answer again from the records.
+  const events = [];
+  script = [{ tools: [{ name: "work_in_progress" }] }, { text: fake }, { text: `One repair is open: repair #${r4.id}, waiting for parts.` }];
+  const fixed = await agent.askOrin({ question: "List the repairs in progress by status", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(fixed.answer, `One repair is open: repair #${r4.id}, waiting for parts.`);
+  assert.ok(events.some((e) => e.type === "restart"), "the invented answer is cleared from the screen");
+  const retry = JSON.stringify(seen.at(-1).messages.at(-1).content);
+  assert.match(retry, /do not exist in the shop's system: repair #TMX1R1V50, repair #TMX1R2W61, repair #TMX1R3X72/);
+  assert.match(retry, /Never invent or guess/);
+  assert.doesNotMatch(retry, /Daniel Roberts/, "the invented rows aren't fed back as if they were facts");
+  const saved = (await store.getMessages(fixed.conversationId)).at(-1);
+  assert.doesNotMatch(saved.content, /TMX1R1V50|Daniel Roberts/, "nothing invented is saved in the conversation");
+
+  // Still inventing on the second try: those lines are removed and the person is told.
+  events.length = 0;
+  script = [{ text: fake }, { text: `Open repairs:\n- Real one, repair #${r4.id}\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50` }];
+  const stripped = await agent.askOrin({ question: "List the repairs in progress", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.match(stripped.answer, new RegExp(`repair #${r4.id}`));
+  assert.doesNotMatch(stripped.answer.split("_Sorin left out")[0], /TMX1R1V50|Daniel Roberts/);
+  assert.match(stripped.answer, /Sorin left out 1 record it couldn't find in your system \(repair #TMX1R1V50\)/);
+  const shown = events.slice(events.map((e) => e.type).lastIndexOf("restart")).filter((e) => e.type === "text").map((e) => e.delta).join("");
+  assert.doesNotMatch(shown.split("_Sorin left out")[0], /Daniel Roberts/, "what's on screen has no invented row");
+
+  // A truthful answer isn't asked twice.
+  script = [{ tools: [{ name: "work_in_progress" }] }, { text: `Repair #${r4.id} is waiting for parts.` }];
+  const before = seen.length;
+  await agent.askOrin({ question: "What's open?", ctx: staffCtx });
+  assert.equal(seen.length - before, 2, "no extra request");
+});
+
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
   const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
   script = [{ text: "Two repairs are waiting for parts." }];
@@ -1376,6 +1424,22 @@ await test("live voice: tool calls run with chat's permissions and note rules; t
   assert.deepEqual(conv.payload.messages.map((m) => m.content), ["Hey Sorin, what's waiting on parts at the moment?", "Just the Pixel 7.", "Thanks", "Any time."]);
   const other = await call(orinApi, { action: "liveSave", conversationId: id, user: "x", assistant: "y" }, ownerCredential);
   assert.notEqual(other.payload.conversationId, id, "another device can't write into this conversation");
+});
+
+await test("Gemini: invented repair numbers are caught and the answer is asked again from the records", async () => {
+  geminiCalls.length = 0;
+  const say = (text) => ({ chunks: [{ candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] });
+  geminiScript = [
+    { chunks: [{ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "work_in_progress", args: {} } }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
+    say("Received (6):\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50\n- Keisha Gomez — Samsung S23 Ultra, repair #TMX1R2W61"),
+    say(`One repair is open: repair #${r4.id}, waiting for parts.`),
+  ];
+  const events = [];
+  const result = await agent.askOrin({ question: "List repairs in progress by status", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(result.answer, `One repair is open: repair #${r4.id}, waiting for parts.`);
+  assert.ok(events.some((e) => e.type === "restart"));
+  assert.equal(geminiCalls.length, 3);
+  assert.match(JSON.stringify(geminiCalls[2].body.contents.at(-1)), /do not exist in the shop's system: repair #TMX1R1V50, repair #TMX1R2W61/);
 });
 
 await test("save as note: by repair number or customer + device; asks which when several match", async () => {
