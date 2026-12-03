@@ -1,234 +1,312 @@
+// Agenda — a Notion-style page per person and day (server: lib/agenda.js via api/intake.js).
+// Rows feel like Notion to-dos: a round check, the title edited in place, a drag
+// handle that shows on hover, and a "New to-do" line that stays ready after each
+// Enter. Changes show at once (optimistic) and are saved in the background; if a
+// save fails the page reloads from the server and says why.
 (() => {
   const $ = (id) => document.getElementById("agenda-" + id);
   const view = document.getElementById("view-agenda");
-  const today = () =>
-    new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Port_of_Spain",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(new Date());
+  if (!view) return;
+  const TZ = "America/Port_of_Spain";
+  const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const phone = matchMedia("(max-width: 899px)");
-  function sizePanel() {
-    $("panel").open = !phone.matches;
-  }
+  const sizePanel = () => { $("panel").open = !phone.matches; };
   sizePanel();
   phone.addEventListener("change", sizePanel);
-  let generation = 0,
-    items = [],
-    sources = {},
-    money = false,
-    tab = "reminders",
-    dragged;
+
+  let generation = 0;
+  let items = [];
+  let sources = {};
+  let money = false;
+  let tab = "reminders";
+  let dragId = null;
+
   const context = () => ({ person: $("person").value, day: $("day").value });
-  const api = (action, data) =>
-    window.RPC_AGENDA_API({
-      action,
-      ownerPin: action.startsWith("listAgenda") ? window.RPC_CURRENT_OWNER_PIN?.() || undefined : undefined,
-      ...context(),
-      ...data,
-    });
-  const status = (message) => {
-    $("status").textContent = message;
-  };
-  function element(tag, text) {
-    const el = document.createElement(tag);
-    if (text != null) el.textContent = text;
-    return el;
+  const api = (action, data) => window.RPC_AGENDA_API({
+    action,
+    ownerPin: action.startsWith("listAgenda") ? window.RPC_CURRENT_OWNER_PIN?.() || undefined : undefined,
+    ...context(),
+    ...data,
+  });
+  const status = (message) => { $("status").textContent = message || ""; };
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const tt = (n) => "TT$" + Number(n || 0).toLocaleString("en-TT", { maximumFractionDigits: 2 });
+  const KIND = { reminder: "Reminder", repair: "Repair", appointment: "Appointment", lead: "Lead", custom: "To-do" };
+
+  function dayLabel(day) {
+    const d = new Date(day + "T12:00:00");
+    if (isNaN(d)) return day;
+    const diff = Math.round((d - new Date(today() + "T12:00:00")) / 86400000);
+    const words = diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : diff === -1 ? "Yesterday" : "";
+    const date = d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+    return words ? `${words} · ${date}` : date;
   }
-  function button(label, run, accessible = label) {
-    const el = element("button", label);
-    el.setAttribute("aria-label", accessible);
-    el.onclick = run;
-    return el;
-  }
-  async function refresh() {
+
+  // ---- Loading -----------------------------------------------------------------------
+  async function refresh({ quiet = false } = {}) {
     const token = ++generation;
-    $("list").replaceChildren();
-    $("options").replaceChildren();
-    $("summary").textContent = "";
+    $("day-label").textContent = dayLabel($("day").value);
     if (!$("person").value) {
-      status("Add a technician to start an agenda.");
+      items = []; sources = {};
+      render();
+      status("Add a technician in Settings to start an agenda.");
       return;
     }
-    items = [];
-    sources = {};
-    money = false;
-    status("Loading agenda…");
+    if (!quiet) status("Loading…");
     try {
       const [agenda, lists] = await Promise.all([
         api("listAgenda"),
         api("listAgendaSuggestions", { everyone: $("all").checked }),
       ]);
       if (generation !== token) return;
-      items = agenda.items;
-      money = agenda.canSeeMoney;
-      sources = lists;
+      items = agenda.items || [];
+      money = !!agenda.canSeeMoney;
+      sources = lists || {};
       status("");
       render();
     } catch (e) {
       if (generation === token) status(e.message);
     }
   }
-  async function write(action, data, after) {
-    if (view.inert) return;
-    view.inert = true;
+
+  // Save in the background; on failure, reload from the server and say why.
+  async function save(action, data, { reload = false, after } = {}) {
     try {
       await api(action, data);
       if (after) await after();
-      await refresh();
+      if (reload) await refresh({ quiet: true });
     } catch (e) {
-      await refresh();
+      await refresh({ quiet: true });
       status(e.message);
-    } finally {
-      view.inert = false;
     }
   }
-  function reorder(from, to) {
-    if (from === to || from < 0 || to < 0 || to >= items.length) return;
-    const ids = items.map((i) => i.id);
-    ids.splice(to, 0, ...ids.splice(from, 1));
-    return write("reorderAgenda", { ids });
+
+  // ---- Rendering ---------------------------------------------------------------------
+  function metaLine(i) {
+    if (i.stale) return `<span class="ag-meta-stale">No longer open</span>`;
+    return [money && i.amount != null ? `<span class="ag-money">${esc(tt(i.amount))}</span>` : "", i.reason ? esc(i.reason) : ""].filter(Boolean).join(" · ");
   }
-  const format = (amount) => "TT$" + Number(amount).toLocaleString("en-TT", { maximumFractionDigits: 2 });
-  function describe(i, clickable = false) {
-    const box = element("div");
-    box.append(
-      clickable
-        ? button(i.title, () => window.RPC_EDIT_REMINDER(i.refId).catch((e) => status(e.message)))
-        : element("strong", i.title),
-    );
-    const tag = element("small", i.kind === "repair" ? "Repair #" + i.refId : i.kind);
-    tag.className = "rem-tag";
-    box.append(
-      tag,
-      element(
-        "p",
-        i.stale
-          ? "No longer open"
-          : [money && i.amount != null ? format(i.amount) : "", i.reason, i.note].filter(Boolean).join(" · "),
-      ),
-    );
-    return box;
+  function tagHtml(i) {
+    const label = i.kind === "repair" && i.refId ? `Repair #${i.refId}` : KIND[i.kind] || i.kind;
+    return `<span class="ag-tag ag-tag-${esc(i.kind)}">${esc(label)}</span>`;
   }
+  function rowHtml(i) {
+    return `<li class="ag-row${i.done ? " is-done" : ""}${i.stale ? " is-stale" : ""}" data-id="${esc(i.id)}">
+        <span class="ag-handle" draggable="true" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+        <button type="button" class="ag-check" role="checkbox" aria-checked="${i.done}" aria-label="${i.done ? "Mark not done" : "Mark done"}: ${esc(i.title)}" ${i.stale ? "disabled" : ""}>
+          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>
+        </button>
+        <div class="ag-body">
+          <div class="ag-line">
+            <span class="ag-text" contenteditable="${i.stale ? "false" : "plaintext-only"}" spellcheck="true" data-edit="title" role="textbox" aria-label="To-do title">${esc(i.title)}</span>
+            ${tagHtml(i)}
+          </div>
+          ${metaLine(i) ? `<div class="ag-meta">${metaLine(i)}</div>` : ""}
+          <div class="ag-note${i.note ? "" : " is-empty"}" contenteditable="${i.stale ? "false" : "plaintext-only"}" data-edit="note" role="textbox" aria-label="Note" data-placeholder="Add a note">${esc(i.note || "")}</div>
+        </div>
+        <div class="ag-row-tools">
+          <button type="button" class="ag-quiet ag-move" data-move="-1" aria-label="Move up" title="Move up">↑</button>
+          <button type="button" class="ag-quiet ag-move" data-move="1" aria-label="Move down" title="Move down">↓</button>
+          <button type="button" class="ag-quiet ag-remove" data-remove aria-label="Remove ${esc(i.title)} from the agenda" title="Remove from agenda"><svg class="icon"><use href="#i-xmark"></use></svg></button>
+        </div>
+      </li>`;
+  }
+
   function render() {
-    $("move").hidden = $("day").value >= today();
+    const todo = items.filter((i) => !i.done);
+    const done = items.filter((i) => i.done);
+    $("list").innerHTML = todo.map(rowHtml).join("") || (items.length ? "" : `<li class="ag-empty">Nothing planned yet. Add a to-do below, or let “Suggest my day” fill it with what earns the most.</li>`);
+    $("done").innerHTML = done.map(rowHtml).join("");
+    $("done-wrap").hidden = !done.length;
+    $("done-label").textContent = `Done · ${done.length}`;
+
+    // Callout: progress and the money in play.
+    const live = items.filter((i) => !i.stale);
+    $("callout").hidden = !items.length;
+    const pct = live.length ? Math.round((done.length / items.length) * 100) : 0;
+    $("progress").style.width = pct + "%";
+    const inPlay = live.filter((i) => !i.done).reduce((n, i) => n + Number(i.amount || 0), 0);
+    $("summary").innerHTML = `<strong>${done.length} of ${items.length} done</strong>${money && inPlay ? ` · <span class="ag-money">${esc(tt(inPlay))}</span> still in play today` : ""}`;
+
     $("fill").hidden = items.length > 0;
-    $("summary").textContent =
-      items.length +
-      " items · " +
-      items.filter((i) => i.done).length +
-      " done" +
-      (money
-        ? " · " + format(items.reduce((n, i) => n + (i.stale ? 0 : Number(i.amount || 0)), 0)) + " in play"
-        : "");
-    $("list").replaceChildren(
-      ...items.map((i, index) => {
-        const row = element("li"),
-          check = element("input");
-        check.type = "checkbox";
-        check.checked = i.done;
-        check.disabled = i.stale;
-        check.setAttribute("aria-label", "Complete " + i.title);
-        check.onchange = () =>
-          write(
-            "updateAgendaItem",
-            { id: i.id, done: check.checked },
-            i.kind === "reminder" ? window.RPC_REFRESH_REMINDERS : null,
-          );
-        row.className = i.stale ? "agenda-stale" : "";
-        const grip = element("span", "⠿");
-        grip.draggable = true;
-        grip.title = "Drag to reorder";
-        grip.ondragstart = (e) => {
-          dragged = index;
-          e.dataTransfer.setData("text/plain", i.id);
-        };
-        grip.ondragend = () => {
-          dragged = null;
-        };
-        row.ondragover = (e) => e.preventDefault();
-        row.ondrop = (e) => {
-          e.preventDefault();
-          if (dragged != null) reorder(dragged, index);
-        };
-        const up = button("▲", () => reorder(index, index - 1), "Move up"),
-          down = button("▼", () => reorder(index, index + 1), "Move down");
-        up.disabled = !index;
-        down.disabled = index === items.length - 1;
-        row.append(
-          grip,
-          check,
-          describe(i),
-          up,
-          down,
-          button("×", () => write("removeAgendaItem", { id: i.id }), "Remove " + i.title),
-        );
-        return row;
-      }),
-    );
+    $("move").hidden = !($("day").value < today() && todo.length);
+
+    // Side panel.
     $("all-label").hidden = tab !== "reminders";
-    $("rem").setAttribute("aria-pressed", tab === "reminders");
-    $("sug").setAttribute("aria-pressed", tab === "suggestions");
-    const options = (sources[tab] || []).map((i) => {
-      const row = element("li"),
-        added = items.some((a) => a.kind === i.kind && a.refId === i.refId);
-      const add = button(added ? "Added" : "+ Add", () =>
-        write("addAgendaItem", { kind: i.kind, refId: i.refId }),
-      );
-      add.disabled = added;
-      row.append(describe(i, i.kind === "reminder"), add);
-      return row;
-    });
-    $("options").replaceChildren(
-      ...(options.length
-        ? options
-        : [element("li", tab === "reminders" ? "No open reminders." : "No suggestions for this day.")]),
-    );
+    $("rem").setAttribute("aria-selected", String(tab === "reminders"));
+    $("sug").setAttribute("aria-selected", String(tab === "suggestions"));
+    const list = sources[tab] || [];
+    $("options").innerHTML = list.length ? list.map((i) => {
+      const added = items.some((a) => a.kind === i.kind && String(a.refId) === String(i.refId));
+      return `<li class="ag-option${added ? " is-added" : ""}">
+          <div class="ag-option-body">
+            ${i.kind === "reminder" ? `<button type="button" class="ag-option-title" data-open-reminder="${esc(i.refId)}">${esc(i.title)}</button>` : `<span class="ag-option-title">${esc(i.title)}</span>`}
+            <div class="ag-meta">${tagHtml(i)}${metaLine(i) ? " " + metaLine(i) : ""}</div>
+          </div>
+          <button type="button" class="ag-add" data-add-kind="${esc(i.kind)}" data-add-ref="${esc(i.refId)}" ${added ? "disabled" : ""}>${added ? "Added" : "+ Add"}</button>
+        </li>`;
+    }).join("") : `<li class="ag-empty">${tab === "reminders" ? "No open reminders." : "No suggestions for this day."}</li>`;
   }
-  $("rem").onclick = () => {
-    tab = "reminders";
+
+  // ---- Row actions ---------------------------------------------------------------------
+  const itemOf = (el) => items.find((i) => String(i.id) === el.closest("[data-id]")?.dataset.id);
+
+  function toggleDone(item) {
+    item.done = !item.done;
     render();
-  };
-  $("sug").onclick = () => {
-    tab = "suggestions";
+    save("updateAgendaItem", { id: item.id, done: item.done }, { after: item.kind === "reminder" ? window.RPC_REFRESH_REMINDERS : null });
+  }
+  function move(item, by) {
+    const todo = items.filter((i) => !i.done);
+    const from = todo.indexOf(item);
+    const to = from + by;
+    if (from < 0 || to < 0 || to >= todo.length) return;
+    todo.splice(to, 0, todo.splice(from, 1)[0]);
+    applyOrder(todo);
+  }
+  function applyOrder(todo) {
+    items = [...todo, ...items.filter((i) => i.done)];
     render();
-  };
+    save("reorderAgenda", { ids: items.map((i) => i.id) });
+  }
+  function remove(item) {
+    items = items.filter((i) => i !== item);
+    render();
+    save("removeAgendaItem", { id: item.id }, { reload: true });
+  }
+
+  function onListClick(e) {
+    const item = itemOf(e.target);
+    if (!item) return;
+    if (e.target.closest(".ag-check")) toggleDone(item);
+    else if (e.target.closest("[data-remove]")) remove(item);
+    else if (e.target.closest("[data-move]")) move(item, Number(e.target.closest("[data-move]").dataset.move));
+  }
+  $("list").addEventListener("click", onListClick);
+  $("done").addEventListener("click", onListClick);
+
+  // Click a title or note to edit it in place (like a Notion block). Enter or leaving saves; Esc undoes.
+  function onEditKey(e) {
+    const field = e.target.closest("[data-edit]");
+    if (!field) return;
+    if (e.key === "Enter" && !(e.shiftKey && field.dataset.edit === "note")) { e.preventDefault(); field.blur(); }
+    else if (e.key === "Escape") {
+      e.preventDefault();
+      const item = itemOf(field);
+      field.textContent = item ? (field.dataset.edit === "title" ? item.title : item.note || "") : field.textContent;
+      field.blur();
+    }
+  }
+  function onEditBlur(e) {
+    const field = e.target.closest?.("[data-edit]");
+    if (!field) return;
+    const item = itemOf(field);
+    if (!item) return;
+    const key = field.dataset.edit;
+    const value = field.textContent.replace(/\s+\n/g, "\n").trim();
+    if (key === "title" && !value) { field.textContent = item.title; status("A to-do needs a title — use × to remove it."); return; }
+    if (value === (item[key] || "")) return;
+    item[key] = value;
+    field.classList.toggle("is-empty", key === "note" && !value);
+    save("updateAgendaItem", { id: item.id, [key]: value });
+  }
+  for (const list of [$("list"), $("done")]) {
+    list.addEventListener("keydown", onEditKey);
+    list.addEventListener("focusout", onEditBlur);
+  }
+
+  // Drag to reorder: hover a row and drag its handle; the row lands where it's dropped.
+  $("list").addEventListener("dragstart", (e) => {
+    const handle = e.target.closest(".ag-handle");
+    if (!handle) return;
+    dragId = handle.closest("[data-id]").dataset.id;
+    handle.closest(".ag-row").classList.add("is-dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragId);
+  });
+  $("list").addEventListener("dragover", (e) => {
+    if (dragId == null) return;
+    e.preventDefault();
+    const row = e.target.closest(".ag-row");
+    $("list").querySelectorAll(".drop-before, .drop-after").forEach((r) => r.classList.remove("drop-before", "drop-after"));
+    if (!row || row.dataset.id === dragId) return;
+    const r = row.getBoundingClientRect();
+    row.classList.add(e.clientY < r.top + r.height / 2 ? "drop-before" : "drop-after");
+  });
+  $("list").addEventListener("drop", (e) => {
+    if (dragId == null) return;
+    e.preventDefault();
+    const row = e.target.closest(".ag-row");
+    const todo = items.filter((i) => !i.done);
+    const moving = todo.find((i) => String(i.id) === dragId);
+    if (row && moving && row.dataset.id !== dragId) {
+      const rest = todo.filter((i) => i !== moving);
+      const target = rest.findIndex((i) => String(i.id) === row.dataset.id);
+      const r = row.getBoundingClientRect();
+      rest.splice(target + (e.clientY < r.top + r.height / 2 ? 0 : 1), 0, moving);
+      applyOrder(rest);
+    }
+  });
+  $("list").addEventListener("dragend", () => {
+    dragId = null;
+    $("list").querySelectorAll(".is-dragging, .drop-before, .drop-after").forEach((r) => r.classList.remove("is-dragging", "drop-before", "drop-after"));
+  });
+
+  // "New to-do": Enter adds it and keeps the line ready for the next one.
+  $("new").addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    const title = $("new").value.trim();
+    if (!title || !$("person").value) return;
+    $("new").value = "";
+    items = [...items.filter((i) => !i.done), { id: "pending-" + Date.now(), kind: "custom", title, note: "", done: false }, ...items.filter((i) => i.done)];
+    render();
+    await save("addAgendaItem", { kind: "custom", title }, { reload: true });
+    $("new").focus();
+  });
+
+  // ---- Side panel ----------------------------------------------------------------------
+  $("options").addEventListener("click", (e) => {
+    const open = e.target.closest("[data-open-reminder]");
+    if (open) { window.RPC_EDIT_REMINDER?.(open.dataset.openReminder)?.catch?.((err) => status(err.message)); return; }
+    const add = e.target.closest("[data-add-kind]");
+    if (!add || add.disabled) return;
+    add.disabled = true;
+    add.textContent = "Added";
+    add.closest(".ag-option")?.classList.add("is-added");
+    save("addAgendaItem", { kind: add.dataset.addKind, refId: add.dataset.addRef }, { reload: true });
+  });
+  $("rem").onclick = () => { tab = "reminders"; render(); };
+  $("sug").onclick = () => { tab = "suggestions"; render(); };
+  $("all").onchange = () => refresh({ quiet: true });
+
+  // ---- Person and day ------------------------------------------------------------------
   $("day").value = today();
-  $("day").onchange = $("all").onchange = refresh;
+  $("day").onchange = () => refresh();
   $("person").onchange = () => {
-    localStorage.setItem("agenda-person", $("person").value);
+    try { localStorage.setItem("agenda-person", $("person").value); } catch (_) {}
     refresh();
   };
-  $("today").onclick = () => {
-    $("day").value = today();
-    refresh();
-  };
-  for (const b of view.querySelectorAll("[data-shift]"))
+  $("today").onclick = () => { $("day").value = today(); refresh(); };
+  for (const b of view.querySelectorAll("[data-shift]")) {
     b.onclick = () => {
-      $("day").valueAsNumber += Number(b.dataset.shift) * 86400000;
+      const d = new Date($("day").value + "T12:00:00");
+      d.setDate(d.getDate() + Number(b.dataset.shift));
+      $("day").value = d.toISOString().slice(0, 10);
       refresh();
     };
-  $("fill").onclick = () => write("fillAgenda");
-  $("move").onclick = () =>
-    write("moveUnfinishedAgenda", {}, () => {
-      $("day").value = today();
-    });
-  $("form").onsubmit = (e) => {
-    e.preventDefault();
-    return write("addAgendaItem", { kind: "custom", ...Object.fromEntries(new FormData(e.target)) }, () =>
-      e.target.reset(),
-    );
-  };
+  }
+  $("fill").onclick = () => { status("Planning your day…"); save("fillAgenda", {}, { reload: true }); };
+  $("move").onclick = () => save("moveUnfinishedAgenda", {}, { after: () => { $("day").value = today(); }, reload: true });
+
   window.addEventListener("rpc-enter-agenda", async () => {
     try {
       const { technicians } = await api("listTechnicians");
-      const names = technicians
-        .map((t) => t.name)
-        .filter(Boolean)
-        .sort();
+      const names = (technicians || []).map((t) => t.name).filter(Boolean).sort();
+      const current = $("person").value;
       $("person").replaceChildren(...names.map((n) => new Option(n, n)));
-      const last = localStorage.getItem("agenda-person");
+      let last = current;
+      try { last = current || localStorage.getItem("agenda-person"); } catch (_) {}
       if (names.includes(last)) $("person").value = last;
       await refresh();
     } catch (e) {

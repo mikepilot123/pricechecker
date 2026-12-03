@@ -9475,6 +9475,13 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-mention-opt small { color: var(--text-dim); font-size: 0.8rem; }
 .orin-mention-opt[aria-selected="true"], .orin-mention-opt:hover { background: var(--orin-soft); }
 .orin-mention-empty { margin: 8px; color: var(--text-dim); font-size: 0.85rem; }
+/* "Create shortcut" when the saved-shortcut search finds nothing (like Prices → Add device). */
+.orin-qr-create-row { padding: 0 8px 8px; }
+.orin-qr-create-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orin-qr-create-btn .icon { width: 16px; height: 16px; flex: none; }
+.orin-qr-create { display: grid; gap: 6px; padding: 4px 8px 8px; }
+.orin-qr-create textarea { resize: vertical; min-height: 64px; }
+.orin-qr-create-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .orin-input-row { display: flex; gap: 8px; align-items: flex-end; }
 .orin-input-row textarea { flex: 1; min-width: 0; resize: none; min-height: 44px; max-height: 160px; line-height: 1.4; }
 .orin-quick-replies { flex: none; width: 44px; min-height: 44px; padding: 0; justify-content: center; }
@@ -10360,17 +10367,139 @@ body:has(#view-account:not([hidden]) [data-account-panel-section="forecast"]:not
 .reminder-log .ticket-note-list:empty { display: none; }
 .rem-note-row [data-reminder-log] { margin-left: auto; }
 
-.agenda-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(16rem,2fr); gap:1.5rem; }
-#view-agenda :is(button,select,input:not([type=checkbox])) { font:inherit; padding:.4rem .65rem; border:1px solid var(--border,#bbb); border-radius:.5rem; background:var(--surface,Canvas); color:inherit; }
-#view-agenda summary,#view-agenda button { cursor:pointer; }
-#view-agenda summary { font-weight:650; padding:.65rem 0; }
-.agenda-tools,#agenda-form { display:flex; flex-wrap:wrap; gap:.4rem; margin:.6rem 0; }
-#agenda-list,#agenda-options { padding:0; list-style:none; }
-.agenda-grid li { display:flex; align-items:center; gap:.45rem; padding:.7rem 0; border-bottom:1px solid var(--border,#ccc); }
-.agenda-grid li div { flex:1; min-width:0; overflow-wrap:anywhere; }
-.agenda-grid li p { margin:.3rem 0 0; font-size:.88rem; }
-.agenda-grid .rem-tag { margin-left:.4rem; text-transform:capitalize; }
-.agenda-grid [draggable] { cursor:grab; }
-.agenda-stale { opacity:.6; }
-#view-agenda [aria-pressed=true] { font-weight:700; text-decoration:underline; }
-@media (max-width:899px) { .agenda-grid { grid-template-columns:minmax(0,1fr); } }
+/* ---- Agenda (assets/agenda.js): a calm, Notion-style page ----------------------------- */
+#view-agenda { --ag-ink: var(--text, #111827); --ag-dim: var(--text-dim, #6b7280); --ag-line: rgba(55, 53, 47, 0.09); --ag-hover: rgba(55, 53, 47, 0.06); --ag-accent: #2383e2; }
+.ag-page { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; max-width: 1120px; margin: 0 auto; padding: 24px 8px 64px; }
+.ag-main { min-width: 0; max-width: 720px; }
+.ag-icon { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 12px; background: #eef4fb; color: var(--ag-accent); margin-bottom: 10px; }
+.ag-icon .icon { width: 30px; height: 30px; }
+.ag-title { margin: 0 0 14px; font-size: 2.1rem; font-weight: 700; letter-spacing: -0.02em; color: var(--ag-ink); }
+
+/* Properties, like a Notion page's */
+.ag-props { display: grid; gap: 2px; margin-bottom: 18px; }
+.ag-prop { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; min-height: 34px; }
+.ag-prop-name { display: inline-flex; align-items: center; gap: 6px; color: var(--ag-dim); font-size: 0.88rem; }
+.ag-prop-name .icon { width: 15px; height: 15px; }
+.ag-prop-value { font: inherit; font-size: 0.92rem; color: var(--ag-ink); border: 0; background: transparent; border-radius: 6px; padding: 5px 8px; justify-self: start; }
+select.ag-prop-value { cursor: pointer; padding-right: 22px; }
+select.ag-prop-value:hover, .ag-date-label:hover { background: var(--ag-hover); }
+.ag-date { display: inline-flex; align-items: center; gap: 2px; padding: 0; }
+.ag-date-label { position: relative; padding: 5px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.ag-date-label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+
+/* Quiet buttons */
+.ag-quiet { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; padding: 0; border-radius: 5px; background: transparent; color: var(--ag-dim); cursor: pointer; font: inherit; }
+.ag-quiet:hover, .ag-quiet:focus-visible { background: var(--ag-hover); color: var(--ag-ink); }
+.ag-quiet .icon { width: 15px; height: 15px; }
+.ag-chip-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--ag-line); background: var(--card, #fff); color: var(--ag-ink); border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 0.86rem; cursor: pointer; }
+.ag-chip-btn:hover { background: var(--ag-hover); }
+.ag-chip-btn .icon { width: 14px; height: 14px; }
+.ag-chip-btn[hidden] { display: none; }
+
+/* Callout with progress */
+.ag-callout { display: grid; gap: 8px; padding: 12px 14px; border-radius: 8px; background: rgba(241, 241, 239, 0.7); margin-bottom: 14px; font-size: 0.92rem; color: var(--ag-ink); }
+.ag-callout[hidden] { display: none; }
+.ag-progress { height: 4px; border-radius: 4px; background: rgba(55, 53, 47, 0.1); overflow: hidden; }
+.ag-progress span { display: block; height: 100%; width: 0; background: #2ea043; border-radius: inherit; transition: width 0.3s ease; }
+.ag-money { color: #0f7b3c; font-weight: 600; }
+.ag-status { margin: 0 0 6px; min-height: 1em; color: var(--ag-dim); font-size: 0.86rem; }
+.ag-status:empty { display: none; }
+.ag-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+
+/* Rows: Notion to-do blocks */
+.ag-list { list-style: none; margin: 0; padding: 0; }
+.ag-row { position: relative; display: grid; grid-template-columns: 20px 24px minmax(0, 1fr) auto; align-items: start; gap: 4px; padding: 5px 4px 5px 0; margin-left: -24px; border-radius: 6px; }
+.ag-row:hover { background: var(--ag-hover); }
+.ag-handle { width: 20px; height: 24px; display: grid; place-items: center; color: rgba(55, 53, 47, 0.35); font-size: 12px; letter-spacing: -2px; cursor: grab; opacity: 0; user-select: none; }
+.ag-row:hover .ag-handle { opacity: 1; }
+.ag-row.is-dragging { opacity: 0.4; }
+.ag-row.drop-before { box-shadow: inset 0 2px 0 var(--ag-accent); }
+.ag-row.drop-after { box-shadow: inset 0 -2px 0 var(--ag-accent); }
+.ag-check { width: 18px; height: 18px; margin-top: 3px; padding: 0; border: 1.5px solid rgba(55, 53, 47, 0.45); border-radius: 4px; background: transparent; display: grid; place-items: center; cursor: pointer; color: #fff; }
+.ag-check .icon { width: 12px; height: 12px; opacity: 0; }
+.ag-check:hover { background: var(--ag-hover); }
+.ag-row.is-done .ag-check { background: var(--ag-accent); border-color: var(--ag-accent); }
+.ag-row.is-done .ag-check .icon { opacity: 1; }
+.ag-body { min-width: 0; }
+.ag-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ag-text { outline: none; color: var(--ag-ink); font-size: 0.98rem; line-height: 1.5; border-radius: 3px; cursor: text; overflow-wrap: anywhere; }
+.ag-text:focus { background: rgba(35, 131, 226, 0.08); }
+.ag-row.is-done .ag-text { color: rgba(55, 53, 47, 0.45); text-decoration: line-through; }
+.ag-row.is-stale .ag-text { color: var(--ag-dim); }
+.ag-meta { color: var(--ag-dim); font-size: 0.82rem; line-height: 1.5; }
+.ag-meta-stale { font-style: italic; }
+.ag-note { outline: none; color: var(--ag-dim); font-size: 0.86rem; line-height: 1.45; border-radius: 3px; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-note.is-empty { display: none; }
+.ag-row:hover .ag-note.is-empty, .ag-note.is-empty:focus { display: block; }
+.ag-note.is-empty:empty::before { content: attr(data-placeholder); color: rgba(55, 53, 47, 0.3); }
+.ag-note:focus { background: rgba(35, 131, 226, 0.08); }
+.ag-row-tools { display: flex; gap: 2px; opacity: 0; }
+.ag-row:hover .ag-row-tools, .ag-row:focus-within .ag-row-tools { opacity: 1; }
+.ag-move { font-size: 0.85rem; }
+.ag-list-done .ag-move { display: none; }
+.ag-remove:hover { color: var(--danger, #b3261e); }
+.ag-empty { list-style: none; padding: 10px 0; color: var(--ag-dim); font-size: 0.9rem; }
+
+/* Tags: Notion's soft colours */
+.ag-tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 0.74rem; line-height: 1.6; white-space: nowrap; background: rgba(227, 226, 224, 0.6); color: #32302c; }
+.ag-tag-reminder { background: #fdecc8; color: #402c1b; }
+.ag-tag-repair { background: #d3e5ef; color: #183347; }
+.ag-tag-appointment { background: #e8deee; color: #412454; }
+.ag-tag-lead { background: #dbeddb; color: #1c3829; }
+
+/* New to-do line */
+.ag-new { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 4px; padding: 3px 0; color: var(--ag-dim); }
+.ag-new-plus { display: grid; place-items: center; }
+.ag-new-plus .icon { width: 15px; height: 15px; }
+.ag-new-input { border: 0; background: transparent; font: inherit; font-size: 0.98rem; padding: 4px 2px; color: var(--ag-ink); outline: none; }
+.ag-new-input::placeholder { color: rgba(55, 53, 47, 0.35); }
+
+/* Done toggle */
+.ag-toggle { margin-top: 14px; }
+.ag-toggle[hidden] { display: none; }
+.ag-toggle summary { display: inline-flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; color: var(--ag-dim); font-size: 0.9rem; padding: 3px 6px 3px 0; border-radius: 5px; }
+.ag-toggle summary::-webkit-details-marker { display: none; }
+.ag-toggle summary:hover { background: var(--ag-hover); }
+.ag-toggle-caret { width: 14px; height: 14px; transition: transform 0.15s; }
+.ag-toggle[open] .ag-toggle-caret { transform: rotate(90deg); }
+
+/* Side panel: quiet, like Notion's side peek */
+.ag-side { position: sticky; top: 16px; align-self: start; }
+.ag-side-inner { border: 1px solid var(--ag-line); border-radius: 10px; background: var(--card, #fff); padding: 12px; box-shadow: 0 1px 2px rgba(15, 15, 15, 0.04); }
+.ag-side-head { list-style: none; font-weight: 600; font-size: 0.95rem; color: var(--ag-ink); padding: 2px 2px 8px; cursor: default; }
+.ag-side-head::-webkit-details-marker { display: none; }
+.ag-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--ag-line); margin-bottom: 8px; }
+.ag-tab { border: 0; background: transparent; font: inherit; font-size: 0.86rem; color: var(--ag-dim); padding: 6px 8px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.ag-tab[aria-selected="true"] { color: var(--ag-ink); border-bottom-color: var(--ag-ink); }
+.ag-everyone { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; color: var(--ag-dim); margin: 2px 2px 8px; }
+.ag-everyone[hidden] { display: none; }
+.ag-options { list-style: none; margin: 0; padding: 0; max-height: 62vh; overflow-y: auto; }
+.ag-option { display: flex; align-items: flex-start; gap: 8px; padding: 7px 6px; border-radius: 6px; }
+.ag-option:hover { background: var(--ag-hover); }
+.ag-option-body { flex: 1; min-width: 0; }
+.ag-option-title { display: block; border: 0; background: none; padding: 0; text-align: left; font: inherit; font-size: 0.9rem; color: var(--ag-ink); cursor: default; overflow-wrap: anywhere; }
+button.ag-option-title { cursor: pointer; }
+button.ag-option-title:hover { text-decoration: underline; text-decoration-color: rgba(55, 53, 47, 0.3); }
+.ag-option .ag-meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 2px; }
+.ag-add { flex: none; border: 0; background: transparent; color: var(--ag-accent); font: inherit; font-size: 0.84rem; font-weight: 600; padding: 3px 8px; border-radius: 5px; cursor: pointer; opacity: 0.0; }
+.ag-option:hover .ag-add, .ag-add:focus-visible { opacity: 1; }
+.ag-add:hover { background: rgba(35, 131, 226, 0.1); }
+.ag-option.is-added .ag-add { opacity: 1; color: var(--ag-dim); cursor: default; background: transparent; }
+
+/* Touch screens have no hover: keep the controls visible. */
+@media (hover: none) {
+  .ag-row-tools, .ag-add { opacity: 1; }
+  /* No dragging by touch (↑ ↓ do it): the handle goes and its column with it. */
+  .ag-handle { display: none; }
+  .ag-row { margin-left: 0; grid-template-columns: 24px minmax(0, 1fr) auto; }
+}
+@media (max-width: 899px) {
+  .ag-page { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 12px 4px 48px; }
+  .ag-side { position: static; }
+  .ag-side-head { cursor: pointer; }
+  .ag-title { font-size: 1.7rem; }
+  .ag-row { margin-left: 0; }
+  .ag-prop { grid-template-columns: 84px minmax(0, 1fr); }
+  .ag-date { flex-wrap: wrap; }
+  .ag-row-tools { flex-direction: column; }
+}

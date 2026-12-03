@@ -267,7 +267,8 @@
       openStatusPicker();
     });
     const closeOnBlur = () => setTimeout(() => {
-      if (document.activeElement !== mentionInput()) closeMentionMenu();
+      const active = document.activeElement;
+      if (active !== mentionInput() && !$("orinMentionMenu")?.contains(active)) closeMentionMenu();
     }, 150);
     $("orinInput").addEventListener("blur", closeOnBlur);
     $("orinStatusQuery").addEventListener("blur", closeOnBlur);
@@ -275,13 +276,24 @@
     $("orinStatusQuery").addEventListener("keydown", (e) => {
       if (handleQuickReplyKey(e)) return;
       if (mentionKeydown(e)) return;
-      if (e.key === "Enter") e.preventDefault();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        // No shortcut matches: Enter opens "Create shortcut" with the search as its name.
+        if (pickerKind === "quick" && !mentionResults.length && canCreateQuickReply()) openQuickReplyCreate();
+      }
     });
     $("orinQuickReplies").addEventListener("click", openQuickPicker);
     $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
     $("orinReplyPreview").addEventListener("click", (e) => { if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); } });
-    $("orinMentionMenu").addEventListener("mousedown", (e) => { if (e.target.closest("[data-mention]")) e.preventDefault(); });
-    $("orinMentionMenu").addEventListener("click", (e) => { const opt = e.target.closest("[data-mention]"); if (opt) pickMention(Number(opt.dataset.mention)); });
+    // Buttons in the menu keep focus where it is (a click on Safari would otherwise drop it and close the menu).
+    $("orinMentionMenu").addEventListener("mousedown", (e) => { if (e.target.closest("[data-mention], [data-qr-create-open], [data-qr-new-cancel], [data-qr-new-save]")) e.preventDefault(); });
+    $("orinMentionMenu").addEventListener("click", (e) => {
+      if (e.target.closest("[data-qr-create-open]")) { openQuickReplyCreate(); return; }
+      if (e.target.closest("[data-qr-new-cancel]")) { $("orinStatusQuery").focus(); filterQuickReplies(); return; }
+      if (e.target.closest("[data-qr-new-save]")) { saveNewQuickReply(); return; }
+      const opt = e.target.closest("[data-mention]");
+      if (opt) pickMention(Number(opt.dataset.mention));
+    });
     $("orinMentions").addEventListener("click", (e) => { const b = e.target.closest("[data-unmention]"); if (b) { mentions.splice(Number(b.dataset.unmention), 1); renderMentions(); $("orinInput").focus(); } });
     $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
     $("orinMic").addEventListener("click", toggleDictation);
@@ -656,8 +668,70 @@
     const hit = (r, field) => words.every((w) => r[field].toLowerCase().includes(w));
     mentionResults = [...all.filter((r) => hit(r, "name")), ...all.filter((r) => !hit(r, "name") && hit(r, "text"))]
       .map((r) => ({ type: "quickReply", name: r.name, text: r.text }));
-    const none = status?.role === "owner" ? "No saved shortcuts yet — add them in Sorin settings → Shortcuts." : "No saved shortcuts yet — the owner can add them in Sorin settings → Shortcuts.";
+    const none = canCreateQuickReply() ? "No saved shortcuts yet." : "No saved shortcuts yet — the owner can add them in Sorin settings → Shortcuts.";
     renderMentionMenu(query, all.length ? "" : none);
+    // Nothing found: offer to create it, like the Prices tab's "Add device" when a search finds no model.
+    if (!mentionResults.length) {
+      $("orinMentionList").insertAdjacentHTML("beforeend", canCreateQuickReply()
+        ? `<div class="orin-qr-create-row"><button type="button" class="primary-btn orin-qr-create-btn" data-qr-create-open><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Create shortcut${query ? ` “${esc(query.slice(0, 40))}”` : ""}</button></div>`
+        : (all.length ? `<p class="orin-mention-empty">Only the owner can create shortcuts.</p>` : ""));
+    }
+  }
+  // ---- Create a shortcut from the picker (owner only; saved with Sorin's settings) ----
+  const canCreateQuickReply = () => status?.role === "owner";
+  function openQuickReplyCreate() {
+    if (!canCreateQuickReply()) return;
+    const name = $("orinStatusQuery").value.trim().replace(/^[/@]+/, "").slice(0, 40);
+    $("orinMentionList").innerHTML = `<div class="orin-qr-create" data-qr-create>
+        <p class="orin-mention-head">New shortcut</p>
+        <label class="field-label" for="orinQrNewName">Name</label>
+        <input id="orinQrNewName" class="text-input" maxlength="40" autocomplete="off" placeholder="e.g. expense" />
+        <label class="field-label" for="orinQrNewText">Text it puts in the chat box</label>
+        <textarea id="orinQrNewText" class="text-input" rows="3" maxlength="2000" placeholder="e.g. Record an expense of TT$ for "></textarea>
+        <p class="field-error" id="orinQrNewError" hidden></p>
+        <div class="orin-qr-create-actions">
+          <button type="button" class="ghost-btn" data-qr-new-cancel>Cancel</button>
+          <button type="button" class="primary-btn" data-qr-new-save>Save and use</button>
+        </div>
+      </div>`;
+    $("orinMentionMenu").hidden = false;
+    $("orinQrNewName").value = name;
+    const keys = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("orinStatusQuery").focus(); filterQuickReplies(); }
+      else if (e.key === "Enter" && !e.shiftKey && !e.isComposing && (e.target.id === "orinQrNewText" || e.target.id === "orinQrNewName")) {
+        e.preventDefault();
+        if (e.target.id === "orinQrNewName") $("orinQrNewText").focus(); else saveNewQuickReply();
+      }
+    };
+    $("orinQrNewName").addEventListener("keydown", keys);
+    $("orinQrNewText").addEventListener("keydown", keys);
+    $(name ? "orinQrNewText" : "orinQrNewName").focus();
+  }
+  async function saveNewQuickReply() {
+    const nameEl = $("orinQrNewName");
+    const textEl = $("orinQrNewText");
+    const errEl = $("orinQrNewError");
+    if (!nameEl || !textEl) return;
+    const name = nameEl.value.trim().replace(/^[/@]+/, "");
+    const text = textEl.value.trim();
+    const fail = (message, el) => { errEl.textContent = message; errEl.hidden = false; el?.focus(); };
+    if (!name) return fail("Give the shortcut a name.", nameEl);
+    if (!text) return fail("Add the text it should put in the chat box.", textEl);
+    const existing = quickReplies();
+    if (existing.some((r) => r.name.toLowerCase() === name.toLowerCase())) return fail(`There's already a shortcut called “${name}”.`, nameEl);
+    if (existing.length >= 50) return fail("You already have 50 shortcuts — remove one in Sorin settings → Shortcuts first.");
+    const saveBtn = $("orinMentionList").querySelector("[data-qr-new-save]");
+    saveBtn.disabled = true;
+    errEl.hidden = true;
+    try {
+      const out = await post({ action: "saveSettings", settings: { quickReplies: [...existing, { name, text }] } });
+      if (status) status.quickReplies = out.settings?.quickReplies || [...existing, { name, text }];
+      window.RPC_TOAST?.(`Shortcut “${name}” saved.`, { tone: "success" });
+      pickQuickReply({ type: "quickReply", name, text });
+    } catch (err) {
+      saveBtn.disabled = false;
+      fail("Couldn't save the shortcut: " + err.message);
+    }
   }
   function pickQuickReply(m) {
     const el = $("orinInput");

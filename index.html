@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap"
         media="print" onload="this.media='all';this.onload=null" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap" /></noscript>
-  <link rel="stylesheet" href="assets/style.css?v=agenda-1" />
+  <link rel="stylesheet" href="assets/style.css?v=agenda-notion-2" />
   <!-- Device permissions (assets/device-access.js): apply this browser's last
        known restrictions before first paint, so a restricted device never
        flashes the figures it isn't allowed to see. A signed-in browser with no
@@ -1197,25 +1197,58 @@
   <main class="container view" id="view-intel" hidden></main>
 
   <main class="container view" id="view-agenda" hidden>
-    <section class="reminders-page">
-      <h2 class="rem-page-title">Agenda for <select id="agenda-person" aria-label="Staff member"></select></h2>
-      <div class="agenda-tools">
-        <button data-shift="-1" aria-label="Previous day">‹</button><input id="agenda-day" type="date" aria-label="Agenda date"><button data-shift="1" aria-label="Next day">›</button>
-        <button id="agenda-today">Today</button><button id="agenda-move" hidden>Move unfinished to today</button>
-      </div>
-      <p id="agenda-status" role="status"></p>
-      <div class="agenda-grid">
-        <section><p id="agenda-summary"></p><ol id="agenda-list"></ol>
-          <button id="agenda-fill">Suggest my day</button>
-          <details><summary>+ Add item</summary><form id="agenda-form"><input name="title" required placeholder="Item title" aria-label="Item title"><input name="note" placeholder="Optional note" aria-label="Optional note"><button>Add item</button></form></details>
-        </section>
-        <details id="agenda-panel" open><summary>Add to agenda</summary>
-          <div class="agenda-tools"><button id="agenda-rem">Reminders</button><button id="agenda-sug">Suggested</button></div>
-          <label id="agenda-all-label"><input type="checkbox" id="agenda-all"> Show everyone’s</label>
-          <ul id="agenda-options"></ul>
+    <!-- Agenda: a Notion-style page per person and day (assets/agenda.js, lib/agenda.js). -->
+    <div class="ag-page">
+      <section class="ag-main" aria-labelledby="agenda-title">
+        <div class="ag-icon" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></div>
+        <h2 class="ag-title" id="agenda-title">Agenda</h2>
+        <div class="ag-props">
+          <div class="ag-prop">
+            <span class="ag-prop-name"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg>Person</span>
+            <select id="agenda-person" class="ag-prop-value" aria-label="Whose agenda"></select>
+          </div>
+          <div class="ag-prop">
+            <span class="ag-prop-name"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>Date</span>
+            <span class="ag-prop-value ag-date">
+              <button type="button" class="ag-quiet" data-shift="-1" aria-label="Previous day"><svg class="icon"><use href="#i-chevron-left"></use></svg></button>
+              <label class="ag-date-label"><span id="agenda-day-label"></span><input id="agenda-day" type="date" aria-label="Agenda date"></label>
+              <button type="button" class="ag-quiet" data-shift="1" aria-label="Next day"><svg class="icon"><use href="#i-chevron-right"></use></svg></button>
+              <button type="button" class="ag-chip-btn" id="agenda-today">Today</button>
+            </span>
+          </div>
+        </div>
+        <div class="ag-callout" id="agenda-callout" hidden>
+          <div class="ag-callout-text" id="agenda-summary"></div>
+          <div class="ag-progress" aria-hidden="true"><span id="agenda-progress"></span></div>
+        </div>
+        <p id="agenda-status" class="ag-status" role="status"></p>
+        <div class="ag-actions">
+          <button type="button" class="ag-chip-btn" id="agenda-fill"><svg class="icon" aria-hidden="true"><use href="#i-wand"></use></svg>Suggest my day</button>
+          <button type="button" class="ag-chip-btn" id="agenda-move" hidden><svg class="icon" aria-hidden="true"><use href="#i-arrow-up"></use></svg>Move unfinished to today</button>
+        </div>
+        <ol id="agenda-list" class="ag-list" aria-label="To do"></ol>
+        <div class="ag-new">
+          <span class="ag-new-plus" aria-hidden="true"><svg class="icon"><use href="#i-plus"></use></svg></span>
+          <input id="agenda-new" class="ag-new-input" autocomplete="off" placeholder="New to-do — type and press Enter" aria-label="New to-do" />
+        </div>
+        <details class="ag-toggle" id="agenda-done-wrap" hidden>
+          <summary><svg class="icon ag-toggle-caret" aria-hidden="true"><use href="#i-chevron-right"></use></svg><span id="agenda-done-label">Done</span></summary>
+          <ol id="agenda-done" class="ag-list ag-list-done" aria-label="Done"></ol>
         </details>
-      </div>
-    </section>
+      </section>
+
+      <aside class="ag-side" aria-labelledby="agenda-side-title">
+        <details id="agenda-panel" class="ag-side-inner" open>
+          <summary class="ag-side-head"><span id="agenda-side-title">Add to agenda</span></summary>
+          <div class="ag-tabs" role="tablist" aria-label="Add from">
+            <button type="button" role="tab" class="ag-tab" id="agenda-rem" aria-selected="true">Reminders</button>
+            <button type="button" role="tab" class="ag-tab" id="agenda-sug" aria-selected="false">Suggested</button>
+          </div>
+          <label class="ag-everyone" id="agenda-all-label"><input type="checkbox" id="agenda-all"> Show everyone’s</label>
+          <ul id="agenda-options" class="ag-options"></ul>
+        </details>
+      </aside>
+    </div>
   </main>
   <main class="container view" id="view-reminders" hidden>
     <section class="reminders-page" aria-labelledby="remindersTitle">
@@ -3037,7 +3070,7 @@
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
   <script defer src="assets/dashboard.js?v=agenda-1"></script>
-  <script defer src="assets/agenda.js?v=agenda-1"></script>
+  <script defer src="assets/agenda.js?v=agenda-notion-2"></script>
   <script defer src="assets/appointments.js?v=sorin-live-refresh-1"></script>
   <script defer src="assets/leads.js?v=lead-reminder-1"></script>
   <script defer src="assets/parts-checker.js?v=parts-checker-12"></script>
@@ -3049,7 +3082,7 @@
   <script defer src="assets/orin-predict-core.js?v=predict-1"></script>
   <script defer src="assets/orin-predict.js?v=predict-1"></script>
   <script defer src="assets/sorin-intelligence.js?v=sorin-name-1"></script>
-  <script defer src="assets/orin.js?v=agenda-1"></script>
+  <script defer src="assets/orin.js?v=agenda-notion-1"></script>
   <script defer src="assets/predictive.js?v=business-intelligence-1"></script>
   <script defer src="assets/orin-bar.js?v=opt-at-1"></script>
   <script defer src="assets/intel.js?v=ci-followup-list-1"></script>
