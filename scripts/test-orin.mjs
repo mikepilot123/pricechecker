@@ -198,7 +198,9 @@ await test("metrics: profit only over repairs whose cost is known; unknown cost 
 
 await test("metrics: total invoiced is summed from invoices dated in each period, picked up or not", async () => {
   const { createInvoice } = await import("../lib/invoices.js");
-  const day = (offset) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
+  // Days counted from the shop's today (not UTC's, which is a day ahead after 8pm in Trinidad).
+  const shopToday = metrics.resolvePeriod({}).to;
+  const day = (offset) => { const d = new Date(shopToday + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
   // A 7-day period ending today; the comparison is the 7 days before it.
   const from = day(-6), to = day(0);
   await createInvoice({ billTo: { name: "Now A (test)" }, items: [{ description: "Screen", qty: 1, rate: 500 }], invoiceDate: day(-1), paymentMade: 200 });
@@ -1155,6 +1157,65 @@ await test("changes in everyday wording: an @-mention first, two changes in one 
   await agent.askOrin({ question: "yes", conversationId: first.conversationId, ctx: o });
   assert.equal((await getTicketById(t.id)).status, "In Progress", "a yes to the offer counts");
   await db.exec(`DELETE FROM ticket_notes WHERE ticket_id = '${t.id}'; DELETE FROM ticket_versions WHERE ticket_id = '${t.id}'; DELETE FROM tickets WHERE id = '${t.id}';`);
+});
+
+await test("everyday times and follow-ups: 'tomorrow at 9am' just works, and '9:00 AM and 11:00 AM' carries on the request", async () => {
+  await reset();
+  const { addReminder, listReminders } = await import("../lib/reminders.js");
+  const { addTicket, getTicketById } = await import("../lib/tickets.js");
+  const { parseDateTime, parseTime, parseDate, normalizeWhen } = await import("../lib/orin/when.js");
+  const { changeIntentOf } = await import("../lib/orin/change-tools.js");
+  const today = "2026-12-03", now = new Date("2026-12-03T15:00:00Z"); // a Thursday, 11am in the shop
+  const o = { today, now };
+  assert.equal(parseDateTime("tomorrow at 9am", o), "2026-12-04T09:00:00-04:00");
+  assert.equal(parseDateTime("tomorrow 11 am", o), "2026-12-04T11:00:00-04:00");
+  assert.equal(parseDateTime("Fri 3pm", o), "2026-12-04T15:00:00-04:00");
+  assert.equal(parseDateTime("next monday at 10", o), "2026-12-07T10:00:00-04:00");
+  assert.equal(parseDateTime("5/12 4pm", o), "2026-12-05T16:00:00-04:00", "day first, as in T&T");
+  assert.equal(parseDateTime("tonight 8", o), "2026-12-03T20:00:00-04:00");
+  assert.equal(parseDateTime("9:00 AM", o), "2026-12-04T09:00:00-04:00", "a time already past today is tomorrow");
+  assert.equal(parseDateTime("2026-12-04T09:00:00", o), "2026-12-04T09:00:00-04:00", "no zone given: shop time");
+  assert.equal(parseTime("half past 2"), "14:30");
+  assert.equal(parseTime("noon"), "12:00");
+  assert.equal(parseDate("monday", { today, future: false }), "2026-11-30", "an expense on Monday was last Monday");
+  assert.deepEqual(normalizeWhen({ client: "A", date: "tomorrow", time: "11 am" }, "book_appointment", o), { client: "A", date: "2026-12-04", time: "11:00" });
+  assert.deepEqual(normalizeWhen({ id: "X", dueAt: "gibberish" }, "update_reminder", o), { id: "X", dueAt: "gibberish" }, "unreadable is left for the tool to report");
+
+  // The follow-up from the report: a bare time list after Sorin asked for the times.
+  const asked = "David's reminder could not be rescheduled; please confirm the new time (tomorrow at 9:00 AM) and I'll save it.";
+  assert.equal(changeIntentOf("9:00 AM and 11:00 AM", { lastAnswer: asked }), true);
+  assert.equal(changeIntentOf("9:00 AM and 11:00 AM", { previousRequest: "reschedule david for tomorrow at 9am" }), true);
+  assert.equal(changeIntentOf("9:00 AM and 11:00 AM", { lastAnswer: "4 reminders are due today." }), false, "no change was being discussed");
+  assert.equal(changeIntentOf("what time is it due?", { previousRequest: "reschedule david" }), false, "a plain question stays a question");
+
+  // The whole conversation: one message, several changes, times as said.
+  const o2 = { ...ownerCtx, hidden: [] };
+  const david = await addReminder({ title: "Follow up with David (time test)", dueAt: new Date().toISOString() });
+  const lyn = await addReminder({ title: "Follow up with Lynelle (time test)", dueAt: new Date().toISOString() });
+  const stephan = await addTicket({ customerName: "Stephan Timetest", device: "Nintendo Switch", deviceColor: "Grey", issues: "Joycon" });
+  script = [
+    { tools: [
+      { name: "update_reminder", input: { id: lyn.id, done: true } },
+      { name: "update_reminder", input: { id: david.id, dueAt: "tomorrow at 9am" } },
+      { name: "set_repair_status", input: { id: stephan.id, status: "In Progress" } },
+    ] },
+    { text: "Done: Lynelle completed, David moved to tomorrow 9am, Stephan's repair is In Progress." },
+  ];
+  await agent.askOrin({ question: "Mark Lynell as completed, reschedule david for tomorrow at 9am, and update stephan's status to in progress", ctx: o2 });
+  const rows = await listReminders();
+  assert.equal(rows.find((r) => r.id === lyn.id).done, true);
+  const due = rows.find((r) => r.id === david.id).dueAt;
+  assert.equal(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Port_of_Spain", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(due)), "09:00", "9am shop time");
+  assert.equal((await getTicketById(stephan.id)).status, "In Progress");
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /Invalid input|didn't ask for a change/);
+  // The reply with only times carries on.
+  script = [{ tools: [{ name: "update_reminder", input: { id: david.id, dueAt: "11:00 AM tomorrow" } }] }, { text: "Moved." }];
+  const conv = (await agent.askOrin({ question: "move david's reminder", ctx: o2 })).conversationId;
+  script = [{ tools: [{ name: "update_reminder", input: { id: david.id, dueAt: "tomorrow 11 am" } }] }, { text: "Moved to 11." }];
+  await agent.askOrin({ question: "11 am tomorrow", conversationId: conv, ctx: o2 });
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /didn't ask for a change/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /never ask them to restate a time/);
+  await db.exec(`DELETE FROM reminders WHERE title LIKE '%(time test)'; DELETE FROM ticket_versions WHERE ticket_id = '${stephan.id}'; DELETE FROM tickets WHERE id = '${stephan.id}';`);
 });
 
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
