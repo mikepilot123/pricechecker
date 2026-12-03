@@ -245,7 +245,7 @@
       if (mentionKeydown(e)) return;
       if (e.key === "Enter") e.preventDefault();
     });
-    $("orinModelSwitch").addEventListener("click", openModelSwitch);
+    $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
     $("orinReplyPreview").addEventListener("click", (e) => { if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); } });
     $("orinMentionMenu").addEventListener("mousedown", (e) => { if (e.target.closest("[data-mention]")) e.preventDefault(); });
     $("orinMentionMenu").addEventListener("click", (e) => { const opt = e.target.closest("[data-mention]"); if (opt) pickMention(Number(opt.dataset.mention)); });
@@ -2069,13 +2069,12 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
   }
 
   // ---- Owner mode & settings -------------------------------------------------------
-  async function openModelSwitch() {
-    const trigger = $("orinModelSwitch");
-    if (trigger.hidden || trigger.disabled) return;
+  async function openModelSwitch(trigger) {
+    if (!trigger || trigger.hidden || trigger.disabled || !ownerPin() || $("orinModelDialog")) return;
     trigger.disabled = true;
     try {
       const { settings, openaiChoices } = await post({ action: "getSettings" });
-      if (status?.role !== "owner" || !ownerPin()) return;
+      if (!ownerPin() || $("orinModelDialog")) return;
       const dialog = document.createElement("dialog");
       dialog.id = "orinModelDialog";
       dialog.className = "orin-model-dialog";
@@ -2102,7 +2101,7 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
       const cancel = dialog.querySelector("[data-model-cancel]");
       cancel.onclick = () => dialog.close();
       dialog.addEventListener("cancel", (event) => { if (cancel.disabled) event.preventDefault(); });
-      dialog.addEventListener("close", () => { dialog.remove(); if (!trigger.hidden) trigger.focus(); });
+      dialog.addEventListener("close", () => { dialog.remove(); const opener = $(trigger.id); if (opener && !opener.hidden) opener.focus(); });
       form.onsubmit = async (event) => {
         event.preventDefault();
         const button = form.querySelector('[type="submit"]');
@@ -2113,8 +2112,9 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
         try {
           await post({ action: "saveSettings", settings: { provider: provider.value, ...(provider.value === "openai" ? { openaiModels: { fast: fast.value, advanced: advanced.value } } : {}) } });
           dialog.close();
-          await refreshStatus();
-          window.RPC_TOAST?.("Sorin model settings updated.");
+          window.dispatchEvent(new Event("rpc-orin-model-change"));
+          if ($("orinBanner")) await refreshStatus();
+          window.RPC_TOAST?.("Sorin model settings updated.", { tone: "success" });
         } catch (err) { error.textContent = err.message; error.hidden = false; }
         finally { cancel.disabled = button.disabled = false; }
       };
@@ -2956,6 +2956,7 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
   window.addEventListener("load", () => setTimeout(maybeShowBriefing, 2500));
 
   window.RPC_ORIN_API = {
+    openModelSwitch,
     showBriefing: () => showBriefing(),
     available: () => {
       const navBtn = document.querySelector('.nav-btn[data-target="orin"]');

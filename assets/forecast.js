@@ -3,9 +3,8 @@
 
    A baseline sales forecast for the chosen period (worked out on the server,
    no AI), the period's projected profitability, and the last few months'
-   actuals. "Check with Sorin" asks Sorin — on whichever model is selected in
-   Sorin settings — to confirm the baseline or suggest an adjusted figure, and
-   the owner confirms the figure to plan against. Confirmed forecasts are kept
+   actuals. The forecast conversation uses the selected Sorin model. The
+   owner confirms the figure to plan against. Confirmed forecasts are kept
    and shown later against what actually came in.
 
    Owner only (the same 12-hour owner PIN as Sorin and Pending expenses).
@@ -68,19 +67,29 @@
   let horizon = HORIZONS.some(([k]) => k === prefs.horizon) ? prefs.horizon : "thisMonth";
   let basis = BASES.some(([k]) => k === prefs.basis) ? prefs.basis : "invoiced";
   let data = null;        // { forecast, confirmed, sorin }
-  let review = null;      // Sorin's latest check for the shown period
+  const threads = new Map();
+  const STARTERS = ["Review this forecast", "What could change this forecast?"];
   let loading = false;
-  let reviewing = false;
   let error = "";
-  let reviewError = "";
-  let ownerNote = "";
   let thinkHarder = false;
   let choice = "baseline"; // which figure the owner is about to confirm
+  let choiceTouched = false;
   let ownFigure = "";
   let confirmNote = "";
   let saving = false;
   let requestSeq = 0;
   const savePrefs = () => store.set(LS_PREFS, JSON.stringify({ horizon, basis }));
+
+  function threadKey(fc = data?.forecast) {
+    return fc ? `${fc.basis}:${fc.period.from}:${fc.period.to}` : "";
+  }
+
+  function currentThread() {
+    const key = threadKey();
+    if (!key) return null;
+    if (!threads.has(key)) threads.set(key, { turns: [], assumptions: [], draft: "", pending: "", failed: "", error: "", review: null });
+    return threads.get(key);
+  }
 
   function currentConfirmed() {
     if (!data) return null;
@@ -90,13 +99,20 @@
 
   async function load() {
     const seq = ++requestSeq;
-    if (!ownerPin()) { data = null; render(); return; }
+    if (!ownerPin()) { data = null; loading = false; threads.clear(); render(); return; }
+    const previous = threadKey();
+    if (data?.forecast.period.horizon !== horizon || data?.forecast.basis !== basis) data = null;
     loading = true; error = ""; render();
     try {
       const result = await post({ action: "forecast", horizon, basis });
       if (seq !== requestSeq) return;
       data = result;
-      review = null; reviewError = ""; choice = "baseline"; ownFigure = "";
+      if (threadKey() !== previous) {
+        choice = currentThread().review ? "sorin" : "baseline";
+        choiceTouched = false;
+        ownFigure = "";
+        confirmNote = "";
+      }
     } catch (err) {
       if (seq !== requestSeq) return;
       error = err.message || "Couldn't load the forecast.";
@@ -105,31 +121,54 @@
     render();
   }
 
-  async function runReview() {
-    if (reviewing || !data) return;
-    reviewing = true; reviewError = ""; render();
+  async function sendForecast(message) {
+    const thread = currentThread();
+    const question = String(message ?? thread?.draft ?? "").trim();
+    if (!thread || !data.sorin?.available || loading || thread.pending || !question) return;
+    const scope = { horizon, basis, period: { from: data.forecast.period.from, to: data.forecast.period.to } };
+    const history = thread.turns.slice(-8).map(({ question, answer, review }) => ({
+      question, answer, recommendation: review ? `${review.figure} TTD (${review.low} to ${review.high}, ${review.confidence} confidence). ${review.summary}` : undefined,
+    }));
+    thread.pending = question;
+    thread.failed = "";
+    thread.error = "";
+    if (message == null || thread.draft.trim() === question) thread.draft = "";
+    render({ followChat: true, focusComposer: true });
     try {
-      const result = await post({ action: "forecastReview", horizon, basis, note: ownerNote, thinkHarder });
-      review = result.review;
-      data = Object.assign({}, data, { forecast: result.forecast });
-      choice = "sorin";
+      const result = await post({ action: "forecastReview", ...scope, message: question, history, assumptions: thread.assumptions, thinkHarder });
+      if (typeof result.answer !== "string" || !result.answer.trim()) throw new Error("Sorin's reply wasn't available. Try again.");
+      thread.turns.push({ question, answer: result.answer, review: result.review, meta: result.meta });
+      thread.assumptions = result.assumptions || [];
+      if (result.review) thread.review = result.review;
+      if (currentThread() === thread) {
+        data = { ...data, forecast: result.forecast };
+        if (result.review && !choiceTouched) choice = "sorin";
+      }
     } catch (err) {
-      reviewError = err.message || "Sorin couldn't check the forecast.";
+      thread.error = err.message || "Sorin couldn't answer. Try again.";
+      thread.failed = question;
     }
-    reviewing = false;
-    render();
+    thread.pending = "";
+    if (!ownerPin()) { load(); return; }
+    if (currentThread() === thread) render();
   }
 
   async function confirm() {
-    if (saving || !data) return;
-    const figure = choice === "sorin" && review ? review.figure : choice === "manual" ? Number(String(ownFigure).replace(/[$,\s]/g, "")) : data.forecast.forecast.figure;
+    if (saving || loading || !data) return;
+    const { review, pending } = currentThread();
+    if (choice === "sorin" && pending) return;
+    const manual = String(ownFigure).replace(/[$,\s]/g, "");
+    const figure = choice === "sorin" && review ? review.figure : choice === "manual" ? Number(manual || NaN) : data.forecast.forecast.figure;
     if (!Number.isFinite(figure) || figure < 0) { toast("Enter the figure you want to confirm."); return; }
+    const confirmedPeriod = data.forecast.period.label;
+    const confirmedKey = threadKey();
     saving = true; render();
     try {
-      const result = await post({ action: "forecastConfirm", horizon, basis, figure, source: choice, review: review || null, note: confirmNote });
-      data = Object.assign({}, data, { confirmed: result.confirmed });
-      confirmNote = "";
-      toast(`Forecast confirmed: ${money(figure)} for ${data.forecast.period.label.toLowerCase()}.`, "success");
+      const { from, to } = data.forecast.period;
+      const result = await post({ action: "forecastConfirm", horizon, basis, period: { from, to }, figure, source: choice, review: review || null, note: confirmNote });
+      if (data) data = { ...data, confirmed: result.confirmed };
+      if (threadKey() === confirmedKey) confirmNote = "";
+      toast(`Forecast confirmed: ${money(figure)} for ${confirmedPeriod.toLowerCase()}.`, "success");
     } catch (err) {
       toast(err.message || "Couldn't confirm the forecast.");
     }
@@ -141,7 +180,7 @@
     if (!window.confirm("Remove this confirmed forecast?")) return;
     try {
       const result = await post({ action: "forecastDelete", id });
-      data = Object.assign({}, data, { confirmed: result.confirmed });
+      if (data) data = { ...data, confirmed: result.confirmed };
       render();
     } catch (err) { toast(err.message || "Couldn't remove it."); }
   }
@@ -156,9 +195,9 @@
     return `
       <div class="fc-controls">
         <div class="filter-chips" role="tablist" aria-label="Forecast period">
-          ${HORIZONS.map(([k, label]) => `<button type="button" class="chip${k === horizon ? " active" : ""}" role="tab" aria-selected="${k === horizon}" data-fc-horizon="${k}">${label}</button>`).join("")}
+          ${HORIZONS.map(([k, label]) => `<button type="button" class="chip${k === horizon ? " active" : ""}" id="fcHorizon-${k}" role="tab" aria-selected="${k === horizon}" data-fc-horizon="${k}">${label}</button>`).join("")}
         </div>
-        <span class="select-wrap fc-basis"><select class="text-input select-input" data-fc-basis aria-label="What counts as a sale">
+        <span class="select-wrap fc-basis"><select class="text-input select-input" id="fcBasis" data-fc-basis aria-label="What counts as a sale">
           ${BASES.map(([k, label]) => `<option value="${k}"${k === basis ? " selected" : ""}>${label}</option>`).join("")}
         </select></span>
       </div>`;
@@ -207,59 +246,85 @@
     return c.source === "sorin" ? `Sorin's figure${c.sorin?.model ? " (" + modelName(c.sorin.model) + ")" : ""}` : c.source === "manual" ? "your figure" : "baseline";
   }
 
+  function reviewCard(review) {
+    return `<div class="fc-review">
+      <p class="fc-verdict ${review.verdict === "adjust" ? "is-adjust" : "is-confirm"}">${review.verdict === "adjust" ? "Revised forecast" : "Recommended forecast"} <strong>${money(review.figure)}</strong></p>
+      <p class="fc-muted">Likely ${money(review.low)} – ${money(review.high)} · ${esc(review.confidence)} confidence</p>
+      ${review.summary ? `<p>${esc(review.summary)}</p>` : ""}
+      ${review.reasons?.length ? `<ul>${review.reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
+      ${review.watch?.length ? `<p class="fc-muted"><strong>Watch:</strong> ${review.watch.map(esc).join(" · ")}</p>` : ""}
+    </div>`;
+  }
+
+  function questionBubble(question) {
+    return `<div class="fc-chat-question"><span class="fc-chat-author">You</span><p class="fc-chat-text">${esc(question)}</p></div>`;
+  }
+
   function sorinCard(fc) {
-    const s = data.sorin || {};
-    const model = thinkHarder ? s.models?.advanced : s.models?.fast;
-    const r = review;
+    const service = data.sorin || {};
+    const model = thinkHarder ? service.models?.advanced : service.models?.fast;
+    const thread = currentThread();
+    const started = thread.turns.length || thread.pending || thread.failed;
     return `
-      <article class="fc-card fc-sorin">
+      <article class="fc-card fc-sorin" aria-labelledby="fcSorinTitle">
         <div class="fc-sorin-head">
           <span class="orin-mark" aria-hidden="true"><svg class="icon"><use href="#i-orin"></use></svg></span>
-          <div>
-            <h3>Check with Sorin</h3>
-            <p class="fc-muted">${s.available ? `Sorin reviews the baseline against your history and work in progress${model ? ` using ${esc(modelName(model))}` : ""}.` : "Sorin is switched off or not connected, so only the baseline is available."}</p>
+          <div class="fc-sorin-heading">
+            <h3 id="fcSorinTitle">Forecast with Sorin</h3>
+            <p class="fc-muted">${esc(fc.period.label)} · ${esc(fc.basisLabel)}</p>
           </div>
+          <button type="button" class="ghost-btn fc-model-switch" id="fcModelSwitch" data-fc-model aria-haspopup="dialog" aria-label="Switch model${model ? ", current model " + esc(modelName(model)) : ""}">${model ? esc(modelName(model)) : "Switch model"}<svg class="icon" aria-hidden="true"><use href="#i-chevron-down"></use></svg></button>
         </div>
-        ${s.available ? `
-          <label class="field-label" for="fcOwnerNote">Anything Sorin should know? <span class="field-optional">(optional)</span></label>
-          <textarea id="fcOwnerNote" class="text-input" rows="2" maxlength="600" placeholder="e.g. Closed 24–26 Dec, running a screen promo next week">${esc(ownerNote)}</textarea>
-          <div class="fc-sorin-actions">
-            <label class="fc-check"><input type="checkbox" data-fc-think${thinkHarder ? " checked" : ""} /> Think harder${s.models?.advanced ? ` (${esc(modelName(s.models.advanced))})` : ""}</label>
-            <button type="button" class="primary-btn fc-sorin-btn" data-fc-review${reviewing ? " disabled" : ""}>${reviewing ? "Sorin is checking…" : r ? "Check again" : "Check with Sorin"}</button>
+        ${started || service.available ? `<div class="fc-chat-log" id="fcChatLog" role="log" tabindex="0" aria-label="Forecast conversation" data-fc-thread="${esc(threadKey())}">
+          ${thread.turns.map((turn) => `${questionBubble(turn.question)}
+            <div class="fc-chat-answer"><span class="fc-chat-author">Sorin</span>
+              <p class="fc-chat-text">${esc(turn.answer)}</p>
+              ${turn.review ? reviewCard(turn.review) : ""}
+              <p class="fc-muted fc-model">${esc(modelName(turn.meta?.model))}${turn.meta?.costUsd > 0 ? ` · US$${Number(turn.meta.costUsd).toFixed(4)}` : ""}</p>
+            </div>`).join("")}
+          ${thread.pending ? `${questionBubble(thread.pending)}<p class="fc-chat-working" role="status">Sorin is thinking…</p>` : ""}
+          ${thread.failed ? `${questionBubble(thread.failed)}<div class="fc-chat-error"><p class="orin-error" role="alert">${esc(thread.error)}</p><button type="button" class="ghost-btn" data-fc-retry-message${loading || !service.available ? " disabled" : ""}>Retry message</button></div>` : ""}
+          ${!started ? `<div class="fc-chat-empty">
+            <p>Share plans that could affect sales or ask Sorin about this forecast.</p>
+            <div class="fc-chat-starters">${STARTERS.map((question, i) => `<button type="button" class="ghost-btn" data-fc-prompt="${i}"${loading ? " disabled" : ""}>${esc(question)}</button>`).join("")}</div>
           </div>` : ""}
-        ${reviewError ? `<p class="orin-error">${esc(reviewError)}</p>` : ""}
-        ${r ? `
-          <div class="fc-review">
-            <p class="fc-verdict ${r.verdict === "adjust" ? "is-adjust" : "is-confirm"}">${r.verdict === "adjust" ? `Sorin suggests <strong>${money(r.figure)}</strong>` : `Sorin confirms <strong>${money(r.figure)}</strong>`} <span class="fc-muted">(likely ${money(r.low)} – ${money(r.high)}, ${esc(r.confidence)} confidence)</span></p>
-            ${r.summary ? `<p>${esc(r.summary)}</p>` : ""}
-            ${r.reasons?.length ? `<ul>${r.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-            ${r.watch?.length ? `<p class="fc-muted"><strong>Watch:</strong> ${r.watch.map(esc).join(" · ")}</p>` : ""}
-            <p class="fc-muted fc-model">Checked by ${esc(modelName(r.model))}${r.costUsd ? ` · US$${Number(r.costUsd).toFixed(4)}` : ""}</p>
-          </div>` : ""}
+        </div>` : ""}
+        ${thread.assumptions.length ? `<details class="fc-chat-assumptions" id="fcChatAssumptions" data-fc-thread="${esc(threadKey())}"><summary>Context from this chat</summary><ul>${thread.assumptions.map((item) => `<li>${esc(item)}</li>`).join("")}</ul></details>` : ""}
+        ${service.available ? `
+          <form class="fc-chat-form" data-fc-chat>
+            <label class="visually-hidden" for="fcMessage">Message Sorin about the forecast</label>
+            <textarea id="fcMessage" class="text-input" rows="2" maxlength="2000" placeholder="${started ? "Ask a follow-up or add context…" : "e.g. We’re running TikTok ads for laptop, Pixel and iPad repairs"}">${esc(thread.draft)}</textarea>
+            <div class="fc-sorin-actions">
+              <label class="fc-check"><input type="checkbox" data-fc-think${thinkHarder ? " checked" : ""} /> Think harder</label>
+              ${started ? '<button type="button" class="ghost-btn fc-new-chat" data-fc-new' + (thread.pending ? " disabled" : "") + '>New chat</button>' : ""}
+              <button type="submit" class="primary-btn fc-sorin-btn" id="fcSend"${loading || thread.pending || !thread.draft.trim() ? " disabled" : ""}>Send <svg class="icon" aria-hidden="true"><use href="#i-arrow-up"></use></svg></button>
+            </div>
+          </form>` : '<p class="fc-muted">Sorin is switched off or the selected AI service is disconnected.</p>'}
       </article>`;
   }
 
   function confirmCard(fc) {
     const base = fc.forecast.figure;
+    const { review, pending } = currentThread();
     const opt = (value, label, detail, disabled) => `
       <label class="fc-option${choice === value ? " is-selected" : ""}${disabled ? " is-disabled" : ""}">
         <input type="radio" name="fcChoice" value="${value}" data-fc-choice${choice === value ? " checked" : ""}${disabled ? " disabled" : ""} />
         <span><strong>${label}</strong><small>${detail}</small></span>
       </label>`;
     return `
-      <article class="fc-card">
+      <article class="fc-card fc-confirm-card">
         <h3>Confirm the forecast</h3>
         <p class="fc-muted">The figure you confirm is the one tracked against actual sales for ${esc(fc.period.label.toLowerCase())}.</p>
         <div class="fc-options">
           ${opt("baseline", money(base), "Baseline", false)}
-          ${opt("sorin", review ? money(review.figure) : "—", review ? "Sorin's figure" : "Check with Sorin first", !review)}
+          ${opt("sorin", review ? money(review.figure) : "—", review ? "Sorin's figure" : "Ask Sorin for a forecast", !review)}
           <label class="fc-option${choice === "manual" ? " is-selected" : ""}">
             <input type="radio" name="fcChoice" value="manual" data-fc-choice${choice === "manual" ? " checked" : ""} />
             <span><strong><input id="fcOwnFigure" class="text-input fc-own" type="text" inputmode="decimal" placeholder="Own figure" value="${esc(ownFigure)}" /></strong><small>Your own</small></span>
           </label>
         </div>
         <input id="fcConfirmNote" class="text-input" type="text" maxlength="300" placeholder="Note (optional)" value="${esc(confirmNote)}" />
-        <button type="button" class="primary-btn" data-fc-confirm${saving ? " disabled" : ""}>${saving ? "Saving…" : currentConfirmed() ? "Update confirmed forecast" : "Confirm forecast"}</button>
+        <button type="button" class="primary-btn" data-fc-confirm${saving || loading || (choice === "sorin" && pending) ? " disabled" : ""}>${saving ? "Saving…" : currentConfirmed() ? "Update confirmed forecast" : "Confirm forecast"}</button>
       </article>`;
   }
 
@@ -334,21 +399,20 @@
       </details>`;
   }
 
-  function render() {
+  function render({ followChat = false, focusComposer = false } = {}) {
     const mount = $("forecastMount");
     if (!mount) return;
-    if (!ownerPin()) { mount.innerHTML = lockedView(); return; }
+    if (!ownerPin()) { threads.clear(); data = null; mount.innerHTML = lockedView(); return; }
     let body = "";
     if (error && !data) body = `<p class="orin-error">${esc(error)}</p><button type="button" class="ghost-btn" data-fc-retry>Try again</button>`;
     else if (!data) body = `<p class="fc-muted">Working out the forecast…</p>`;
     else {
       const fc = data.forecast;
       body = `
-        ${loading ? `<p class="fc-muted">Updating…</p>` : ""}
+        ${loading ? `<p class="fc-muted" role="status">Updating forecast…</p>` : ""}
         ${error ? `<p class="orin-error">${esc(error)}</p>` : ""}
         <div class="fc-grid">
-          <div class="fc-col">${forecastCard(fc)}${confirmCard(fc)}</div>
-          <div class="fc-col">${sorinCard(fc)}</div>
+          ${forecastCard(fc)}${sorinCard(fc)}${confirmCard(fc)}
         </div>
         ${profitCard(fc)}
         ${monthsTable(fc)}
@@ -357,18 +421,25 @@
     }
     // Keep focus/caret in a text field across re-renders.
     const active = document.activeElement;
-    const focusId = active && mount.contains(active) ? active.id : "";
-    const caret = focusId && typeof active.selectionStart === "number" ? active.selectionStart : null;
+    const focusId = focusComposer ? "fcMessage" : active && mount.contains(active) ? active.id : "";
+    const selection = focusId === active?.id && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
+    const oldLog = $("fcChatLog");
+    const keepScroll = oldLog?.dataset.fcThread === threadKey() && !followChat && oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight > 36;
+    const oldAssumptions = $("fcChatAssumptions");
+    const keepAssumptionsOpen = oldAssumptions?.dataset.fcThread === threadKey() && oldAssumptions.open;
     mount.innerHTML = `
       <div class="leads-heading-row">
         <div><p class="dashboard-eyebrow">Forecast &amp; profit</p><h2>Sales forecast</h2></div>
       </div>
       ${controls()}
       ${body}`;
-    if (focusId && $(focusId)) {
-      const el = $(focusId);
-      el.focus();
-      if (caret != null) try { el.setSelectionRange(caret, caret); } catch (_) { /* not a text field */ }
+    const log = $("fcChatLog");
+    if (log) log.scrollTop = keepScroll ? oldLog.scrollTop : log.scrollHeight;
+    if (keepAssumptionsOpen && $("fcChatAssumptions")) $("fcChatAssumptions").open = true;
+    const focus = $(focusId);
+    if (focus) {
+      focus.focus({ preventScroll: true });
+      if (selection) focus.setSelectionRange(...selection);
     }
   }
 
@@ -387,39 +458,78 @@
         return;
       }
       if (e.target.closest("[data-fc-retry]")) { load(); return; }
-      if (e.target.closest("[data-fc-review]")) { runReview(); return; }
+      const model = e.target.closest("[data-fc-model]");
+      if (model) { window.RPC_ORIN_API?.openModelSwitch(model); return; }
+      const prompt = e.target.closest("[data-fc-prompt]");
+      if (prompt) { sendForecast(STARTERS[Number(prompt.dataset.fcPrompt)]); return; }
+      if (e.target.closest("[data-fc-retry-message]")) { sendForecast(currentThread()?.failed); return; }
+      if (e.target.closest("[data-fc-new]")) {
+        if (currentThread()?.pending || !window.confirm("Start a new chat and clear this forecast conversation?")) return;
+        threads.delete(threadKey());
+        if (choice === "sorin") choice = "baseline";
+        render({ focusComposer: true });
+        return;
+      }
       if (e.target.closest("[data-fc-confirm]")) { confirm(); return; }
       const del = e.target.closest("[data-fc-delete]");
       if (del) { remove(del.dataset.fcDelete); return; }
     });
     mount.addEventListener("change", (e) => {
       if (e.target.matches("[data-fc-basis]")) { basis = e.target.value; savePrefs(); load(); return; }
-      if (e.target.matches("[data-fc-think]")) { thinkHarder = e.target.checked; render(); return; }
+      if (e.target.matches("[data-fc-think]")) {
+        thinkHarder = e.target.checked;
+        render();
+        mount.querySelector("[data-fc-think]")?.focus({ preventScroll: true });
+        return;
+      }
       if (e.target.matches("[data-fc-choice]")) {
         choice = e.target.value;
+        choiceTouched = true;
         render();
         if (choice === "manual") $("fcOwnFigure")?.focus();
       }
     });
     mount.addEventListener("input", (e) => {
-      if (e.target.id === "fcOwnerNote") ownerNote = e.target.value;
+      if (e.target.id === "fcMessage") {
+        const thread = currentThread();
+        thread.draft = e.target.value;
+        $("fcSend").disabled = loading || !!thread.pending || !thread.draft.trim();
+      }
       else if (e.target.id === "fcConfirmNote") confirmNote = e.target.value;
       else if (e.target.id === "fcOwnFigure") {
         ownFigure = e.target.value;
-        if (choice !== "manual") { choice = "manual"; render(); }
+        if (choice !== "manual") { choice = "manual"; choiceTouched = true; render(); }
       }
     });
     mount.addEventListener("focusin", (e) => {
-      if (e.target.id === "fcOwnFigure" && choice !== "manual") { choice = "manual"; render(); }
+      if (e.target.id === "fcOwnFigure" && choice !== "manual") { choice = "manual"; choiceTouched = true; render(); }
+    });
+    mount.addEventListener("submit", (e) => {
+      if (!e.target.matches("[data-fc-chat]")) return;
+      e.preventDefault();
+      sendForecast();
+    });
+    mount.addEventListener("keydown", (e) => {
+      if (e.target.id !== "fcMessage" || e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      sendForecast();
     });
   }
 
   function enter() {
     bind();
-    if (!data || !ownerPin()) load();
-    else render();
+    load();
   }
   // assets/intake.js switches sub-tabs (and assets/account.js reopens the last
   // one on entering Accounting) with this event.
   window.addEventListener("rpc-account-panel", (e) => { if (e.detail?.panel === "forecast") enter(); });
+  function refreshIfOpen() {
+    if (bound && !$("forecastMount")?.closest("[hidden]")) load();
+  }
+  window.addEventListener("rpc-orin-model-change", refreshIfOpen);
+  window.addEventListener("rpc-owner-mode-change", () => {
+    if (!ownerPin() && bound) { load(); return; }
+    refreshIfOpen();
+  });
+  window.addEventListener("storage", (e) => { if (e.key === LS_OWNER_PIN && !ownerPin() && bound) load(); });
 })();

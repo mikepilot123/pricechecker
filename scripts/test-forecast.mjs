@@ -202,6 +202,49 @@ await test("endpoint: confirm, replace, track actuals, delete", async () => {
   assert.equal(del.payload.confirmed.length, 1);
 });
 
+await test("forecast chat carries context forward and only revises the figure when needed", async () => {
+  const owner = (payload) => call(orinApi, { horizon: "thisWeek", basis: "invoiced", ownerPin: "9876", ...payload }, ownerCredential);
+  const { forecast: base } = (await owner({ action: "forecast" })).payload;
+  const { from, to } = base.period;
+  const request = { action: "forecastReview", period: { from, to } };
+  const seen = [];
+  const replies = [
+    { answer: "What dates do the ads run?", assumptions: ["TikTok ads for Pixel repairs"], forecast: null },
+    { answer: "I included your estimated lift in the outlook.", assumptions: ["TikTok ads through Sunday; owner estimates additional sales of $400"], forecast: { verdict: "adjust", figure: base.forecast.figure + 400, low: 0, high: base.forecast.figure + 1000, confidence: "low" } },
+    { answer: "The estimate depends on how many repairs are actually invoiced.", forecast: null },
+  ];
+  fc.setForecastSessionFactory((provider, args) => ({
+    requestSize: () => ({ system: args.system, messages: args.history }),
+    async turn({ model, onText, onStart }) {
+      seen.push({ provider, model, evidence: JSON.parse(args.history[0].content) });
+      onStart();
+      onText(JSON.stringify(replies.shift()));
+      return { stop: "end", calls: [], model, usage: { input_tokens: 1000, output_tokens: 80 } };
+    },
+  }));
+  const question = "We are running TikTok ads for Pixel repairs.";
+  const first = (await owner({ ...request, message: question })).payload;
+  assert.equal(first.answer, "What dates do the ads run?");
+  assert.equal(first.review, null);
+  assert.deepEqual(first.assumptions, ["TikTok ads for Pixel repairs"]);
+  const second = (await owner({ ...request, message: "Through Sunday. Include an estimated $400 of additional sales.", history: [{ question, answer: first.answer }], assumptions: first.assumptions, thinkHarder: true })).payload;
+  assert.equal(second.review.figure, base.forecast.figure + 400);
+  assert.equal(second.review.low, base.forecast.actualToDate);
+  assert.equal(second.review.model, "claude-sonnet-5-5");
+  assert.equal(seen[1].evidence.shopData.salesMeasure, "Sales invoiced");
+  assert.equal(seen[1].evidence.shopData.period.from, from);
+  assert.equal(seen[1].evidence.earlierDiscussion[0].answer, first.answer);
+  assert.deepEqual(seen[1].evidence.priorAssumptions, first.assumptions);
+  const third = (await owner({ ...request, message: "How certain is that?", assumptions: second.assumptions })).payload;
+  assert.equal(third.review, null);
+  assert.deepEqual(third.assumptions, second.assumptions);
+  assert.match((await owner({ ...request, period: { from: "2001-01-01", to }, message: "Revise it" })).payload.error, /period changed/);
+  assert.match((await owner({ ...request, message: "   " })).payload.error, /Enter a message/);
+  assert.equal((await call(orinApi, { ...request, message: question }, staffCredential)).status, 403);
+  assert.equal(seen.length, 3, "invalid and unauthorized requests never call a model");
+  fc.setForecastSessionFactory(null);
+});
+
 await test("Sorin chat tool: owner + accounting only", async () => {
   const owner = { role: "owner", hidden: [], deviceId: ownerDevice, canSeeMoney: true, perms: (await config.getOrinSettings()).permissions };
   assert.ok(toolsFor(owner).some((t) => t.name === "sales_forecast"));

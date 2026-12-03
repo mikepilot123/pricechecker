@@ -182,14 +182,15 @@ export default async function handler(req, res) {
         if (switchedOff) return res.status(200).json({ ok: false, error: "Sorin is switched off. The owner can turn it on in Sorin settings." });
         if (!hasApiKey(settings)) return res.status(200).json({ ok: false, error: `Sorin isn't connected yet: add the ${apiKeyName(settings)} setting on the server.` });
         try {
-          return res.status(200).json({ ok: true, ...(await reviewForecast({ horizon, basis, ownerNote: body.note, thinkHarder: body.thinkHarder === true, ctx })) });
+          const { note: ownerNote, message, history, assumptions, period } = body;
+          return res.status(200).json({ ok: true, ...(await reviewForecast({ horizon, basis, ownerNote, message, history, assumptions, period, thinkHarder: body.thinkHarder === true, ctx })) });
         } catch (err) {
           return res.status(200).json({ ok: false, error: String(err?.message || err) });
         }
       }
       if (action === "forecastConfirm") {
         try {
-          return res.status(200).json({ ok: true, confirmed: await confirmForecast({ horizon, basis, figure: body.figure, source: body.source, review: body.review, note: body.note, deviceId }) });
+          return res.status(200).json({ ok: true, confirmed: await confirmForecast({ horizon, basis, period: body.period, figure: body.figure, source: body.source, review: body.review, note: body.note, deviceId }) });
         } catch (err) {
           return res.status(200).json({ ok: false, error: String(err?.message || err) });
         }
