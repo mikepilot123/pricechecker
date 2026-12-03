@@ -215,8 +215,11 @@
         </div>
       </section>`;
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+    // Predictive autocomplete (assets/orin-predict.js): on this device, no AI calls.
+    predict = window.RPC_PREDICT?.attach($("orinInput"), { blocked: () => !$("orinMentionMenu").hidden || !!statusPicker }) || null;
     $("orinInput").addEventListener("keydown", (e) => {
       if (mentionKeydown(e)) return;
+      if (predict?.keydown(e)) return;
       if (recallKeydown(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
@@ -492,6 +495,7 @@
   // "@INV-000123" in the text and a chip above the box.
   // The chips go with the next question (page.mentions) and the server hands
   // Sorin those records, so it knows exactly who or what is meant.
+  let predict = null; // the autocomplete on the chat box (assets/orin-predict.js)
   let mentions = [];
   let mentionResults = [];
   let mentionActive = 0;
@@ -704,6 +708,8 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
     setReplyQuote("");
     askedHistory.push(question);
     recallIndex = askedHistory.length;
+    // The task log for autocomplete: saved on this device only (sensitive details removed).
+    window.RPC_PREDICT?.log(question, { templateId: textArg == null ? predict?.takeTemplateId() || "" : "", source: spoken ? "voice" : "chat" });
     if (textArg == null) { input.value = ""; autosize(); }
     addMessage("user", `${quote ? replyQuoteHtml(quote) : ""}<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
