@@ -9952,6 +9952,13 @@ body.orin-vm-open { overflow: hidden; }
 /* ---- Accounting → Forecast & profit (assets/forecast.js) ------------------- */
 .fc-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .fc-wrap > * { min-width: 0; }
+.fc-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fc-export-dialog { width: min(660px, calc(100% - 24px)); }
+.fc-export-dialog p { margin: 8px 0; }
+.fc-export-dialog label { margin: 12px 0 6px; }
+.fc-export-dialog .fc-check { display: flex; }
+.fc-export-dialog textarea { width: 100%; resize: vertical; }
+.fc-export-dialog .form-actions { flex-wrap: wrap; }
 .fc-controls { min-width: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 .fc-controls .filter-chips { flex-wrap: wrap; }
 .fc-basis { min-width: 190px; }

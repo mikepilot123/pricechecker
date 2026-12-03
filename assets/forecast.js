@@ -49,10 +49,11 @@
   }
   const setOwnerPin = (pin) => (pin ? store.set(LS_OWNER_PIN, JSON.stringify({ pin, at: Date.now() })) : store.remove(LS_OWNER_PIN));
 
-  async function post(payload) {
+  async function post(payload, signal) {
     const res = await fetch(ORIN_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
+      signal,
       body: JSON.stringify(Object.assign({ pin: store.get(LS_PIN) || "", ownerPin: ownerPin() || undefined }, payload)),
     });
     let data = {};
@@ -189,6 +190,167 @@
   function toast(message, tone) {
     if (typeof window.RPC_TOAST === "function") window.RPC_TOAST(message, tone ? { tone } : undefined);
     else console.warn(message);
+  }
+
+  function planningBrief(fc, confirmed, recommendation, overview, assumptions) {
+    const { period, forecast, prediction, profitability: profit, repairVolume } = fc;
+    const value = (v) => v == null ? "Unavailable" : v;
+    const percent = (v) => v == null ? "Unavailable" : `${v}%`;
+    const cell = (v) => String(value(v)).replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
+    const table = (headers, rows) => [headers, headers.map(() => "---"), ...rows].map((row) => `| ${row.map(cell).join(" | ")} |`);
+    const metrics = (rows) => table(["Measure", "Value"], rows);
+    const available = forecast.available !== false;
+    const backtest = prediction?.backtest?.find((score) => score.method === prediction.method);
+    const lines = [
+      "# JQ Electronics forecast planning brief",
+      "",
+      "## Request for ChatGPT",
+      "Use this snapshot to build a practical plan for JQ Electronics, a repair and electronics shop in Trinidad and Tobago.",
+      "1. Summarize the outlook, main downside, and confidence. Explain the gap to any configured target and identify the time period for each figure.",
+      "2. List the three highest-impact actions for the next operating days. For each give a suggested role, deadline, success metric, and the data behind it.",
+      "3. Give a downside trigger and the cash-safe response. Identify the missing inputs that would most improve the plan.",
+      "Use TTD. Keep sales, estimated profit, and cash distinct. Treat unavailable values as unknown. Repair pipeline and receivables can overlap with forecasts. Treat owner-supplied context as assumptions, and label any new estimates clearly.",
+      "",
+      "## Selected forecast",
+      `- Period ${period.from} through ${period.to} (${period.label})`,
+      `- Sales measure ${fc.basisLabel}`,
+      `- Shop date ${fc.today} (America/Port_of_Spain), model data through ${value(prediction?.cutoff)}`,
+      `- Forecast generated ${value(prediction?.generatedAt)}`,
+      "",
+      ...metrics([
+        ["Recorded sales to date", forecast.actualToDate],
+        ["Remaining operating days", forecast.remainingDays],
+        ["Conservative total sales", available ? forecast.low : null],
+        ["Expected total sales", available ? forecast.figure : null],
+        ["Optimistic total sales", available ? forecast.high : null],
+        ["Expected remaining sales", available ? forecast.projectedRemaining : null],
+        ...(available && recommendation ? [["Latest Sorin recommendation (whole period)", recommendation.figure]] : []),
+        ["Owner-confirmed sales plan", confirmed?.confirmed],
+        ["Recorded expenses to date", profit.expensesToDate],
+        ["Projected total expenses", profit.projectedExpenses],
+        ["Projected gross profit", profit.projectedGrossProfit],
+        ["Projected net profit (sales less recorded/projected expenses)", profit.projectedNetProfit],
+        ["Projected net margin (%)", profit.projectedNetMarginPercent],
+        ["Recent repair direct-cost coverage (%)", profit.directCostCoveragePercent],
+        ["Repairs picked up to date (count)", repairVolume?.actualToDate],
+        ["Projected total repair pickups (count)", repairVolume?.available ? repairVolume.figure : null],
+      ]),
+      "",
+      "## Reliability and recent performance",
+      `- Model ${value(prediction?.label)}, confidence ${available ? forecast.confidence : "unavailable"}, ${value(prediction?.observations)} calendar days of model history`,
+      ...(backtest ? [`- Selected model backtest (${backtest.samples} windows of ${prediction.window} days) — MAE ${value(backtest.mae)} TTD, WAPE ${percent(backtest.wape)}, bias ${value(backtest.bias)} TTD, interval coverage ${percent(backtest.coverage)}`] : []),
+      ...fc.notes.map((note) => `- ${note}`),
+      "- Monthly surplus below is recorded sales less recorded expenses. The current month is partial. Zero recorded activity can reflect incomplete records.",
+      "",
+      ...table(["Month", "Sales", "Expenses", "Surplus", "Partial"], fc.months.map((row) => [row.month, row.sales, row.expenses, row.net, row.partial ? "Yes" : "No"])),
+      "",
+      ...table(["Comparable period", "Start", "End", "Sales"], fc.comparisons.map((row) => [row.label, row.from, row.to, row.recorded ? row.total : null])),
+    ];
+    const future = (fc.timeline?.expected || []).filter((row) => row.open || row.expected !== 0);
+    if (available && period.days <= 14 && future.length) {
+      lines.push("", "## Expected remaining sales by day", "Today’s figure excludes sales already recorded today.", "",
+        ...table(["Date", "Expected sales"], future.map((row) => [row.day, row.expected])));
+    }
+    if (overview) {
+      const { cash, target, pipeline, risks, accuracy } = overview;
+      if (target) lines.push("", "## Monthly sales and profit targets", `- ${target.period.from} through ${target.period.to}, ${target.remainingDays} operating days remaining`, "",
+        ...table(["Measure", "Target", "Actual to date", "Expected", "Projected gap", "Needed per remaining operating day"],
+          [["Sales", target.revenue], ["Net profit", target.netProfit]].map(([label, row]) => [label, row.target, row.actual, row.estimate, row.predictedShortfall, row.requiredDaily])));
+      if (cash) lines.push("", "## Cash constraints", `- Cash outlook ${cash.from} through ${cash.through}. Safe-to-spend uses recorded liquidity and reserves.`, "",
+        ...metrics([["Recorded liquid cash", cash.actual.liquid], ["Safe to spend", cash.safeToSpend], ["Inventory purchase capacity", cash.inventoryCapacity],
+          ["Payroll reserve", cash.reserved.payrollReserve], ["Extra supplier commitments", cash.reserved.supplierCommitments], ["Other extra commitments", cash.reserved.otherCommitments],
+          ["Projected cash in", cash.expectedCashIn], ["Projected cash out before extra commitments", cash.expectedCashOut],
+          ["Conservative closing cash", cash.conservativeBalance], ["Expected closing cash", cash.projectedBalance], ["Optimistic closing cash", cash.optimisticBalance],
+          ["Overdue invoice balances", cash.receivables.overdueInvoices], ["Repair sales break-even proxy", cash.repairSalesBreakEven]]));
+      if (pipeline) lines.push("", `## Repair pipeline outlook (${pipeline.days} days)`, "",
+        ...metrics([["Open repair candidates (count)", pipeline.candidates], ["Weighted known repair profit", pipeline.weightedPipelineProfit.value],
+          ["Repairs covered by that profit estimate (count)", pipeline.weightedPipelineProfit.repairs], ["Expected remaining repair cash", pipeline.expectedRemainingRepairCash.value],
+          ["Repairs covered by that cash estimate (count)", pipeline.expectedRemainingRepairCash.repairs]]));
+      if (risks) lines.push("", "## Business risks", `- Checked ${risks.generatedAt}. ${risks.inventoryChecked ? "Recent stock check included." : "Recent stock check unavailable."}`,
+        ...(risks.risks.length ? risks.risks.map((risk) => `- ${risk.title} (${risk.confidence}) — ${risk.detail}${risk.impact == null ? "" : ` Impact ${risk.impact} TTD.`}`)
+          : ["- No available checks met the current risk thresholds."]));
+      if (accuracy?.metrics.length) lines.push("", "## Saved forecast accuracy", "",
+        ...table(["Period type", "Scored periods", "MAE", "WAPE (%)", "Bias", "Coverage (%)"], accuracy.metrics.map((score) => [score.period, score.samples, score.mae, score.wape, score.bias, score.coverage])));
+    } else {
+      lines.push("", "## Additional planning data", "Cash, target, repair pipeline, and risk data are unavailable in this export.");
+    }
+    if (assumptions.length) lines.push("", "## Owner-supplied context from Sorin chat", ...assumptions.map((note) => `- ${JSON.stringify(note)}`));
+    return lines.join("\n") + "\n";
+  }
+
+  async function openExport(trigger) {
+    if (!data || loading || error || !ownerPin() || $("fcExportDialog")) return;
+    const fc = data.forecast;
+    const confirmed = currentConfirmed();
+    const { review, assumptions } = currentThread();
+    const dialog = document.createElement("dialog");
+    dialog.id = "fcExportDialog";
+    dialog.className = "orin-model-dialog fc-export-dialog";
+    dialog.setAttribute("aria-labelledby", "fcExportTitle");
+    dialog.innerHTML = `<h3 id="fcExportTitle">Export for ChatGPT</h3>
+      <p class="fc-muted">${esc(fc.period.range)} · ${esc(fc.basisLabel)}. Paste the brief into ChatGPT or upload the Markdown file.</p>
+      ${assumptions.length ? '<label class="fc-check"><input type="checkbox" data-fc-export-context disabled> Include assumptions from my Sorin chat</label>' : ""}
+      <label for="fcExportPreview">Brief preview</label>
+      <textarea id="fcExportPreview" class="text-input" rows="9" readonly spellcheck="false"></textarea>
+      <p class="fc-muted" role="status"></p>
+      <div class="form-actions"><button type="button" class="ghost-btn" data-fc-export-close autofocus>Close</button>
+        <button type="button" class="ghost-btn" data-fc-export-download disabled>Download Markdown</button>
+        <button type="button" class="primary-btn" data-fc-export-copy disabled>Copy brief</button></div>`;
+    document.body.append(dialog);
+    const preview = $("fcExportPreview");
+    const status = dialog.querySelector("[role=status]");
+    const copy = dialog.querySelector("[data-fc-export-copy]");
+    const download = dialog.querySelector("[data-fc-export-download]");
+    const includeContext = dialog.querySelector("[data-fc-export-context]");
+    const request = new AbortController();
+    let overview = null;
+    const update = () => { preview.value = planningBrief(fc, confirmed, review, overview, includeContext?.checked ? assumptions : []); };
+    const close = () => dialog.close();
+    const canExport = () => {
+      if (dialog.open && ownerPin()) return true;
+      close();
+      return false;
+    };
+    dialog.querySelector("[data-fc-export-close]").onclick = close;
+    includeContext?.addEventListener("change", update);
+    copy.onclick = async () => {
+      if (!canExport()) return;
+      try {
+        await navigator.clipboard.writeText(preview.value);
+        status.textContent = "Copied. Paste the brief into ChatGPT.";
+      } catch (_) {
+        preview.focus();
+        preview.select();
+        status.textContent = "Copy the selected text or download the Markdown file.";
+      }
+    };
+    download.onclick = () => {
+      if (!canExport()) return;
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([preview.value], { type: "text/markdown;charset=utf-8" }));
+      link.href = url;
+      link.download = `jq-forecast-${fc.basis}-${fc.period.from}-to-${fc.period.to}.md`;
+      dialog.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    dialog.addEventListener("close", () => {
+      request.abort();
+      dialog.remove();
+      if (ownerPin()) (trigger.isConnected ? trigger : $("fcExportButton"))?.focus({ preventScroll: true });
+    }, { once: true });
+    status.textContent = "Adding cash, targets, and current business risks…";
+    dialog.showModal();
+    const timeout = setTimeout(() => request.abort(), 8000);
+    try { overview = await post({ action: "predictiveOverview", basis: fc.basis }, request.signal); }
+    catch (_) { /* The selected forecast remains available without the overview. */ }
+    finally { clearTimeout(timeout); }
+    if (!canExport()) return;
+    update();
+    copy.disabled = download.disabled = false;
+    if (includeContext) includeContext.disabled = false;
+    status.textContent = overview ? "" : "Additional planning data is unavailable. The forecast brief is ready.";
   }
 
   // ---- Rendering -----------------------------------------------------------------
@@ -434,7 +596,7 @@
   function render({ followChat = false, focusComposer = false } = {}) {
     const mount = $("forecastMount");
     if (!mount) return;
-    if (!ownerPin()) { threads.clear(); data = null; mount.innerHTML = lockedView(); window.dispatchEvent(new Event("rpc-forecast-locked")); return; }
+    if (!ownerPin()) { $("fcExportDialog")?.close(); threads.clear(); data = null; mount.innerHTML = lockedView(); window.dispatchEvent(new Event("rpc-forecast-locked")); return; }
     let body = "";
     if (error && !data) body = `<p class="orin-error">${esc(error)}</p><button type="button" class="ghost-btn" data-fc-retry>Try again</button>`;
     else if (!data) body = `<p class="fc-muted">Working out the forecast…</p>`;
@@ -463,7 +625,8 @@
     mount.innerHTML = `
       <div class="leads-heading-row">
         <div><p class="dashboard-eyebrow">Forecast &amp; profit</p><h2>Sales forecast</h2></div>
-        ${data ? '<button type="button" class="ghost-btn" data-pi-open="risks">Predictive intelligence</button>' : ""}
+        ${data ? `<div class="fc-heading-actions"><button type="button" class="ghost-btn" data-pi-open="risks">Predictive intelligence</button>
+          <button type="button" class="ghost-btn" id="fcExportButton" data-fc-export aria-haspopup="dialog"${loading || error ? " disabled" : ""}><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>Export for ChatGPT</button></div>` : ""}
       </div>
       ${controls()}
       ${body}`;
@@ -492,6 +655,8 @@
         return;
       }
       if (e.target.closest("[data-fc-retry]")) { load(); return; }
+      const exportButton = e.target.closest("[data-fc-export]");
+      if (exportButton) { openExport(exportButton); return; }
       const model = e.target.closest("[data-fc-model]");
       if (model) { window.RPC_ORIN_API?.openModelSwitch(model); return; }
       const prompt = e.target.closest("[data-fc-prompt]");
