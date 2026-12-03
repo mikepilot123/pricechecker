@@ -200,7 +200,7 @@
             <div class="orin-controls">
               <button type="button" class="ghost-btn orin-icon-btn orin-speak-btn" id="orinSpeakBtn" aria-pressed="false" hidden><svg class="icon"><use href="#i-speaker"></use></svg></button>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
-              <button type="button" class="ghost-btn" id="orinIntelligenceBtn" hidden>Intelligence</button>
+              <button type="button" class="ghost-btn" id="orinIntelligenceBtn" title="Sorin's findings, forecasts and watchlist" hidden>Findings</button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-history-toggle" id="orinHistoryToggle" title="Conversations" aria-label="Conversations"><svg class="icon"><use href="#i-clock"></use></svg></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-page-close" id="orinPageClose" title="Close Sorin" aria-label="Close Sorin"><svg class="icon"><use href="#i-xmark"></use></svg></button>
@@ -2712,7 +2712,7 @@
     try {
       const access = await post({ action: "status" });
       button.hidden = ownerPin() !== pin || !access.intelligenceAllowed;
-      if (!button.hidden) button.textContent = "Sorin Intelligence" + (access.intelligenceUnread ? " (" + access.intelligenceUnread + " unread)" : "");
+      if (!button.hidden) button.textContent = "Sorin" + (access.intelligenceUnread ? " (" + access.intelligenceUnread + " unread)" : "");
     } catch (_) { button.hidden = true; }
   }
   window.addEventListener("rpc-enter-dashboard", refreshDashboardIntelligence);

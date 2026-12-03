@@ -918,36 +918,6 @@ await test("quick commands: changes come back with an Undo that puts things righ
   await db.exec("DELETE FROM tickets WHERE customer_name = 'Undo Test'; DELETE FROM reminders WHERE title LIKE 'Undo%'; DELETE FROM parts_orders WHERE part = 'Undo part'"); // later tests count records
 });
 
-await test("endpoint: rewrite swaps in new wording using the open repair's facts, and is counted against the budget", async () => {
-  const { addTicket } = await import("../lib/tickets.js");
-  const t = await addTicket({ customerName: "Rewrite Test", phone: "868 555 0123", device: "iPhone 13", deviceColor: "Blue", issues: "Screen", repairCost: 950, repairDueDate: "2031-05-06" });
-  const rewrite = (body, credential = staffCredential) => call(orinApi, { action: "rewrite", ...body }, credential);
-  script = [{ text: "Hi Rewrite Test, good news — your iPhone 13 is ready to collect." }];
-  const out = await rewrite({ text: "phone done come get", instruction: "friendlier, mention the device", mentions: [{ type: "repair", id: t.id }] });
-  assert.equal(out.payload.ok, true, out.payload.error);
-  assert.equal(out.payload.text, "Hi Rewrite Test, good news — your iPhone 13 is ready to collect.");
-  const sent = lastUser();
-  assert.match(sent, /Instruction: friendlier, mention the device/);
-  assert.match(sent, /<<<\\nphone done come get\\n>>>/);
-  assert.match(sent, new RegExp(`repair #${t.id}; Rewrite Test`), "the open repair's facts come along");
-  assert.deepEqual(seen.at(-1).tools ?? [], [], "no tools: it only rewrites");
-  assert.ok((await db.query("SELECT 1 FROM orin_usage WHERE feature = 'rewrite' AND status = 'settled'")).rows.length > 0, "usage recorded");
-  // Wrappers the model adds are dropped; the person's own quotes are kept.
-  script = [{ text: "```\nShorter note.\n```" }];
-  assert.equal((await rewrite({ text: "a long note about things", instruction: "shorter" })).payload.text, "Shorter note.");
-  script = [{ text: "\"Thanks\"" }];
-  assert.equal((await rewrite({ text: "thx", instruction: "polite" })).payload.text, "Thanks");
-  script = [{ text: "\"Thanks\"" }];
-  assert.equal((await rewrite({ text: "\"thx\"", instruction: "polite" })).payload.text, "\"Thanks\"");
-  for (const bad of [{ text: "", instruction: "shorter" }, { text: "hello", instruction: "  " }, { text: "x".repeat(4001), instruction: "shorter" }]) {
-    const r = await rewrite(bad);
-    assert.equal(r.payload.ok, false);
-    assert.ok(r.payload.error);
-  }
-  assert.equal((await rewrite({ text: "hello", instruction: "shorter" }, "1234")).status, 403, "needs a signed-in device");
-  await db.exec("DELETE FROM tickets WHERE customer_name = 'Rewrite Test'");
-});
-
 await test("Sorin is told why a change is unavailable: hidden on this device, owner only, or switched off", async () => {
   const perms = { createInvoice: "everyone", editInvoice: "owner", bankTransaction: "off", updatePartsOrder: "everyone" };
   const hiddenHere = agent.preamble({ role: "owner", hidden: ["invoiceFigures", "partsOrders"], deviceId: "d", perms }, { view: "invoices" });

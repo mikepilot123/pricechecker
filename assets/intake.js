@@ -1711,7 +1711,7 @@
     sections.push(`<section class="activity-log-section">
       <p class="field-label">Notes</p>
       <form id="ticketNoteForm" class="ticket-note-form" autocomplete="off">
-        <input id="ticketNoteInput" data-rewrite class="text-input ticket-note-input"
+        <input id="ticketNoteInput" class="text-input ticket-note-input"
           placeholder="Add a note, then press Enter" aria-label="Add a note" />
       </form>
       <p id="ticketNoteError" class="field-error" hidden></p>

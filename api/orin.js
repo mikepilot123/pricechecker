@@ -26,7 +26,6 @@ import { saveNoteFromChat } from "../lib/orin/notes.js";
 import { searchMentions, cleanMentions } from "../lib/orin/mentions.js";
 import { listSenders } from "../lib/email.js";
 import { buildBriefing, listReports, saveReport, deleteReport, sendReport, describeReport, REPORT_KINDS, WEEKDAYS } from "../lib/orin/briefing.js";
-import { rewriteText } from "../lib/orin/rewrite.js";
 import { undoChange } from "../lib/orin/undo.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
@@ -135,7 +134,7 @@ export default async function handler(req, res) {
 
     if (action.startsWith("intelligence")) {
       if (!intelligenceAllowed(ctx) || settings.disabledDevices.includes(deviceId)) {
-        return res.status(403).json({ ok: false, error: "Sorin Intelligence requires owner access on an unrestricted business device." });
+        return res.status(403).json({ ok: false, error: "Sorin's findings need owner access on an unrestricted business device." });
       }
       if (action === "intelligenceStatus") {
         return res.status(200).json({ ok: true, ...(await readIntelligence(settings, String(body.filter || ""))) });
@@ -368,15 +367,6 @@ export default async function handler(req, res) {
     if (action === "ask") {
       if (body.thinkHarder === true && ownerOnly()) return;
       return streamAnswer(req, res, body, ctx);
-    }
-    // Ctrl/Cmd+K on selected text: reword it (nothing is saved here).
-    if (action === "rewrite") {
-      try {
-        const out = await rewriteText({ text: body.text, instruction: body.instruction, mentions: cleanMentions(body.mentions), ctx });
-        return res.status(200).json({ ok: true, text: out.text });
-      } catch (err) {
-        return res.status(200).json({ ok: false, error: String(err?.message || err), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted } : undefined });
-      }
     }
     // The Undo button on something Sorin just changed: the signed token says what to put back.
     if (action === "undoChange") {

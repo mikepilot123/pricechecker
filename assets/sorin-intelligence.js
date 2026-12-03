@@ -11,7 +11,7 @@
     ["strategy", "Strategic Recommendations"], ["performance", "Sorin Performance"], ["settings", "Settings"],
   ];
   const toggles = [
-    ["enabled", "Proactive intelligence"], ["operations", "Operational findings"], ["anomalies", "Sales anomaly detection"],
+    ["enabled", "Proactive checks"], ["operations", "Operational findings"], ["anomalies", "Sales anomaly detection"],
     ["forecasting", "Sales forecasting"], ["inventory", "Inventory monitoring"], ["suppliers", "Supplier monitoring"],
   ];
   const inputs = [
@@ -49,7 +49,7 @@
       if (!dialog.open) return;
       const current = ++sequence;
       const report = dialog.querySelector("[data-intel-report]");
-      report.textContent = message || "Loading intelligence…";
+      report.textContent = message || "Loading…";
       try {
         const result = await post({ action: "intelligenceStatus", filter });
         syncOwner();
@@ -120,7 +120,7 @@
     }
 
     function watches(entries) {
-      return `<p>Active objectives are checked when the Intelligence Centre runs.</p>
+      return `<p>Active objectives are checked each time Sorin runs its analysis.</p>
         ${entries.length ? entries.map((watch) => `<div class="sorin-intel-card"><h3>${esc(watch.title)}</h3>
         <p>${watch.metric === "monthlySales" ? "Monthly billed sales forecast" : "Weekly pickups"} ${esc(watch.direction)} ${esc(watch.threshold)}${watch.until ? " · through " + esc(watch.until) : ""} · ${watch.enabled ? "Active" : "Paused"}</p>
         <button class="ghost-btn" type="button" data-watch="${esc(watch.id)}" data-watch-action="toggle">${watch.enabled ? "Pause" : "Resume"}</button>
@@ -188,7 +188,7 @@
       report.textContent = "Working…";
       try {
         const result = await post(payload);
-        if (dialog.open && sequence === current) await load(result.skipped === "off" ? "Proactive intelligence is disabled." : message);
+        if (dialog.open && sequence === current) await load(result.skipped === "off" ? "Sorin's proactive checks are off." : message);
       } catch (error) {
         syncOwner();
         if (dialog.open && sequence === current) report.textContent = error.message;
@@ -277,10 +277,10 @@
       previousFocus = document.activeElement;
       section = "briefing";
       filter = "active";
-      dialog.innerHTML = `<header class="sorin-intel-header"><div><h2 id="sorinIntelligenceTitle">Sorin Intelligence</h2><p data-intel-time></p></div>
+      dialog.innerHTML = `<header class="sorin-intel-header"><div><h2 id="sorinIntelligenceTitle">Sorin</h2><p data-intel-time></p></div>
         <div class="sorin-intel-actions"><button class="ghost-btn" type="button" data-intel-run>Run analysis</button>
         <button class="ghost-btn" type="button" data-intel-close autofocus>Close</button></div></header>
-        <nav aria-label="Intelligence sections">${tabs.map(([key, label]) => `<button type="button" class="ghost-btn" data-intel-tab="${key}" aria-pressed="${key === section}">${label}</button>`).join("")}</nav>
+        <nav aria-label="Sorin sections">${tabs.map(([key, label]) => `<button type="button" class="ghost-btn" data-intel-tab="${key}" aria-pressed="${key === section}">${label}</button>`).join("")}</nav>
         <p class="sorin-intel-notice" role="status" data-intel-report></p><section class="sorin-intel-content" data-intel-content></section>`;
       dialog.showModal();
       timer = setInterval(syncOwner, 1000);
