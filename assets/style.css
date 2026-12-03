@@ -9484,7 +9484,6 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-qr-create-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .orin-input-row { display: flex; gap: 8px; align-items: flex-end; }
 .orin-input-row textarea { flex: 1; min-width: 0; resize: none; min-height: 44px; max-height: 160px; line-height: 1.4; }
-.orin-quick-replies { flex: none; width: 44px; min-height: 44px; padding: 0; justify-content: center; }
 .orin-send { width: 44px; min-height: 44px; padding: 0; justify-content: center; background: var(--orin); border-color: var(--orin); }
 .orin-send .icon { width: 20px; height: 20px; }
 .orin-send[hidden], .orin-stop[hidden] { display: none; }

@@ -228,8 +228,6 @@
             </div>
             <div class="orin-input-row">
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to add a reference, ${QUICK_KEY_IN_BOX} for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
-              <button type="button" class="ghost-btn" id="orinAddReference" aria-label="Add a reference" title="Add a reference">@</button>
-              <button type="button" class="ghost-btn orin-quick-replies" id="orinQuickReplies" aria-label="Saved shortcuts" title="Saved shortcuts (${QUICK_KEY}, or ${QUICK_KEY_IN_BOX} while typing)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg></button>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
@@ -286,14 +284,6 @@
         if (pickerKind === "quick" && !mentionResults.length && canCreateQuickReply()) openQuickReplyCreate();
       }
     });
-    $("orinAddReference").addEventListener("click", () => {
-      const input = $("orinInput");
-      const needsSpace = input.selectionStart > 0 && !/\s/.test(input.value[input.selectionStart - 1]);
-      input.setRangeText(needsSpace ? " @" : "@", input.selectionStart, input.selectionEnd, "end");
-      input.focus();
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    $("orinQuickReplies").addEventListener("click", openQuickPicker);
     $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
     $("orinReplyPreview").addEventListener("click", (e) => { if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); } });
     // Buttons in the menu keep focus where it is (a click on Safari would otherwise drop it and close the menu).
@@ -2570,7 +2560,7 @@
           </section>
           <section class="orin-settings-form orin-qr-settings" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
             <h4 id="orinQrTitle">Saved shortcuts</h4>
-            <p class="orin-fine">Like WhatsApp quick replies: press <kbd>Shift</kbd>+<kbd>C</kbd> anywhere you aren't typing (or <kbd>${IS_MAC ? "Option" : "Alt"}</kbd>+<kbd>@</kbd> in the Sorin chat box), or the chat button beside the chat box, pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
+            <p class="orin-fine">Like WhatsApp quick replies: press <kbd>Shift</kbd>+<kbd>C</kbd> anywhere you aren't typing (or <kbd>${IS_MAC ? "Option" : "Alt"}</kbd>+<kbd>@</kbd> in the Sorin chat box), pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
             <div class="orin-qr-list" id="orinQrList">
               ${(s.quickReplies || []).map(quickReplyRow).join("")}
             </div>

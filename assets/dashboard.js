@@ -1969,7 +1969,6 @@
   let REM_TECHNICIANS = [];
   let remTechniciansLoaded = false;
   let selectedTicketForReminder = null; // { id, label }
-  const expandedReminderNotes = new Set();
 
   const REMINDER_PRIORITIES = {
     urgent: "Urgent",
@@ -2468,7 +2467,7 @@
     $("reminderTitleInput").value = reminder.title || "";
     $("reminderDue").value = reminder.dueAt ? toDatetimeLocal(reminder.dueAt) : "";
     syncReminderDueDisplay();
-    $("reminderNotes").value = reminder.notes || "";
+    $("reminderNotes").value = "";
     if ($("reminderPriority")) $("reminderPriority").value = reminder.priority || "";
     if ($("reminderAssignee")) $("reminderAssignee").value = reminder.assignee || "";
     resetReminderTicketField(reminder.ticketId || "", reminder.ticketLabel || "");
@@ -2479,7 +2478,7 @@
     if (msg) { msg.hidden = true; msg.textContent = ""; }
     resetReminderLog(reminder.id);
     $("reminderFormModal").hidden = false;
-    if (focusLog) $("reminderLogInput")?.focus(); else $("reminderTitleInput")?.focus();
+    if (focusLog) $("reminderNotes")?.focus(); else $("reminderTitleInput")?.focus();
   }
 
   // ---- Notes log on a reminder (like a repair's): add, edit (pencil), delete (bin) ----
@@ -2495,10 +2494,32 @@
     el.textContent = message || "";
     el.hidden = !message;
   }
+  // The original note is also used by alerts and generated reminders. Show it
+  // alongside the dated entries while keeping those existing callers in sync.
+  function reminderHistory() {
+    const reminder = REMINDERS.find(r => r.id === reminderLogId);
+    if (!reminder?.notes) return reminderLogNotes;
+    return [...reminderLogNotes, { id: "original", note: reminder.notes, created: reminder.created }];
+  }
+
+  async function changeHistoryNote(noteId, note) {
+    const reminderId = reminderLogId;
+    if (noteId === "original") {
+      const data = await remindersApi({ action: "updateReminder", id: reminderId, notes: note || "" });
+      setReminders(REMINDERS.map(r => r.id === reminderId ? data.reminder : r));
+    } else {
+      const data = await remindersApi({ action: note == null ? "deleteReminderNote" : "updateReminderNote", reminderId, noteId, note });
+      if (reminderId !== reminderLogId) return;
+      reminderLogNotes = data.notes;
+      syncReminderNoteCount();
+    }
+    renderReminderLog();
+    renderReminders();
+  }
   function renderReminderLog() {
     const list = $("reminderLogList");
     if (!list) return;
-    list.innerHTML = reminderLogNotes.length ? reminderLogNotes.map((n) => `
+    list.innerHTML = reminderHistory().map((n) => `
       <div class="ticket-note-item" data-note-id="${esc(n.id)}">
         <div class="ticket-note-body">
           <p class="ticket-note-text">${esc(n.note)}</p>
@@ -2513,7 +2534,7 @@
             <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
           </button>
         </div>
-      </div>`).join("") : "";
+      </div>`).join("");
   }
   // The list's count (on the reminder card) follows the log.
   function syncReminderNoteCount() {
@@ -2524,9 +2545,6 @@
     reminderLogId = reminderId;
     reminderLogNotes = [];
     reminderLogError("");
-    const input = $("reminderLogInput");
-    if (input) { input.hidden = !reminderId; input.value = ""; input.disabled = false; }
-    if ($("reminderLogHint")) $("reminderLogHint").hidden = !!reminderId;
     renderReminderLog();
     if (!reminderId) return;
     try {
@@ -2539,25 +2557,6 @@
       if (reminderLogId === reminderId) reminderLogError("Couldn't load the notes: " + err.message);
     }
   }
-  async function addReminderLogNote() {
-    const input = $("reminderLogInput");
-    const note = (input?.value || "").trim();
-    if (!note || !reminderLogId) return;
-    reminderLogError("");
-    input.disabled = true;
-    try {
-      const data = await remindersApi({ action: "addReminderNote", reminderId: reminderLogId, note });
-      reminderLogNotes = data.notes || [];
-      input.value = "";
-      renderReminderLog();
-      syncReminderNoteCount();
-    } catch (err) {
-      reminderLogError("Couldn't add the note: " + err.message);
-    } finally {
-      input.disabled = false;
-      input.focus();
-    }
-  }
   function startReminderLogEdit(item) {
     if (!item) return;
     const noteId = item.dataset.noteId;
@@ -2566,7 +2565,7 @@
       item = [...$("reminderLogList").querySelectorAll("[data-note-id]")].find((el) => el.dataset.noteId === noteId);
       if (!item) return;
     }
-    const current = reminderLogNotes.find((n) => n.id === noteId);
+    const current = reminderHistory().find((n) => n.id === noteId);
     if (!current) return;
     item.classList.add("is-editing");
     item.querySelector(".ticket-note-body").innerHTML = `<textarea class="text-input ticket-note-edit-input" rows="2" aria-label="Edit note"></textarea>
@@ -2589,15 +2588,13 @@
   async function saveReminderLogEdit(item, area) {
     const note = area.value.trim();
     const noteId = item.dataset.noteId;
-    const before = reminderLogNotes.find((n) => n.id === noteId);
+    const before = reminderHistory().find((n) => n.id === noteId);
     if (!note) { area.focus(); reminderLogError("A note can't be empty — use the bin to delete it instead."); return; }
     if (before && note === before.note.trim()) { renderReminderLog(); return; }
     reminderLogError("");
     item.querySelectorAll("button, textarea").forEach((el) => { el.disabled = true; });
     try {
-      const data = await remindersApi({ action: "updateReminderNote", reminderId: reminderLogId, noteId, note });
-      reminderLogNotes = data.notes || [];
-      renderReminderLog();
+      await changeHistoryNote(noteId, note);
     } catch (err) {
       item.querySelectorAll("button, textarea").forEach((el) => { el.disabled = false; });
       area.focus();
@@ -2605,16 +2602,8 @@
     }
   }
   function bindReminderLog() {
-    const input = $("reminderLogInput");
     const list = $("reminderLogList");
-    if (!input || !list) return;
-    // Enter adds the note (and never saves or submits the reminder form).
-    input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      addReminderLogNote();
-    });
+    if (!list) return;
     list.addEventListener("click", async (e) => {
       const editing = e.target.closest(".ticket-note-item.is-editing");
       if (editing) {
@@ -2629,10 +2618,7 @@
       if (!window.confirm("Delete this note?")) return;
       delBtn.disabled = true;
       try {
-        const data = await remindersApi({ action: "deleteReminderNote", reminderId: reminderLogId, noteId: delBtn.dataset.logDelete });
-        reminderLogNotes = data.notes || [];
-        renderReminderLog();
-        syncReminderNoteCount();
+        await changeHistoryNote(delBtn.dataset.logDelete, null);
       } catch (err) {
         delBtn.disabled = false;
         reminderLogError("Couldn't delete the note: " + err.message);
@@ -2670,7 +2656,7 @@
     const dueLocal = $("reminderDue")?.value || "";
     const payload = {
       title,
-      notes: ($("reminderNotes")?.value || "").trim(),
+      [editingReminderId ? "appendNote" : "notes"]: $("reminderNotes").value.trim(),
       dueAt: dueLocal ? new Date(dueLocal).toISOString() : null,
       priority: $("reminderPriority")?.value || "",
       assignee: $("reminderAssignee")?.value || "",
@@ -2704,17 +2690,9 @@
     const editBtn = event.target.closest("[data-reminder-edit]");
     const deleteBtn = event.target.closest("[data-reminder-delete]");
     const ticketBtn = event.target.closest("[data-reminder-open-ticket]");
-    const noteBtn = event.target.closest("[data-reminder-note-toggle]");
     const payoutBtn = event.target.closest("[data-reminder-payout]");
     if (payoutBtn) {
       if (typeof window.RPC_RECORD_PAYOUT === "function") window.RPC_RECORD_PAYOUT();
-      return;
-    }
-    if (noteBtn) {
-      const id = noteBtn.dataset.reminderNoteToggle;
-      if (expandedReminderNotes.has(id)) expandedReminderNotes.delete(id);
-      else expandedReminderNotes.add(id);
-      renderReminders();
       return;
     }
     const logBtn = event.target.closest("[data-reminder-log]");
@@ -2870,7 +2848,7 @@
     const dueLabel = item.done
       ? reminderCompletedLabel(item.doneAt, now)
       : (item.dueAt ? reminderDueLabel(item.dueAt, now) : "");
-    const noteExpanded = expandedReminderNotes.has(item.id);
+    const noteCount = Number(item.notesCount || 0) + Number(!!item.notes);
     const tags = [];
     if (item.kind === "cash_reclaim") {
       tags.push(`<span class="rem-tag rem-tag-cash"><svg class="icon" aria-hidden="true" style="width:11px;height:11px"><use href="#i-cash"></use></svg>Cash to collect</span>`);
@@ -2910,14 +2888,7 @@
               <span class="rem-title">${esc(item.title)}</span>
               ${dueLabel ? `<span class="rem-due">${esc(dueLabel)}</span>` : ""}
             </button>
-            ${item.notes || item.notesCount ? `
-              <div class="rem-note-row${noteExpanded ? " is-open" : ""}">
-                ${item.notes ? `<span class="rem-note-preview">${noteExpanded ? esc(item.notes) : "Note added"}</span>
-                <button type="button" class="rem-note-toggle" data-reminder-note-toggle="${esc(item.id)}" aria-expanded="${noteExpanded ? "true" : "false"}">
-                  ${noteExpanded ? "Hide note" : "View note"}
-                </button>` : ""}
-                ${item.notesCount ? `<button type="button" class="rem-note-toggle" data-reminder-log="${esc(item.id)}">${item.notesCount} logged note${item.notesCount === 1 ? "" : "s"}</button>` : ""}
-              </div>` : ""}
+            ${noteCount ? `<div class="rem-note-row"><button type="button" class="rem-note-toggle" data-reminder-log="${esc(item.id)}">View ${noteCount} note${noteCount === 1 ? "" : "s"}</button></div>` : ""}
             ${tags.length ? `<div class="rem-tags">${tags.join("")}</div>` : ""}
           </div>
           <button type="button" class="rem-delete" data-reminder-delete="${esc(item.id)}" aria-label="Delete ${esc(item.title)}">
