@@ -931,6 +931,53 @@ await test("open repairs mean the Repairs tab's Existing repairs, in every repai
   await db.exec("DELETE FROM tickets WHERE customer_name LIKE 'Stage %'");
 });
 
+await test("an edited request updates what the earlier answer created instead of making it again", async () => {
+  const { listReminders } = await import("../lib/reminders.js");
+  const due = new Date(Date.now() + 2 * 86400000).toISOString();
+  // First version: Sorin creates a reminder.
+  script = [{ tools: [{ name: "create_reminder", input: { title: "Call the screen supplier (edit test)", dueAt: due } }] }, { text: "Reminder set." }];
+  const first = await call(orinApi, { action: "ask", question: "remind me to call the screen supplier", ownerPin: "9876" }, ownerCredential);
+  const id = first.events.find((e) => e.type === "done").conversationId;
+  const askId = first.events.find((e) => e.type === "meta").userMessageId;
+  const made = (await listReminders()).filter((r) => r.title.includes("(edit test)"));
+  assert.equal(made.length, 1);
+  const saved = (await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages.at(-1);
+  assert.deepEqual(saved.meta.changes.map((c) => [c.kind, c.created, c.ids[0]]), [["reminder", true, made[0].id]], "the answer remembers what it created");
+
+  // Edited version: a second create is held back until the first reminder is updated.
+  script = [
+    { tools: [{ name: "create_reminder", input: { title: "Call the battery supplier (edit test)", dueAt: due } }] },
+    { tools: [{ name: "update_reminder", input: { id: made[0].id, title: "Call the battery supplier (edit test)" } }] },
+    { text: "Updated the reminder." },
+  ];
+  const editStart = seen.length;
+  const edited = await call(orinApi, { action: "ask", question: "remind me to call the battery supplier", conversationId: id, editFrom: askId, ownerPin: "9876" }, ownerCredential);
+  assert.ok(!edited.events.some((e) => e.type === "error"), JSON.stringify(edited.events));
+  const sent = JSON.stringify(seen[editStart].messages);
+  assert.match(sent, /EDIT of their previous request/, "Sorin is told this replaces the earlier request");
+  assert.ok(sent.includes(made[0].id), "with the reminder it created");
+  assert.match(JSON.stringify(seen[editStart + 1].messages), /already created reminder/, "the duplicate create was refused");
+  const after = (await listReminders()).filter((r) => r.title.includes("(edit test)"));
+  assert.deepEqual(after.map((r) => [r.id, r.title]), [[made[0].id, "Call the battery supplier (edit test)"]], "one reminder, updated in place");
+
+  // Once updated, another one can still be added if the edit asks for two.
+  const msgs = (await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages;
+  const askId2 = msgs.at(-2).id;
+  script = [
+    { tools: [{ name: "update_reminder", input: { id: made[0].id, title: "Call the battery supplier (edit test)" } }] },
+    { tools: [{ name: "create_reminder", input: { title: "Call the case supplier (edit test)", dueAt: due } }] },
+    { text: "Updated one and added another." },
+  ];
+  await call(orinApi, { action: "ask", question: "remind me to call the battery and case suppliers", conversationId: id, editFrom: askId2, ownerPin: "9876" }, ownerCredential);
+  assert.equal((await listReminders()).filter((r) => r.title.includes("(edit test)")).length, 2);
+
+  // An ordinary (not edited) request isn't held back.
+  script = [{ tools: [{ name: "create_reminder", input: { title: "Another one (edit test)", dueAt: due } }] }, { text: "Done." }];
+  await call(orinApi, { action: "ask", question: "also remind me to order cases", conversationId: id, ownerPin: "9876" }, ownerCredential);
+  assert.equal((await listReminders()).filter((r) => r.title.includes("(edit test)")).length, 3);
+  await db.exec("DELETE FROM reminders WHERE title LIKE '%(edit test)%'");
+});
+
 await test("reminders always have a date; Sorin sets an undated one for later today", async () => {
   const { addReminder, updateReminder, listReminders } = await import("../lib/reminders.js");
   const { laterToday } = await import("../lib/orin/when.js");

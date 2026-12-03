@@ -1674,11 +1674,18 @@
       <div class="ticket-note-item" data-note-id="${esc(n.id)}">
         <div class="ticket-note-body">
           <p class="ticket-note-text">${esc(n.note)}</p>
-          <span class="ticket-note-when mono">${esc(noteWhenLabel(n.created))}</span>
+          <span class="ticket-note-when mono">${esc(noteWhenLabel(n.created))}${n.edited ? ` · edited ${esc(noteWhenLabel(n.edited))}` : ""}</span>
         </div>
-        <button type="button" class="ticket-note-delete" data-delete-note="${esc(n.id)}" aria-label="Delete note">
-          <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
-        </button>
+        <!-- Edit and Delete sit apart (a gap and a divider), so one isn't tapped for the other. -->
+        <div class="ticket-note-actions">
+          <button type="button" class="ticket-note-action ticket-note-edit" data-edit-note="${esc(n.id)}" aria-label="Edit note" title="Edit note">
+            <svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>
+          </button>
+          <span class="ticket-note-divider" aria-hidden="true"></span>
+          <button type="button" class="ticket-note-action ticket-note-delete" data-delete-note="${esc(n.id)}" aria-label="Delete note" title="Delete note">
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
+          </button>
+        </div>
       </div>`);
     // The check-in note isn't part of the log and can't be deleted from here —
     // it belongs to the ticket form and prints on the invoice.
@@ -1805,8 +1812,66 @@
       submitNote();
     };
 
+    // Pencil: the note turns into a box in place. Enter (or Save) saves, Esc (or Cancel) leaves it as it was.
+    function startNoteEdit(item) {
+      if (!item || item.classList.contains("is-editing")) return;
+      const noteId = item.dataset.noteId;
+      // Only one note open at a time: close the other one, then find this note again in the redrawn list.
+      if (list.querySelector(".ticket-note-item.is-editing")) {
+        refreshTicketNoteList(ticket);
+        item = [...list.querySelectorAll(".ticket-note-item[data-note-id]")].find((el) => el.dataset.noteId === noteId);
+        if (!item) return;
+      }
+      const current = (TICKET_NOTES[ticket.id] || []).find((n) => String(n.id) === String(noteId));
+      if (!current) return;
+      item.classList.add("is-editing");
+      const body = item.querySelector(".ticket-note-body");
+      body.innerHTML = `<textarea class="text-input ticket-note-edit-input" rows="2" aria-label="Edit note"></textarea>
+        <div class="ticket-note-edit-actions">
+          <button type="button" class="ghost-btn" data-note-cancel>Cancel</button>
+          <button type="button" class="primary-btn" data-note-save>Save</button>
+        </div>`;
+      const area = body.querySelector("textarea");
+      area.value = current.note;
+      const fit = () => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, 220) + "px"; };
+      area.addEventListener("input", fit);
+      area.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); refreshTicketNoteList(ticket); return; }
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); saveNoteEdit(item, area); }
+      });
+      fit();
+      area.focus();
+      area.setSelectionRange(area.value.length, area.value.length);
+    }
+    async function saveNoteEdit(item, area) {
+      const note = area.value.trim();
+      const noteId = item.dataset.noteId;
+      const before = (TICKET_NOTES[ticket.id] || []).find((n) => String(n.id) === String(noteId));
+      if (!note) { area.focus(); if (err) { err.textContent = "A note can't be empty — use the bin to delete it instead."; err.hidden = false; } return; }
+      if (before && note === before.note.trim()) { refreshTicketNoteList(ticket); return; }
+      if (err) err.hidden = true;
+      item.querySelectorAll("button, textarea").forEach((el) => { el.disabled = true; });
+      try {
+        const data = await api({ action: "updateTicketNote", ticketId: ticket.id, noteId, note });
+        TICKET_NOTES[ticket.id] = data.notes || [];
+        refreshTicketNoteList(ticket);
+      } catch (e) {
+        item.querySelectorAll("button, textarea").forEach((el) => { el.disabled = false; });
+        area.focus();
+        if (err) { err.textContent = "Couldn't save the note: " + e.message; err.hidden = false; }
+      }
+    }
+
     if (list) {
       list.onclick = async (event) => {
+        const editing = event.target.closest(".ticket-note-item.is-editing");
+        if (editing) {
+          if (event.target.closest("[data-note-cancel]")) refreshTicketNoteList(ticket);
+          else if (event.target.closest("[data-note-save]")) saveNoteEdit(editing, editing.querySelector("textarea"));
+          return;
+        }
+        const editBtn = event.target.closest("[data-edit-note]");
+        if (editBtn) { startNoteEdit(editBtn.closest(".ticket-note-item")); return; }
         const btn = event.target.closest("[data-delete-note]");
         if (!btn) return;
         if (!window.confirm("Delete this note?")) return;

@@ -2480,7 +2480,7 @@
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
           </section>
-          <section class="orin-settings-form orin-quick-replies" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
+          <section class="orin-settings-form orin-qr-settings" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
             <h4 id="orinQrTitle">Saved shortcuts</h4>
             <p class="orin-fine">Like WhatsApp quick replies: press <kbd>${IS_MAC ? "Option" : "Alt"}</kbd>+<kbd>@</kbd> (${IS_MAC ? "Option" : "Alt"}+Shift+2) anywhere in the app, or the chat button beside the Sorin chat box, pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
             <div class="orin-qr-list" id="orinQrList">

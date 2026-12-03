@@ -16,6 +16,7 @@ import {
   listAllTicketNotes,
   addTicketNote,
   deleteTicketNote,
+  updateTicketNote,
   refundTicket,
   addTicketOnce,
   ticketsVersion,
@@ -26,7 +27,7 @@ import { getTicketDiagnostic, listTicketDiagnostics, saveTicketDiagnostic, delet
 import { listCustomers } from "../lib/customers.js";
 import { listAppointments, addAppointment, updateAppointment, deleteAppointment, listNewClientBookings, markAppointmentsSeen } from "../lib/appointments.js";
 import { listExpenses, addExpense, updateExpense, repairSpendSummaries, deleteExpense, addExpenseCollection, undoExpenseCollection, expenseCashSyncStatus, syncExpensesToCash } from "../lib/expenses.js";
-import { listReminders, addReminder, updateReminder, deleteReminder } from "../lib/reminders.js";
+import { listReminders, addReminder, updateReminder, deleteReminder, listReminderNotes, addReminderNote, updateReminderNote, deleteReminderNote } from "../lib/reminders.js";
 // Card payments/payouts (lib/card-payments.js, lib/payouts.js) and their
 // settings (lib/settings.js) are retired — no more UI to log a swipe or
 // record a transfer, so those actions are no longer dispatched here. Only
@@ -383,6 +384,9 @@ export default async function handler(req, res) {
     if (action === "addTicketNote") {
       return res.status(200).json({ ok: true, notes: await addTicketNote(body) });
     }
+    if (action === "updateTicketNote") {
+      return res.status(200).json({ ok: true, notes: await updateTicketNote(body) });
+    }
     if (action === "deleteTicketNote") {
       return res.status(200).json({ ok: true, notes: await deleteTicketNote(body) });
     }
@@ -406,6 +410,18 @@ export default async function handler(req, res) {
     }
     if (action === "updateReminder") {
       return res.status(200).json({ ok: true, reminder: await updateReminder(body) });
+    }
+    if (action === "listReminderNotes") {
+      return res.status(200).json({ ok: true, notes: await listReminderNotes(body.reminderId) });
+    }
+    if (action === "addReminderNote") {
+      return res.status(200).json({ ok: true, notes: await addReminderNote(body) });
+    }
+    if (action === "updateReminderNote") {
+      return res.status(200).json({ ok: true, notes: await updateReminderNote(body) });
+    }
+    if (action === "deleteReminderNote") {
+      return res.status(200).json({ ok: true, notes: await deleteReminderNote(body) });
     }
     if (action === "deleteReminder") {
       return res.status(200).json({ ok: true, deletedId: await deleteReminder(body) });

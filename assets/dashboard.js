@@ -2072,6 +2072,7 @@
     $("closeReminderFormModal")?.addEventListener("click", closeReminderForm);
     $("reminderCancelBtn")?.addEventListener("click", closeReminderForm);
     $("reminderSubmit")?.addEventListener("click", saveReminderForm);
+    bindReminderLog();
 
     form.querySelectorAll("[data-reminder-preset]").forEach((btn) => {
       btn.addEventListener("click", () => applyReminderPreset(btn.dataset.reminderPreset));
@@ -2446,11 +2447,12 @@
     if (warn) warn.hidden = true;
     const msg = $("reminderMessage");
     if (msg) { msg.hidden = true; msg.textContent = ""; }
+    resetReminderLog(null);
     $("reminderFormModal").hidden = false;
     $("reminderTitleInput")?.focus();
   }
 
-  function editReminder(reminder) {
+  function editReminder(reminder, { focusLog = false } = {}) {
     if (!reminder) return;
     editingReminderId = reminder.id;
     reminderDuplicateConfirmed = false;
@@ -2468,8 +2470,167 @@
     if (warn) warn.hidden = true;
     const msg = $("reminderMessage");
     if (msg) { msg.hidden = true; msg.textContent = ""; }
+    resetReminderLog(reminder.id);
     $("reminderFormModal").hidden = false;
-    $("reminderTitleInput")?.focus();
+    if (focusLog) $("reminderLogInput")?.focus(); else $("reminderTitleInput")?.focus();
+  }
+
+  // ---- Notes log on a reminder (like a repair's): add, edit (pencil), delete (bin) ----
+  let reminderLogId = null;
+  let reminderLogNotes = [];
+  function reminderLogWhen(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? "" : d.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  }
+  function reminderLogError(message) {
+    const el = $("reminderLogError");
+    if (!el) return;
+    el.textContent = message || "";
+    el.hidden = !message;
+  }
+  function renderReminderLog() {
+    const list = $("reminderLogList");
+    if (!list) return;
+    list.innerHTML = reminderLogNotes.length ? reminderLogNotes.map((n) => `
+      <div class="ticket-note-item" data-note-id="${esc(n.id)}">
+        <div class="ticket-note-body">
+          <p class="ticket-note-text">${esc(n.note)}</p>
+          <span class="ticket-note-when mono">${esc(reminderLogWhen(n.created))}${n.edited ? ` · edited ${esc(reminderLogWhen(n.edited))}` : ""}</span>
+        </div>
+        <div class="ticket-note-actions">
+          <button type="button" class="ticket-note-action ticket-note-edit" data-log-edit="${esc(n.id)}" aria-label="Edit note" title="Edit note">
+            <svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>
+          </button>
+          <span class="ticket-note-divider" aria-hidden="true"></span>
+          <button type="button" class="ticket-note-action ticket-note-delete" data-log-delete="${esc(n.id)}" aria-label="Delete note" title="Delete note">
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
+          </button>
+        </div>
+      </div>`).join("") : "";
+  }
+  // The list's count (on the reminder card) follows the log.
+  function syncReminderNoteCount() {
+    const item = REMINDERS.find((r) => r.id === reminderLogId);
+    if (item && item.notesCount !== reminderLogNotes.length) { item.notesCount = reminderLogNotes.length; renderReminders(); }
+  }
+  async function resetReminderLog(reminderId) {
+    reminderLogId = reminderId;
+    reminderLogNotes = [];
+    reminderLogError("");
+    const input = $("reminderLogInput");
+    if (input) { input.hidden = !reminderId; input.value = ""; input.disabled = false; }
+    if ($("reminderLogHint")) $("reminderLogHint").hidden = !!reminderId;
+    renderReminderLog();
+    if (!reminderId) return;
+    try {
+      const data = await remindersApi({ action: "listReminderNotes", reminderId });
+      if (reminderLogId !== reminderId) return; // another reminder was opened meanwhile
+      reminderLogNotes = data.notes || [];
+      renderReminderLog();
+      syncReminderNoteCount();
+    } catch (err) {
+      if (reminderLogId === reminderId) reminderLogError("Couldn't load the notes: " + err.message);
+    }
+  }
+  async function addReminderLogNote() {
+    const input = $("reminderLogInput");
+    const note = (input?.value || "").trim();
+    if (!note || !reminderLogId) return;
+    reminderLogError("");
+    input.disabled = true;
+    try {
+      const data = await remindersApi({ action: "addReminderNote", reminderId: reminderLogId, note });
+      reminderLogNotes = data.notes || [];
+      input.value = "";
+      renderReminderLog();
+      syncReminderNoteCount();
+    } catch (err) {
+      reminderLogError("Couldn't add the note: " + err.message);
+    } finally {
+      input.disabled = false;
+      input.focus();
+    }
+  }
+  function startReminderLogEdit(item) {
+    if (!item) return;
+    const noteId = item.dataset.noteId;
+    if ($("reminderLogList").querySelector(".is-editing")) {
+      renderReminderLog();
+      item = [...$("reminderLogList").querySelectorAll("[data-note-id]")].find((el) => el.dataset.noteId === noteId);
+      if (!item) return;
+    }
+    const current = reminderLogNotes.find((n) => n.id === noteId);
+    if (!current) return;
+    item.classList.add("is-editing");
+    item.querySelector(".ticket-note-body").innerHTML = `<textarea class="text-input ticket-note-edit-input" rows="2" aria-label="Edit note"></textarea>
+      <div class="ticket-note-edit-actions">
+        <button type="button" class="ghost-btn" data-log-cancel>Cancel</button>
+        <button type="button" class="primary-btn" data-log-save>Save</button>
+      </div>`;
+    const area = item.querySelector("textarea");
+    area.value = current.note;
+    const fit = () => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, 220) + "px"; };
+    area.addEventListener("input", fit);
+    area.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); renderReminderLog(); return; }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); saveReminderLogEdit(item, area); }
+    });
+    fit();
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+  }
+  async function saveReminderLogEdit(item, area) {
+    const note = area.value.trim();
+    const noteId = item.dataset.noteId;
+    const before = reminderLogNotes.find((n) => n.id === noteId);
+    if (!note) { area.focus(); reminderLogError("A note can't be empty — use the bin to delete it instead."); return; }
+    if (before && note === before.note.trim()) { renderReminderLog(); return; }
+    reminderLogError("");
+    item.querySelectorAll("button, textarea").forEach((el) => { el.disabled = true; });
+    try {
+      const data = await remindersApi({ action: "updateReminderNote", reminderId: reminderLogId, noteId, note });
+      reminderLogNotes = data.notes || [];
+      renderReminderLog();
+    } catch (err) {
+      item.querySelectorAll("button, textarea").forEach((el) => { el.disabled = false; });
+      area.focus();
+      reminderLogError("Couldn't save the note: " + err.message);
+    }
+  }
+  function bindReminderLog() {
+    const input = $("reminderLogInput");
+    const list = $("reminderLogList");
+    if (!input || !list) return;
+    // Enter adds the note (and never saves or submits the reminder form).
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      addReminderLogNote();
+    });
+    list.addEventListener("click", async (e) => {
+      const editing = e.target.closest(".ticket-note-item.is-editing");
+      if (editing) {
+        if (e.target.closest("[data-log-cancel]")) renderReminderLog();
+        else if (e.target.closest("[data-log-save]")) saveReminderLogEdit(editing, editing.querySelector("textarea"));
+        return;
+      }
+      const editBtn = e.target.closest("[data-log-edit]");
+      if (editBtn) { startReminderLogEdit(editBtn.closest(".ticket-note-item")); return; }
+      const delBtn = e.target.closest("[data-log-delete]");
+      if (!delBtn) return;
+      if (!window.confirm("Delete this note?")) return;
+      delBtn.disabled = true;
+      try {
+        const data = await remindersApi({ action: "deleteReminderNote", reminderId: reminderLogId, noteId: delBtn.dataset.logDelete });
+        reminderLogNotes = data.notes || [];
+        renderReminderLog();
+        syncReminderNoteCount();
+      } catch (err) {
+        delBtn.disabled = false;
+        reminderLogError("Couldn't delete the note: " + err.message);
+      }
+    });
   }
 
   function closeReminderForm() {
@@ -2546,6 +2707,11 @@
       if (expandedReminderNotes.has(id)) expandedReminderNotes.delete(id);
       else expandedReminderNotes.add(id);
       renderReminders();
+      return;
+    }
+    const logBtn = event.target.closest("[data-reminder-log]");
+    if (logBtn) {
+      editReminder(REMINDERS.find((item) => item.id === logBtn.dataset.reminderLog), { focusLog: true });
       return;
     }
     if (ticketBtn) {
@@ -2736,12 +2902,13 @@
               <span class="rem-title">${esc(item.title)}</span>
               ${dueLabel ? `<span class="rem-due">${esc(dueLabel)}</span>` : ""}
             </button>
-            ${item.notes ? `
+            ${item.notes || item.notesCount ? `
               <div class="rem-note-row${noteExpanded ? " is-open" : ""}">
-                <span class="rem-note-preview">${noteExpanded ? esc(item.notes) : "Note added"}</span>
+                ${item.notes ? `<span class="rem-note-preview">${noteExpanded ? esc(item.notes) : "Note added"}</span>
                 <button type="button" class="rem-note-toggle" data-reminder-note-toggle="${esc(item.id)}" aria-expanded="${noteExpanded ? "true" : "false"}">
                   ${noteExpanded ? "Hide note" : "View note"}
-                </button>
+                </button>` : ""}
+                ${item.notesCount ? `<button type="button" class="rem-note-toggle" data-reminder-log="${esc(item.id)}">${item.notesCount} logged note${item.notesCount === 1 ? "" : "s"}</button>` : ""}
               </div>` : ""}
             ${tags.length ? `<div class="rem-tags">${tags.join("")}</div>` : ""}
           </div>
