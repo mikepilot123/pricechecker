@@ -875,6 +875,62 @@ await test("endpoint: editing a sent question replaces it and everything after, 
   assert.equal(await store.messageExists(id, ghost), false);
 });
 
+await test("open repairs mean the Repairs tab's Existing repairs, in every repair tool", async () => {
+  const { addTicket, updateTicket, COMPLETED_STATUSES, OPEN_STATUSES, TICKET_STATUSES } = await import("../lib/tickets.js");
+  // The app's own split (assets/intake.js) and Sorin's are the same list.
+  const intakeSrc = readFileSync(new URL("../assets/intake.js", import.meta.url), "utf8");
+  const appCompleted = intakeSrc.match(/const COMPLETED_STATUSES = new Set\(\[([^\]]*)\]\)/)[1]
+    .split(",").map((x) => x.trim()).map((x) => (x === "NO_FIX_COLLECTED" ? "No Fix - Client Collected" : x.replace(/^"|"$/g, "")));
+  assert.deepEqual([...appCompleted].sort(), [...COMPLETED_STATUSES].sort());
+  assert.deepEqual([...OPEN_STATUSES, ...COMPLETED_STATUSES].sort(), [...TICKET_STATUSES].sort());
+
+  await db.exec("DELETE FROM tickets WHERE customer_name LIKE 'Stage %'");
+  const made = {};
+  for (const status of ["In Progress", "Waiting for Parts", "Repaired", "No Fix - Client to Collect", "Cancelled", "Picked Up", "No Fix", "No Fix - Client Collected"]) {
+    const t = await addTicket({ customerName: `Stage ${status}`, device: "Stage phone", issues: "Screen" });
+    if (status !== "Received") await db.query("UPDATE tickets SET status = $1 WHERE id = $2", [status, t.id]);
+    made[status] = t.id;
+  }
+  const openIds = ["In Progress", "Waiting for Parts", "Repaired", "No Fix - Client to Collect", "Cancelled"].map((s) => made[s]);
+  const doneIds = ["Picked Up", "No Fix", "No Fix - Client Collected"].map((s) => made[s]);
+
+  // work_in_progress: every open one, no completed one.
+  const wip = (await runTool("work_in_progress", {}, staffCtx)).content;
+  const listed = Object.values(JSON.parse(wip).repairsByStatus).flat().join("\n");
+  for (const id of openIds) assert.ok(listed.includes(id), "open repair listed: " + id);
+  for (const id of doneIds) assert.ok(!listed.includes(id), "completed repair not listed: " + id);
+  assert.match(wip, /Existing repairs/);
+
+  // search_repairs: open by default with no words; each result says its stage.
+  const search = async (input) => JSON.parse((await runTool("search_repairs", input, staffCtx)).content);
+  const openSearch = await search({ query: "Stage", stage: "open", limit: 20 });
+  assert.deepEqual(openSearch.repairs.map((r) => r.id).sort(), [...openIds].sort());
+  assert.ok(openSearch.repairs.every((r) => r.stage === "open"));
+  const doneSearch = await search({ query: "Stage", stage: "completed", limit: 20 });
+  assert.deepEqual(doneSearch.repairs.map((r) => r.id).sort(), [...doneIds].sort());
+  const both = await search({ query: "Stage", limit: 20 });
+  assert.equal(both.stage, "any", "a named search covers both stages");
+  assert.deepEqual(both.byStage, { open: 5, completed: 3 });
+  assert.equal((await search({})).stage, "open", "no words, no status: open repairs");
+  assert.ok((await search({})).repairs.every((r) => r.stage === "open"));
+  assert.equal((await runTool("search_repairs", { status: "open" }, staffCtx)).isError, true, "only real statuses");
+
+  // list_repairs: check-ins in a period, any stage unless asked.
+  const list = async (input) => JSON.parse((await runTool("list_repairs", { device: "stage phone", limit: 60, ...input }, staffCtx)).content);
+  assert.deepEqual((await list({})).byStage, { open: 5, completed: 3 });
+  assert.deepEqual((await list({ stage: "open" })).repairs.map((r) => r.id).sort(), [...openIds].sort());
+  assert.ok((await list({ stage: "completed" })).repairs.every((r) => r.stage === "completed"));
+
+  // Sorin is told what "open" means, and open-repair questions point at work_in_progress.
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /NOT Picked Up, No Fix or No Fix - Client Collected/);
+  for (const q of ["show me the open repairs", "what repairs are in the repairs tab", "which phones are not collected yet", "open repairs waiting for parts"]) {
+    const brief = agent.actionBrief(q, [], staffCtx);
+    assert.match(brief, /Open repairs \(the Repairs tab\)/, q);
+  }
+  assert.doesNotMatch(agent.actionBrief("which repairs were picked up last week", [], staffCtx), /Open repairs/);
+  await db.exec("DELETE FROM tickets WHERE customer_name LIKE 'Stage %'");
+});
+
 await test("reminders always have a date; Sorin sets an undated one for later today", async () => {
   const { addReminder, updateReminder, listReminders } = await import("../lib/reminders.js");
   const { laterToday } = await import("../lib/orin/when.js");
