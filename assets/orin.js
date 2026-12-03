@@ -502,7 +502,9 @@
   // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
   let askedHistory = [];
   let recallIndex = 0;
-  const mentionLabel = (m) => (m.type === "repair" ? "#" + m.id : m.type === "invoice" ? m.number : m.type === "repairStatus" ? m.status : m.name || m.phone);
+  // A repair is shown by its customer's name (what people say), with the repair
+// number only as a fallback; the pick itself still carries the exact repair id.
+const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.type === "invoice" ? m.number : m.type === "repairStatus" ? m.status : m.name || m.phone);
   const MENTION_ICONS = { customer: "i-user", repair: "i-device", invoice: "i-invoice", repairStatus: "i-filter" };
   const MENTION_HEADS = { customer: "Customers", repair: "Repairs", invoice: "Invoices", repairStatus: "Repair statuses" };
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -647,12 +649,13 @@
     const m = mentionResults[index];
     const q = mentionQuery();
     if (!m || (!statusPicker && !q)) { closeMentionMenu(); return; }
-    const pick = m.type === "repair" ? { type: "repair", id: m.id, hint: [m.customer, m.device].filter(Boolean).join(" · ") }
+    const pick = m.type === "repair" ? { type: "repair", id: m.id, label: String(m.customer || "").trim(), hint: [m.device, "#" + m.id].filter(Boolean).join(" · ") }
       : m.type === "invoice" ? { type: "invoice", number: m.number, hint: [m.customer, m.date].filter(Boolean).join(" · ") }
       : m.type === "repairStatus" ? { type: "repairStatus", status: m.status, hint: "Repair status" }
       : { type: "customer", name: m.name, phone: m.phone, hint: m.phone || "" };
     const el = $("orinInput");
-    const alreadyPicked = mentions.some((x) => x.type === pick.type && mentionLabel(x) === mentionLabel(pick));
+    const same = (x) => x.type === pick.type && (pick.type === "repair" ? x.id === pick.id : mentionLabel(x) === mentionLabel(pick));
+    const alreadyPicked = mentions.some(same);
     if (alreadyPicked || mentions.length < 6) {
       if (!statusPicker) el.setRangeText("@" + mentionLabel(pick) + " ", q.start, el.selectionStart, "end");
       if (!alreadyPicked) mentions.push(pick);
@@ -672,7 +675,7 @@
   }
   // The picks for this question; cleared once it's sent.
   function takeMentions() {
-    const picked = mentions.map(({ hint, ...m }) => m);
+    const picked = mentions.map(({ hint, label, ...m }) => m);
     mentions = [];
     renderMentions();
     closeMentionMenu();
