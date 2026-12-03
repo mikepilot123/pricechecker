@@ -27,6 +27,7 @@
     } catch (_) { /* ignore */ }
     return "";
   }
+  window.RPC_CURRENT_OWNER_PIN = ownerPin;
   const setOwnerPin = (pin) => (pin ? store.set(LS_OWNER_PIN, JSON.stringify({ pin, at: Date.now() })) : store.remove(LS_OWNER_PIN));
 
   const TOOL_LABELS = {
@@ -523,7 +524,7 @@
     if (!pageContext) return "";
     if (pageContext.repairId) return `About repair #${pageContext.repairId}`;
     if (pageContext.customer) return `About ${pageContext.customer}${pageContext.customerChannel ? "'s " + pageContext.customerChannel + " conversation" : ""}`;
-    const names = { intake: "Repairs", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
+    const names = { intake: "Repairs", agenda: "Agenda", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
     return names[pageContext.view] ? `From ${names[pageContext.view]}` : "";
   }
   function renderContext() {
@@ -3138,7 +3139,7 @@
   else installShortcut();
 
   // What the command bar (assets/orin-bar.js) and the keyboard shortcuts use.
-  const VIEW_NAMES = { intake: "Repairs", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments", prices: "Prices", diagnostics: "Diagnostics" };
+  const VIEW_NAMES = { intake: "Repairs", agenda: "Agenda", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments", prices: "Prices", diagnostics: "Diagnostics" };
   function openChat({ fresh = false, conversationId: openId = "", focus = true, pickStatus = false, pickQuick = false } = {}) {
     if (window.RPC_CURRENT_VIEW === "orin") {
       if (!$("orinInput")) window.RPC_SHOW_VIEW?.("orin");

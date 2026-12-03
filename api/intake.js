@@ -27,6 +27,7 @@ import { getTicketDiagnostic, listTicketDiagnostics, saveTicketDiagnostic, delet
 import { listCustomers } from "../lib/customers.js";
 import { listAppointments, addAppointment, updateAppointment, deleteAppointment, listNewClientBookings, markAppointmentsSeen } from "../lib/appointments.js";
 import { listExpenses, addExpense, updateExpense, repairSpendSummaries, deleteExpense, addExpenseCollection, undoExpenseCollection, expenseCashSyncStatus, syncExpensesToCash } from "../lib/expenses.js";
+import { agendaFor, agendaSuggestions, addAgendaItem, updateAgendaItem, reorderAgenda, removeAgendaItem, fillAgendaFromSuggestions, moveUnfinished } from "../lib/agenda.js";
 import { listReminders, addReminder, updateReminder, deleteReminder, listReminderNotes, addReminderNote, updateReminderNote, deleteReminderNote } from "../lib/reminders.js";
 // Card payments/payouts (lib/card-payments.js, lib/payouts.js) and their
 // settings (lib/settings.js) are retired — no more UI to log a swipe or
@@ -401,6 +402,19 @@ export default async function handler(req, res) {
     }
     if (action === "deleteTicketDiagnostic") {
       return res.status(200).json({ ok: true, deletedId: await deleteTicketDiagnostic(body) });
+    }
+    if (action === "listAgenda" || action === "listAgendaSuggestions") {
+      const hidden = await effectiveHidden(deviceId, { managed: !!(await ownerPinSource()), userAgent: req.headers["user-agent"] });
+      const owner = body.ownerPin && !(await checkOwnerPin(req, body.ownerPin, verifyOwnerPin));
+      const canSeeMoney = !!owner || !hidden.includes("invoiceFigures");
+      const params = { ...body, canSeeMoney };
+      const data = action === "listAgenda" ? { items: await agendaFor(params) } : await agendaSuggestions(params);
+      return res.status(200).json({ ok: true, canSeeMoney, ...data });
+    }
+    const agendaWrites = { addAgendaItem, updateAgendaItem, reorderAgenda, removeAgendaItem, fillAgenda: fillAgendaFromSuggestions, moveUnfinishedAgenda: moveUnfinished };
+    if (Object.hasOwn(agendaWrites, action)) {
+      await agendaWrites[action](body);
+      return res.status(200).json({ ok: true });
     }
     if (action === "listReminders") {
       return res.status(200).json({ ok: true, reminders: await listReminders() });

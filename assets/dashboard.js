@@ -1052,6 +1052,13 @@
   // Other tabs (e.g. Leads → "Remind") open the same reminder form pre-filled.
   // `date` (YYYY-MM-DD) sets the due time to 9 AM that day when it's still ahead;
   // otherwise it defaults to tomorrow 9 AM so the reminder actually pops up.
+  window.RPC_AGENDA_API = remindersApi;
+  window.RPC_EDIT_REMINDER = async (id) => {
+    bindReminderFormOnce();
+    await loadReminders();
+    await loadReminderTechnicians();
+    editReminder(REMINDERS.find(r => r.id === id));
+  };
   window.RPC_NEW_REMINDER = ({ title = "", notes = "", date = "" } = {}) => {
     openNewReminderForm();
     $("reminderTitleInput").value = title;
@@ -2635,6 +2642,7 @@
 
   function closeReminderForm() {
     $("reminderFormModal").hidden = true;
+    if (!$("view-agenda")?.hidden) window.dispatchEvent(new Event("rpc-enter-agenda"));
     editingReminderId = null;
   }
 

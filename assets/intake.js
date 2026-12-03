@@ -248,6 +248,7 @@
     intake: $("view-intake"),
     inventory: $("view-inventory"),
     account: $("view-account"),
+    agenda: $("view-agenda"),
     reminders: $("view-reminders"),
     diagnostics: $("view-diagnostics"),
     pendingExpenses: $("view-pendingExpenses"),
@@ -304,6 +305,7 @@
     if (target === "intake") enterIntake();
     if (target === "inventory") window.dispatchEvent(new Event("rpc-enter-inventory"));
     if (target === "account") window.dispatchEvent(new Event("rpc-enter-account"));
+    if (target === "agenda") window.dispatchEvent(new Event("rpc-enter-agenda"));
     if (target === "reminders") window.dispatchEvent(new Event("rpc-enter-reminders"));
     if (target === "diagnostics") window.dispatchEvent(new Event("rpc-enter-diagnostics"));
     if (target === "pendingExpenses") window.dispatchEvent(new Event("rpc-enter-pending-expenses"));

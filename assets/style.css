@@ -10359,3 +10359,18 @@ body:has(#view-account:not([hidden]) [data-account-panel-section="forecast"]:not
 .reminder-log .ticket-note-list { margin-top: 6px; }
 .reminder-log .ticket-note-list:empty { display: none; }
 .rem-note-row [data-reminder-log] { margin-left: auto; }
+
+.agenda-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(16rem,2fr); gap:1.5rem; }
+#view-agenda :is(button,select,input:not([type=checkbox])) { font:inherit; padding:.4rem .65rem; border:1px solid var(--border,#bbb); border-radius:.5rem; background:var(--surface,Canvas); color:inherit; }
+#view-agenda summary,#view-agenda button { cursor:pointer; }
+#view-agenda summary { font-weight:650; padding:.65rem 0; }
+.agenda-tools,#agenda-form { display:flex; flex-wrap:wrap; gap:.4rem; margin:.6rem 0; }
+#agenda-list,#agenda-options { padding:0; list-style:none; }
+.agenda-grid li { display:flex; align-items:center; gap:.45rem; padding:.7rem 0; border-bottom:1px solid var(--border,#ccc); }
+.agenda-grid li div { flex:1; min-width:0; overflow-wrap:anywhere; }
+.agenda-grid li p { margin:.3rem 0 0; font-size:.88rem; }
+.agenda-grid .rem-tag { margin-left:.4rem; text-transform:capitalize; }
+.agenda-grid [draggable] { cursor:grab; }
+.agenda-stale { opacity:.6; }
+#view-agenda [aria-pressed=true] { font-weight:700; text-decoration:underline; }
+@media (max-width:899px) { .agenda-grid { grid-template-columns:minmax(0,1fr); } }
