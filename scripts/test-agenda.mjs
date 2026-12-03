@@ -63,6 +63,10 @@ assert.deepEqual(
   suggestions.map((i) => i.refId),
   ["ready", person],
 );
+// The Agenda page's shared shop agenda covers everyone's repairs and reminders.
+const shop = await api({ action: "listAgendaSuggestions", person: "shop", day });
+assert.deepEqual(shop.suggestions.map((i) => i.refId).sort(), ["Liana", "Marcus", "ready"]);
+assert.deepEqual(shop.reminders.map((i) => i.refId).sort(), ["Liana", "Marcus"]);
 const { agendaSuggestions, agendaFor } = await import("../lib/agenda.js");
 const staff = await agendaSuggestions({ ...params, canSeeMoney: false });
 assert.doesNotMatch(JSON.stringify(staff), /TT\$|"amount"|"score"/);

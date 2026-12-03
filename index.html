@@ -1197,16 +1197,12 @@
   <main class="container view" id="view-intel" hidden></main>
 
   <main class="container view" id="view-agenda" hidden>
-    <!-- Agenda: a Notion-style page per person and day (assets/agenda.js, lib/agenda.js). -->
+    <!-- Agenda: a Notion-style page, one shared shop agenda per day (assets/agenda.js, lib/agenda.js). -->
     <div class="ag-page">
       <section class="ag-main" aria-labelledby="agenda-title">
         <div class="ag-icon" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></div>
         <h2 class="ag-title" id="agenda-title">Agenda</h2>
         <div class="ag-props">
-          <div class="ag-prop">
-            <span class="ag-prop-name"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg>Person</span>
-            <select id="agenda-person" class="ag-prop-value" aria-label="Whose agenda"></select>
-          </div>
           <div class="ag-prop">
             <span class="ag-prop-name"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>Date</span>
             <span class="ag-prop-value ag-date">
@@ -1244,7 +1240,6 @@
             <button type="button" role="tab" class="ag-tab" id="agenda-rem" aria-selected="true">Reminders</button>
             <button type="button" role="tab" class="ag-tab" id="agenda-sug" aria-selected="false">Suggested</button>
           </div>
-          <label class="ag-everyone" id="agenda-all-label"><input type="checkbox" id="agenda-all"> Show everyone’s</label>
           <ul id="agenda-options" class="ag-options"></ul>
         </details>
       </aside>
@@ -1373,15 +1368,9 @@
               <input id="reminderTicketId" type="hidden" />
               <input id="reminderTicketLabel" type="hidden" />
             </div>
-            <div class="form-field form-field-full">
-              <label class="field-label" for="reminderNotes">Notes</label>
-              <textarea id="reminderNotes" class="text-input" rows="2" placeholder="Optional notes"></textarea>
-            </div>
-            <!-- A running notes log, like a repair's (assets/dashboard.js reminder notes log). -->
             <div class="form-field form-field-full reminder-log" id="reminderLog">
-              <label class="field-label" for="reminderLogInput">Notes log</label>
-              <input id="reminderLogInput" class="text-input" autocomplete="off" placeholder="Add a note, then press Enter" />
-              <p id="reminderLogHint" class="field-hint" hidden>Save the reminder first, then you can add more notes here.</p>
+              <label class="field-label" for="reminderNotes">Notes</label>
+              <textarea id="reminderNotes" class="text-input" rows="2" placeholder="Add a note"></textarea>
               <p id="reminderLogError" class="field-error" hidden></p>
               <div id="reminderLogList" class="ticket-note-list"></div>
             </div>
@@ -3069,8 +3058,8 @@
   <script defer src="assets/invoice.js?v=sorin-live-refresh-1"></script>
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
-  <script defer src="assets/dashboard.js?v=agenda-1"></script>
-  <script defer src="assets/agenda.js?v=agenda-notion-2"></script>
+  <script defer src="assets/dashboard.js?v=reminder-notes-2"></script>
+  <script defer src="assets/agenda.js?v=agenda-shop-1"></script>
   <script defer src="assets/appointments.js?v=sorin-live-refresh-1"></script>
   <script defer src="assets/leads.js?v=lead-reminder-1"></script>
   <script defer src="assets/parts-checker.js?v=parts-checker-12"></script>

@@ -1,4 +1,4 @@
-// Agenda — a Notion-style page per person and day (server: lib/agenda.js via api/intake.js).
+// Agenda — a Notion-style page, one shared agenda for the shop per day (server: lib/agenda.js via api/intake.js).
 // Rows feel like Notion to-dos: a round check, the title edited in place, a drag
 // handle that shows on hover, and a "New to-do" line that stays ready after each
 // Enter. Changes show at once (optimistic) and are saved in the background; if a
@@ -21,7 +21,9 @@
   let tab = "reminders";
   let dragId = null;
 
-  const context = () => ({ person: $("person").value, day: $("day").value });
+  // One shared agenda for the shop (lib/agenda.js SHOP_AGENDA): it covers everyone's work.
+  const PERSON = "shop";
+  const context = () => ({ person: PERSON, day: $("day").value });
   const api = (action, data) => window.RPC_AGENDA_API({
     action,
     ownerPin: action.startsWith("listAgenda") ? window.RPC_CURRENT_OWNER_PIN?.() || undefined : undefined,
@@ -46,17 +48,11 @@
   async function refresh({ quiet = false } = {}) {
     const token = ++generation;
     $("day-label").textContent = dayLabel($("day").value);
-    if (!$("person").value) {
-      items = []; sources = {};
-      render();
-      status("Add a technician in Settings to start an agenda.");
-      return;
-    }
     if (!quiet) status("Loading…");
     try {
       const [agenda, lists] = await Promise.all([
         api("listAgenda"),
-        api("listAgendaSuggestions", { everyone: $("all").checked }),
+        api("listAgendaSuggestions", { everyone: true }),
       ]);
       if (generation !== token) return;
       items = agenda.items || [];
@@ -132,7 +128,6 @@
     $("move").hidden = !($("day").value < today() && todo.length);
 
     // Side panel.
-    $("all-label").hidden = tab !== "reminders";
     $("rem").setAttribute("aria-selected", String(tab === "reminders"));
     $("sug").setAttribute("aria-selected", String(tab === "suggestions"));
     const list = sources[tab] || [];
@@ -257,7 +252,7 @@
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault();
     const title = $("new").value.trim();
-    if (!title || !$("person").value) return;
+    if (!title) return;
     $("new").value = "";
     items = [...items.filter((i) => !i.done), { id: "pending-" + Date.now(), kind: "custom", title, note: "", done: false }, ...items.filter((i) => i.done)];
     render();
@@ -278,15 +273,10 @@
   });
   $("rem").onclick = () => { tab = "reminders"; render(); };
   $("sug").onclick = () => { tab = "suggestions"; render(); };
-  $("all").onchange = () => refresh({ quiet: true });
 
   // ---- Person and day ------------------------------------------------------------------
   $("day").value = today();
   $("day").onchange = () => refresh();
-  $("person").onchange = () => {
-    try { localStorage.setItem("agenda-person", $("person").value); } catch (_) {}
-    refresh();
-  };
   $("today").onclick = () => { $("day").value = today(); refresh(); };
   for (const b of view.querySelectorAll("[data-shift]")) {
     b.onclick = () => {
@@ -299,18 +289,5 @@
   $("fill").onclick = () => { status("Planning your day…"); save("fillAgenda", {}, { reload: true }); };
   $("move").onclick = () => save("moveUnfinishedAgenda", {}, { after: () => { $("day").value = today(); }, reload: true });
 
-  window.addEventListener("rpc-enter-agenda", async () => {
-    try {
-      const { technicians } = await api("listTechnicians");
-      const names = (technicians || []).map((t) => t.name).filter(Boolean).sort();
-      const current = $("person").value;
-      $("person").replaceChildren(...names.map((n) => new Option(n, n)));
-      let last = current;
-      try { last = current || localStorage.getItem("agenda-person"); } catch (_) {}
-      if (names.includes(last)) $("person").value = last;
-      await refresh();
-    } catch (e) {
-      status(e.message);
-    }
-  });
+  window.addEventListener("rpc-enter-agenda", () => refresh());
 })();
