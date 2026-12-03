@@ -3154,7 +3154,7 @@ await test("invoice from chat: staff change 'Diagnostic' to 'Battery Replacement
   delete process.env.EMAIL_DRY_RUN;
 });
 
-await test("saved shortcuts (Ctrl+@): cleaned on save, owner sets them, everyone gets them", async () => {
+await test("saved shortcuts (Option+@): cleaned on save, owner sets them, everyone gets them", async () => {
   const clean = config.normalizeOrinSettings({ quickReplies: [
     { name: "/thanks", text: "  Thanks for choosing us!\r\n " },
     { name: "THANKS", text: "duplicate name" },

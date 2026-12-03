@@ -339,7 +339,7 @@ export default async function handler(req, res) {
         // What this session may do (the chat's "Save as note" follows canSaveNote).
         canSaveNote: may(settings.permissions, "repairNotes", role),
         permissions: settings.permissions,
-        // Saved shortcuts for Ctrl+@ in the chat box — everyone may use them.
+        // Saved shortcuts for Option+@ in the chat box — everyone may use them.
         quickReplies: settings.quickReplies,
         // Staff see the budget's state, not its figures.
         budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
