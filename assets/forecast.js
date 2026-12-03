@@ -17,7 +17,7 @@
   const LS_OWNER_PIN = "rpc_parts_owner_pin";
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
   const LS_PREFS = "rpc_forecast_prefs";
-  const HORIZONS = [["thisWeek", "This week"], ["nextWeek", "Next week"], ["thisMonth", "This month"], ["nextMonth", "Next month"], ["nextQuarter", "Next 3 months"]];
+  const HORIZONS = [["today", "Today"], ["thisWeek", "This week"], ["nextWeek", "Next week"], ["thisMonth", "This month"], ["nextMonth", "Next month"], ["nextQuarter", "Next 3 months"]];
   const BASES = [["invoiced", "Sales invoiced"], ["repairs", "Repairs collected"]];
   const MODEL_NAMES = { "gpt-5-nano": "GPT-5 nano", "gpt-5-mini": "GPT-5 mini", "gpt-6-luna": "GPT-6 Luna", "claude-haiku-5-5": "Claude Haiku 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5" };
 
@@ -108,7 +108,7 @@
       if (seq !== requestSeq) return;
       data = result;
       if (threadKey() !== previous) {
-        choice = currentThread().review ? "sorin" : "baseline";
+        choice = currentThread().review ? "sorin" : data.forecast.forecast.available === false ? "manual" : "baseline";
         choiceTouched = false;
         ownFigure = "";
         confirmNote = "";
@@ -119,6 +119,7 @@
     }
     loading = false;
     render();
+    if (data && ownerPin()) window.dispatchEvent(new CustomEvent("rpc-forecast-ready", { detail: { basis: data.forecast.basis } }));
   }
 
   async function sendForecast(message) {
@@ -218,24 +219,26 @@
     const started = p.from <= fc.today;
     const progress = started && f.figure > 0 ? Math.min(100, Math.round((f.actualToDate / f.figure) * 100)) : 0;
     const confirmed = currentConfirmed();
+    const available = f.available !== false;
     return `
       <article class="fc-card fc-hero">
         <div class="fc-hero-top">
           <div>
             <p class="dashboard-eyebrow">${esc(p.label)} · ${esc(p.range)}</p>
-            <strong class="fc-figure">${money(f.figure)}</strong>
-            <p class="fc-range">Likely ${money(f.low)} – ${money(f.high)} <span class="fc-pill fc-conf-${esc(f.confidence)}">${esc(f.confidence)} confidence</span></p>
+            <strong class="fc-figure">${money(available ? f.figure : f.actualToDate)}</strong>
+            <p class="fc-range">${available ? `${f.low == null ? "Prediction range unavailable" : `Likely ${money(f.low)} – ${money(f.high)}`} <span class="fc-pill fc-conf-${esc(f.confidence)}">${esc(f.confidence)} confidence</span>` : "Recorded sales so far · insufficient history for a forecast"}</p>
+            ${available && fc.prediction?.label ? `<p class="fc-muted">${esc(fc.prediction.label)} · data through ${esc(fc.prediction.cutoff)}</p>` : ""}
           </div>
           ${confirmed ? `<div class="fc-confirmed-badge"><small>Confirmed</small><strong>${money(confirmed.confirmed)}</strong><small>${esc(sourceLabel(confirmed))} · ${esc(shortDate(confirmed.confirmedAt))}</small></div>` : ""}
         </div>
-        ${started ? `
+        ${available && started ? `
           <div class="fc-progress" role="img" aria-label="${progress}% of the forecast is already in"><span style="width:${progress}%"></span></div>
-          <p class="fc-sub">${money(f.actualToDate)} in so far · ${money(f.projectedRemaining)} expected over the ${f.remainingDays} day${f.remainingDays === 1 ? "" : "s"} left</p>`
-        : `<p class="fc-sub">Starts ${esc(shortDate(p.from + "T12:00:00"))} · ${p.days} days · ${esc(fc.basisLabel.toLowerCase())}</p>`}
+          <p class="fc-sub">${money(f.actualToDate)} in so far · ${money(f.projectedRemaining)} expected over ${f.remainingDays} operating day${f.remainingDays === 1 ? "" : "s"}</p>`
+        : !started ? `<p class="fc-sub">Starts ${esc(shortDate(p.from + "T12:00:00"))} · ${p.days} days · ${esc(fc.basisLabel.toLowerCase())}</p>` : ""}
         <div class="fc-compare">
           ${fc.comparisons.map((c) => {
             if (c.recorded === false) return `<div><small>${esc(c.label)}</small><strong>—</strong><small class="fc-muted">Not recorded</small></div>`;
-            const diff = c.total > 0 ? ((f.figure - c.total) / c.total) * 100 : null;
+            const diff = available && c.total > 0 ? ((f.figure - c.total) / c.total) * 100 : null;
             return `<div><small>${esc(c.label)}</small><strong>${money(c.total)}</strong>${diff == null ? "" : `<small class="${diff >= 0 ? "fc-up" : "fc-down"}">forecast ${diff >= 0 ? "+" : ""}${diff.toFixed(0)}%</small>`}</div>`;
           }).join("")}
         </div>
@@ -249,7 +252,7 @@
   function reviewCard(review) {
     return `<div class="fc-review">
       <p class="fc-verdict ${review.verdict === "adjust" ? "is-adjust" : "is-confirm"}">${review.verdict === "adjust" ? "Revised forecast" : "Recommended forecast"} <strong>${money(review.figure)}</strong></p>
-      <p class="fc-muted">Likely ${money(review.low)} – ${money(review.high)} · ${esc(review.confidence)} confidence</p>
+      <p class="fc-muted">${review.low == null ? "Prediction range unavailable" : `Likely ${money(review.low)} – ${money(review.high)}`} · ${esc(review.confidence)} confidence</p>
       ${review.summary ? `<p>${esc(review.summary)}</p>` : ""}
       ${review.reasons?.length ? `<ul>${review.reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : ""}
       ${review.watch?.length ? `<p class="fc-muted"><strong>Watch:</strong> ${review.watch.map(esc).join(" · ")}</p>` : ""}
@@ -316,7 +319,7 @@
         <h3>Confirm the forecast</h3>
         <p class="fc-muted">The figure you confirm is the one tracked against actual sales for ${esc(fc.period.label.toLowerCase())}.</p>
         <div class="fc-options">
-          ${opt("baseline", money(base), "Baseline", false)}
+          ${opt("baseline", fc.forecast.available === false ? "—" : money(base), "Statistical baseline", fc.forecast.available === false)}
           ${opt("sorin", review ? money(review.figure) : "—", review ? "Sorin's figure" : "Ask Sorin for a forecast", !review)}
           <label class="fc-option${choice === "manual" ? " is-selected" : ""}">
             <input type="radio" name="fcChoice" value="manual" data-fc-choice${choice === "manual" ? " checked" : ""} />
@@ -335,9 +338,11 @@
       <section class="fc-section">
         <div class="leads-heading-row"><div><p class="dashboard-eyebrow">Profitability</p><h3>${esc(fc.period.label)} — projected</h3></div></div>
         <div class="acct-tiles fc-tiles">
-          <article class="acct-tile"><p class="dashboard-eyebrow">Projected sales</p><strong>${money(p.projectedSales)}</strong><small>${esc(fc.basisLabel)}</small></article>
-          <article class="acct-tile"><p class="dashboard-eyebrow">Projected expenses</p><strong>${money(p.projectedExpenses)}</strong><small>${p.expensesToDate ? money(p.expensesToDate) + " spent so far · " : ""}~${money(p.averageDailyExpenses)}/day</small></article>
-          <article class="acct-tile ${net >= 0 ? "fc-tile-good" : "fc-tile-bad"}"><p class="dashboard-eyebrow">Projected net profit</p><strong>${money(net)}</strong><small>${pctText(p.projectedNetMarginPercent)} net margin</small></article>
+          <article class="acct-tile"><p class="dashboard-eyebrow">Projected sales</p><strong>${fc.forecast.available === false ? "Unavailable" : money(p.projectedSales)}</strong><small>${esc(fc.basisLabel)}</small></article>
+          <article class="acct-tile"><p class="dashboard-eyebrow">Projected expenses</p><strong>${p.projectedExpenses == null ? "Unavailable" : money(p.projectedExpenses)}</strong><small>${money(p.expensesToDate)} recorded so far${p.averageDailyExpenses == null ? "" : ` · ~${money(p.averageDailyExpenses)}/day observed`}</small></article>
+          <article class="acct-tile ${net == null ? "" : net >= 0 ? "fc-tile-good" : "fc-tile-bad"}"><p class="dashboard-eyebrow">Projected net profit</p><strong>${net == null ? "Unavailable" : money(net)}</strong><small>${pctText(p.projectedNetMarginPercent)} net margin</small></article>
+          <article class="acct-tile"><p class="dashboard-eyebrow">Projected gross profit</p><strong>${p.projectedGrossProfit == null ? "Unavailable" : money(p.projectedGrossProfit)}</strong><small>${esc(p.repairGrossMarginBasis || "No reliable direct-cost history")}</small></article>
+          <article class="acct-tile"><p class="dashboard-eyebrow">Projected repairs collected</p><strong>${fc.repairVolume?.available ? Math.round(fc.repairVolume.figure) : "Unavailable"}</strong><small>${fc.repairVolume?.available ? `${fc.repairVolume.actualToDate} recorded so far` : "Insufficient completion history"}</small></article>
           <article class="acct-tile"><p class="dashboard-eyebrow">Repair gross margin</p><strong>${pctText(p.repairGrossMarginPercent)}</strong><small>${esc(p.repairGrossMarginBasis || "No cost-confirmed repairs yet")}</small></article>
         </div>
       </section>`;
@@ -399,10 +404,37 @@
       </details>`;
   }
 
+  function forecastBreakdown(fc) {
+    if (!fc.timeline) return "";
+    const groups = new Map();
+    const daily = fc.period.days <= 14;
+    const rows = [...fc.timeline.actual.slice(-14).map((row) => ({ day: row.day, value: row.amount, kind: "Actual" })),
+      ...fc.timeline.expected.map((row) => ({ day: row.day, value: row.expected, kind: "Projected remaining" }))];
+    for (const row of rows) {
+      const d = new Date(row.day + "T12:00:00Z");
+      if (!daily) d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+      const day = d.toISOString().slice(0, 10);
+      const key = `${row.kind}:${day}`;
+      const old = groups.get(key);
+      groups.set(key, { day, kind: row.kind, value: (old?.value || 0) + row.value });
+    }
+    const points = [...groups.values()];
+    const max = Math.max(1, ...points.map((p) => Math.abs(p.value)));
+    const scores = fc.prediction?.backtest || [];
+    return `<section class="fc-card" id="fcForecastBreakdown" aria-labelledby="fcBreakdownTitle">
+      <div class="leads-heading-row"><h3 id="fcBreakdownTitle">Forecast breakdown</h3><button type="button" class="ghost-btn" data-pi-open="accuracy">Compare forecast vs actual</button></div>
+      ${points.length ? `<figure class="pi-forecast-chart"><figcaption>${daily ? "Daily" : "Weekly"} sales · <span>Actual</span> <span>Projected remaining</span></figcaption>
+        <div class="pi-bars" aria-hidden="true">${points.map((point) => `<div title="${esc(point.day)} · ${esc(point.kind)} ${esc(money(point.value))}" class="${point.kind === "Actual" ? "pi-bar-actual" : "pi-bar-expected"}"><i style="height:${Math.max(1, Math.abs(point.value) / max * 100)}%"></i></div>`).join("")}</div>
+        <details><summary>Chart data</summary><ul>${points.map((point) => `<li>${esc(point.day)} · ${esc(point.kind)} · ${money(point.value)}</li>`).join("")}</ul></details></figure>` : `<p class="fc-muted">No recorded sales in this window.</p>`}
+      ${fc.forecast.available && fc.forecast.low != null ? `<p class="fc-muted">Conservative ${money(fc.forecast.low)} · Expected ${money(fc.forecast.figure)} · Optimistic ${money(fc.forecast.high)}</p>` : ""}
+      ${scores.length ? `<details><summary>Model backtest</summary><div class="fc-table-wrap"><table class="fc-table"><thead><tr><th>Method</th><th>MAE</th><th>RMSE</th><th>WAPE</th><th>Bias</th><th>Coverage</th></tr></thead><tbody>${scores.map((s) => `<tr><td>${esc(s.label || s.method)}${s.method === fc.prediction.method ? " (selected)" : ""}</td><td>${money(s.mae)}</td><td>${money(s.rmse)}</td><td>${pctText(s.wape)}</td><td>${money(s.bias)}</td><td>${pctText(s.coverage)}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+    </section>`;
+  }
+
   function render({ followChat = false, focusComposer = false } = {}) {
     const mount = $("forecastMount");
     if (!mount) return;
-    if (!ownerPin()) { threads.clear(); data = null; mount.innerHTML = lockedView(); return; }
+    if (!ownerPin()) { threads.clear(); data = null; mount.innerHTML = lockedView(); window.dispatchEvent(new Event("rpc-forecast-locked")); return; }
     let body = "";
     if (error && !data) body = `<p class="orin-error">${esc(error)}</p><button type="button" class="ghost-btn" data-fc-retry>Try again</button>`;
     else if (!data) body = `<p class="fc-muted">Working out the forecast…</p>`;
@@ -414,6 +446,7 @@
         <div class="fc-grid">
           ${forecastCard(fc)}${sorinCard(fc)}${confirmCard(fc)}
         </div>
+        ${forecastBreakdown(fc)}
         ${profitCard(fc)}
         ${monthsTable(fc)}
         ${confirmedList()}
@@ -430,6 +463,7 @@
     mount.innerHTML = `
       <div class="leads-heading-row">
         <div><p class="dashboard-eyebrow">Forecast &amp; profit</p><h2>Sales forecast</h2></div>
+        ${data ? '<button type="button" class="ghost-btn" data-pi-open="risks">Predictive intelligence</button>' : ""}
       </div>
       ${controls()}
       ${body}`;
@@ -527,6 +561,7 @@
     if (bound && !$("forecastMount")?.closest("[hidden]")) load();
   }
   window.addEventListener("rpc-orin-model-change", refreshIfOpen);
+  window.addEventListener("rpc-predictive-settings-change", refreshIfOpen);
   window.addEventListener("rpc-owner-mode-change", () => {
     if (!ownerPin() && bound) { load(); return; }
     refreshIfOpen();

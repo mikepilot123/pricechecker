@@ -10262,3 +10262,37 @@ body:has(#view-account:not([hidden]) [data-account-panel-section="forecast"]:not
 .orin-tpl-pin { border: 1px solid var(--border); border-radius: 8px; background: none; height: 36px; cursor: pointer; filter: grayscale(1); opacity: 0.45; }
 .orin-tpl-pin.is-on { filter: none; opacity: 1; border-color: var(--orin); }
 .orin-file-btn { cursor: pointer; }
+
+/* Predictive intelligence uses the existing forecast cards and table styles. */
+.pi-overview, .pi-restock { margin-top: 16px; }
+.pi-overview[hidden], .pi-restock[hidden], #predictiveRestockButton[hidden] { display: none; }
+.pi-block, #fcForecastBreakdown { scroll-margin-top: 90px; }
+.pi-block > summary { cursor: pointer; font-weight: 650; }
+.pi-body, .pi-form { display: grid; gap: 12px; min-width: 0; }
+.pi-body > p, .pi-body h4 { margin: 0; }
+.pi-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); gap: 8px; margin: 0; }
+.pi-tiles > div { border: 1px solid var(--border); background: var(--bg-soft); padding: 9px; border-radius: 9px; }
+.pi-tiles dt { color: var(--text-dim); font-size: .78rem; }
+.pi-tiles dd { margin: 3px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pi-list { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.pi-list li + li { margin-top: 6px; }
+.pi-risks p { margin: 4px 0; }
+.pi-risks small { color: var(--text-dim); }
+.pi-action, .pi-repair { padding: 6px 9px; font-size: .84rem; }
+.pi-fields { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+.pi-form label, .pi-fields label { display: grid; align-content: start; gap: 4px; font-size: .85rem; }
+.pi-fields input { width: 100%; min-width: 0; }
+.pi-form > button { justify-self: start; }
+.pi-dialog { width: min(560px, calc(100% - 24px)); max-height: 85dvh; }
+.pi-dialog fieldset { border: 1px solid var(--border); border-radius: 8px; }
+.pi-weekdays { display: flex; flex-wrap: wrap; gap: 8px; }
+.pi-dialog .pi-weekdays label { display: inline-flex; align-items: center; gap: 3px; }
+.pi-forecast-chart { margin: 0; min-width: 0; }
+.pi-forecast-chart figcaption { font-size: .82rem; color: var(--text-dim); display: flex; gap: 8px; flex-wrap: wrap; }
+.pi-forecast-chart figcaption span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); margin-right: 4px; }
+.pi-forecast-chart figcaption span:last-child::before { background: var(--orin); }
+.pi-bars { display: flex; align-items: stretch; gap: 3px; height: 128px; border-bottom: 1px solid var(--border); margin: 9px 0; }
+.pi-bars div { display: flex; align-items: end; flex: 1 1 0; min-width: 0; }
+.pi-bars i { display: block; width: 100%; border-radius: 3px 3px 0 0; background: var(--accent); }
+.pi-bars .pi-bar-expected i { background: var(--orin); }
+.pi-forecast-chart details ul { max-height: 200px; overflow: auto; margin-bottom: 0; }

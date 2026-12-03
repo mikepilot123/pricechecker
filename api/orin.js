@@ -31,7 +31,11 @@ import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.j
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
 import { gmailStatus, authUrl, completeLink, disconnectGmail, saveGoogleCredentials, clearGoogleCredentials } from "../lib/gmail-link.js";
 import { scanSupplierMail, supplierOrders, dismissSupplierOrder } from "../lib/orin/supplier-orders.js";
-import { salesForecast, reviewForecast, confirmForecast, deleteConfirmedForecast, listConfirmedForecasts } from "../lib/orin/forecast.js";
+import { salesForecast, reviewForecast, confirmForecast, deleteConfirmedForecast, listConfirmedForecasts, saveForecastVintage, todayLocal } from "../lib/orin/forecast.js";
+import { predictiveOverview, runPredictiveMaintenance } from "../lib/predictive/monitor.js";
+import { auditPredictionAction, dailyRiskSnapshot, savePredictiveSettings } from "../lib/predictive/store.js";
+import { cashFlowForecast, financialScenario } from "../lib/predictive/finance.js";
+import { inventoryDemandForecast } from "../lib/predictive/restock.js";
 
 const publicBase = (req) => (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "");
 const page = (title, message) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;text-align:center;padding:60px 20px;color:#334"><h1 style="font-size:22px">${title}</h1><p style="max-width:420px;margin:12px auto;line-height:1.5;color:#607086">${message}</p><p><a href="/">Back to the app</a></p></body></html>`;
@@ -58,7 +62,14 @@ export default async function handler(req, res) {
       if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(403).json({ ok: false });
       try {
         await ensureSchema();
-        return res.status(200).json({ ok: true, ...(await scanSupplierMail(await getOrinSettings(), { force: true })) });
+        const [supplier, intelligence] = await Promise.allSettled([
+          getOrinSettings().then((settings) => scanSupplierMail(settings, { force: true })),
+          runPredictiveMaintenance(),
+        ]);
+        return res.status(200).json({ ok: supplier.status === "fulfilled",
+          ...(supplier.status === "fulfilled" ? supplier.value : { error: String(supplier.reason?.message || supplier.reason) }),
+          intelligence: intelligence.status === "fulfilled" ? intelligence.value : { unavailable: true },
+        });
       } catch (err) { return res.status(200).json({ ok: false, error: String(err.message || err) }); }
     }
     if (req.query?.code || req.query?.error) {
@@ -166,6 +177,20 @@ export default async function handler(req, res) {
 
     const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);
 
+    if (["predictiveOverview", "savePredictiveSettings", "predictiveScenario", "predictiveRestock"].includes(action)) {
+      if (ownerOnly()) return;
+      const section = action === "predictiveRestock" ? "partsOrders" : "accounting";
+      if (hidden.includes(section) || hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "This device cannot access these analytics." });
+      try {
+        if (action === "savePredictiveSettings") return res.status(200).json({ ok: true, settings: await savePredictiveSettings(body.settings, deviceId) });
+        if (action === "predictiveScenario") return res.status(200).json({ ok: true, scenario: financialScenario(await cashFlowForecast({ days: body.days }), body.scenario) });
+        if (action === "predictiveRestock") return res.status(200).json({ ok: true, restock: await inventoryDemandForecast({ days: body.days }) });
+        return res.status(200).json({ ok: true, ...(await predictiveOverview({ basis: body.basis, ctx })) });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: action === "predictiveScenario" ? String(err?.message || err) : "Predictive intelligence is temporarily unavailable." });
+      }
+    }
+
     // Accounting → Forecast. Owner only, and only where this device may see
     // Accounting. The baseline and confirmed forecasts work even with Sorin
     // switched off; only Sorin's check needs Sorin on and connected.
@@ -176,6 +201,7 @@ export default async function handler(req, res) {
       const basis = String(body.basis || "invoiced");
       if (action === "forecast") {
         const [forecast, confirmed] = await Promise.all([salesForecast({ horizon, basis }), listConfirmedForecasts()]);
+        try { await saveForecastVintage(forecast); } catch (err) { console.warn("Forecast snapshot failed:", err?.message || err); }
         return res.status(200).json({ ok: true, forecast, confirmed, sorin: { available: !switchedOff && hasApiKey(settings), provider: settings.provider, models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] } } });
       }
       if (action === "forecastReview") {
@@ -190,12 +216,16 @@ export default async function handler(req, res) {
       }
       if (action === "forecastConfirm") {
         try {
-          return res.status(200).json({ ok: true, confirmed: await confirmForecast({ horizon, basis, period: body.period, figure: body.figure, source: body.source, review: body.review, note: body.note, deviceId }) });
+          const confirmed = await confirmForecast({ horizon, basis, period: body.period, figure: body.figure, source: body.source, review: body.review, note: body.note, deviceId });
+          await auditPredictionAction(deviceId, "forecast_confirmed", { id: confirmed[0]?.id, source: confirmed[0]?.source }).catch((err) => console.warn("Forecast audit failed:", err?.message || err));
+          return res.status(200).json({ ok: true, confirmed });
         } catch (err) {
           return res.status(200).json({ ok: false, error: String(err?.message || err) });
         }
       }
-      return res.status(200).json({ ok: true, confirmed: await deleteConfirmedForecast(body.id) });
+      const confirmed = await deleteConfirmedForecast(body.id);
+      await auditPredictionAction(deviceId, "forecast_removed", { id: String(body.id || "").slice(0, 100) }).catch((err) => console.warn("Forecast audit failed:", err?.message || err));
+      return res.status(200).json({ ok: true, confirmed });
     }
     // Opening suggestions from live records (no AI call): staff get the day's
     // work, the owner money and decisions. Empty when Sorin is off.
@@ -210,7 +240,15 @@ export default async function handler(req, res) {
     }
     // Today's briefing: built from the records, no AI call (so it's free and can't invent anything).
     if (action === "briefing") {
-      return res.status(200).json({ ok: true, briefing: await buildBriefing(ctx) });
+      const briefing = await buildBriefing(ctx);
+      if (role === "owner" && !hidden.includes("accounting")) {
+        const snapshot = await dailyRiskSnapshot().catch(() => null);
+        const risks = snapshot?.date === todayLocal() ? snapshot.risks.filter((r) =>
+          !(r.action === "restock" && hidden.includes("partsOrders")) && !(r.action === "recovery" && hidden.includes("targets"))) : [];
+        if (risks.length) briefing.sections.push({ key: "predictive", title: "Business risks", count: risks.length,
+          lines: risks.slice(0, 6).map((r) => `${r.title}. ${r.detail}`), more: Math.max(0, risks.length - 6), ask: "Review the latest business risks", alert: risks.some((r) => r.severity === "high") });
+      }
+      return res.status(200).json({ ok: true, briefing });
     }
     // Scheduled report emails (owner): list, add/change, remove, send one now.
     if (["listReports", "saveReport", "deleteReport", "sendReportNow"].includes(action)) {

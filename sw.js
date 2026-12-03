@@ -17,7 +17,7 @@
    The prices/intake API and Google Sheet are never touched here — those go
    straight to the network and have their own localStorage fallbacks. */
 
-const VERSION = "forecast-chat-1";
+const VERSION = "business-intelligence-1";
 const CACHE = `rpc-shell-${VERSION}`;
 
 // How long any single network request may take before we stop waiting and
@@ -54,6 +54,7 @@ const SHELL = [
   "./assets/prices-admin.js",
   "./assets/account.js",
   "./assets/forecast.js",
+  "./assets/predictive.js",
   "./assets/orin.js",
   "./assets/intel.js",
   "./assets/parts-orders.js",

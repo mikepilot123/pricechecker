@@ -159,8 +159,8 @@ await test("endpoint: Sorin reviews with the selected model and is budgeted", as
   }));
   const res = await call(orinApi, { action: "forecastReview", horizon: "nextMonth", basis: "invoiced", note: "Closed 1 Jan", ownerPin: "9876" }, ownerCredential);
   assert.equal(res.payload.ok, true, res.payload.error);
-  assert.equal(res.payload.review.figure, 5000);
-  assert.equal(res.payload.review.verdict, "adjust");
+  assert.equal(res.payload.review.figure, res.payload.forecast.forecast.figure, "unverified model figures resolve to the statistical estimate");
+  assert.equal(res.payload.review.verdict, "confirm");
   assert.equal(res.payload.review.model, "claude-haiku-5-5");
   assert.deepEqual(seen[0].tools, []);
   assert.match(seen[0].content, /Closed 1 Jan/);
@@ -228,8 +228,8 @@ await test("forecast chat carries context forward and only revises the figure wh
   assert.equal(first.review, null);
   assert.deepEqual(first.assumptions, ["TikTok ads for Pixel repairs"]);
   const second = (await owner({ ...request, message: "Through Sunday. Include an estimated $400 of additional sales.", history: [{ question, answer: first.answer }], assumptions: first.assumptions, thinkHarder: true })).payload;
-  assert.equal(second.review.figure, base.forecast.figure + 400);
-  assert.equal(second.review.low, base.forecast.actualToDate);
+  assert.equal(second.review.figure, base.forecast.figure);
+  assert.equal(second.review.low, base.forecast.low);
   assert.equal(second.review.model, "claude-sonnet-5-5");
   assert.equal(seen[1].evidence.shopData.salesMeasure, "Sales invoiced");
   assert.equal(seen[1].evidence.shopData.period.from, from);
@@ -257,6 +257,119 @@ await test("Sorin chat tool: owner + accounting only", async () => {
   assert.equal(parsed.recentWeeks.length, 8);
   const denied = await runTool("sales_forecast", {}, { ...owner, role: "employee" });
   assert.equal(denied.isError, true);
+});
+
+await test("rolling backtests select validated methods and gate sparse evidence", async () => {
+  const { selectForecast, projectRange } = await import("../lib/predictive/statistics.js");
+  const repeating = Array.from({ length: 196 }, (_, i) => [0, 90, 160, 150, 230, 190, 90][i % 7]);
+  const model = selectForecast(repeating, 7, { active: [true, false, true, true, true, true, true], window: 1 });
+  assert.equal(model.method, "seasonal");
+  assert.equal(model.daily[1], 0, "explicit closures remove future expected demand");
+  assert.ok(model.backtest.some((s) => s.method === "arima"));
+  assert.ok(model.backtest.find((s) => s.method === model.method).mae < model.backtest.find((s) => s.method === "mean").mae);
+  assert.ok(projectRange(model, 500, 6).high >= 500);
+  assert.equal(selectForecast(Array(90).fill(0), 7).available, false);
+  assert.equal(selectForecast([1, 1, 1], 7, { sparse: true }).available, false);
+  assert.deepEqual(selectForecast(Array.from({length: 84}, (_, i) => i % 9 === 0 ? 1 : 0), 21, { sparse: true }).backtest.map((s) => s.method), ["mean", "croston", "sba", "tsb"]);
+});
+
+await test("predictive settings, analytics, cash simulation and scored vintages use owner permissions", async () => {
+  const owner = (body) => call(orinApi, { ...body, ownerPin: "9876" }, ownerCredential);
+  assert.equal((await call(orinApi, { action: "predictiveOverview" }, staffCredential)).status, 403);
+  assert.equal((await call(orinApi, { action: "predictiveRestock" }, staffCredential)).status, 403);
+  assert.equal((await call(orinApi, { action: "savePredictiveSettings", settings: {} }, staffCredential)).status, 403);
+  const input = { revenueTarget: 90000, profitTarget: 50000, payrollReserve: 300, otherCommitments: 0, supplierCommitments: 0, openDays: [1,2,3,4,5,6] };
+  assert.equal((await owner({ action: "savePredictiveSettings", settings: input })).payload.settings.payrollReserve, 300);
+  assert.equal(Number((await db.query("SELECT COUNT(*) AS total FROM predictive_audit WHERE action = 'settings_updated'")).rows[0].total), 1);
+  for (let i = 1; i <= 45; i++) {
+    const day = fc.addDays(today, -i) + "T15:00:00Z";
+    await db.query("INSERT INTO bank_transactions(id, occurred_at, kind, amount, account_type) VALUES ($1,$3,'deposit',100,'bank'),($2,$3,'withdrawal',40,'cash')", ["PI-IN-"+i,"PI-OUT-"+i,day]);
+  }
+  const overview = (await owner({ action: "predictiveOverview", basis: "invoiced" })).payload;
+  assert.equal(overview.ok, true, overview.error);
+  assert.equal(overview.cash.actual.liquid, 2700);
+  assert.ok(overview.cash.safeToSpend < overview.cash.actual.liquid - 300);
+  assert.ok(overview.target.revenue.predictedShortfall > 0);
+  assert.ok(overview.risks.risks.some((r) => r.code === "sales_target"));
+  assert.equal(overview.pipeline.evaluation.collection.brier, null);
+  const scenario = (await owner({ action: "predictiveScenario", scenario: { inventory: 300, advertising: 150, payroll: 50 } })).payload.scenario;
+  assert.equal(scenario.estimatedCashDelta, -500);
+  assert.equal(scenario.projectedBalance, scenario.baselineProjectedBalance - 500);
+  const toolResult = JSON.parse((await runTool("simulate_financial_decision", { inventory: 500 }, ownerCtxForPredictive())).content);
+  assert.equal(toolResult.estimatedCashDelta, -500);
+  const unavailable = await owner({ action: "predictiveScenario", scenario: { priceChangePercent: 10 } });
+  assert.equal(unavailable.payload.ok, false);
+  const forecast = await fc.salesForecast({ basis: "invoiced", horizon: "today", now: new Date(fc.addDays(today, -2) + "T16:00:00Z") });
+  await fc.saveForecastVintage(forecast);
+  await fc.saveForecastVintage(forecast);
+  const { assessCompletedForecasts, forecastAccuracy } = await import("../lib/predictive/monitor.js");
+  assert.equal(await assessCompletedForecasts(), 1);
+  assert.equal(await assessCompletedForecasts(), 0);
+  const accuracy = await forecastAccuracy({ basis: "invoiced" });
+  assert.equal(accuracy.assessed, 1);
+  assert.equal(accuracy.recent[0].actual, 200);
+  assert.equal(accuracy.metrics[0].samples, 1);
+  assert.ok(namesForTools(ownerCtxForPredictive()).includes("simulate_financial_decision"));
+  assert.ok(!namesForTools({ ...ownerCtxForPredictive(), hidden: ["accounting"] }).includes("simulate_financial_decision"));
+  assert.ok(!namesForTools({ role: "employee", hidden: [] }).includes("get_revenue_forecast"));
+});
+
+function ownerCtxForPredictive() { return { role: "owner", hidden: [] }; }
+function namesForTools(ctx) { return toolsFor(ctx).map(({name}) => name); }
+
+await test("restock uses exact movements and does not treat backorders as available", async () => {
+  const { rankInventoryDemand } = await import("../lib/predictive/restock.js");
+  const item = { key: "screen", section: "SCREENS", device: "Test model", quantity: 1 };
+  const movements = Array.from({length: 84}, (_, i) => ({ inventory_item_key: item.key, day: fc.addDays(today, i-84), units: i % 5 ? 0 : 1 }));
+  const orders = Array.from({length: 5}, (_, i) => ({ inventoryItemKey: item.key, status:"arrived", orderedAt: fc.addDays(today, i-110), arrivedAt: fc.addDays(today, i-102), unitCost: 50 }));
+  orders.push({ inventoryItemKey: item.key, status: "backordered", quantity: 12 });
+  const result = rankInventoryDemand({ items: [item], movements, orders, settings: { inventoryBudget: 100 }, today, days: 21 });
+  const [suggestion] = result.recommendations;
+  assert.ok(suggestion.reorder > 0);
+  assert.equal(suggestion.onOrder, 0);
+  assert.equal(suggestion.backordered, 12);
+  assert.ok(suggestion.cost > 0);
+  assert.equal(suggestion.expectedReturn, null);
+});
+
+await test("repair probability uses matured status cohorts and separates profits from collection cash", async () => {
+  const old = fc.addDays(today, -125);
+  await db.query(`
+    INSERT INTO tickets (id, device, issues, status, repair_cost, parts_check, created_at, picked_up_at)
+    SELECT 'PI-R-' || n, 'Test Pixel', 'Screen', CASE WHEN n % 2 = 0 THEN 'Picked Up' ELSE 'Cancelled' END,
+      450, 'none', $1::date + n, CASE WHEN n % 2 = 0 THEN $1::date + n + 3 END
+    FROM generate_series(1,72) AS n`, [old]);
+  await db.query(`
+    INSERT INTO ticket_versions (ticket_id, version_number, snapshot, change_summary, change_type, created_at)
+    SELECT id, 1, '{"status":"Received","device":"Test Pixel","issues":"Screen","amountPaid":0}', 'Synthetic check-in', 'create', created_at
+    FROM tickets WHERE id LIKE 'PI-R-%'`);
+  await db.query(`INSERT INTO tickets (id, device, issues, status, repair_cost, parts_check, amount_paid, created_at)
+    VALUES ('PI-CURRENT', 'Test Pixel', 'Screen', 'Received', 450, 'none', 50, now() - INTERVAL '1 day')`);
+  const { repairCompletionPredictions } = await import("../lib/predictive/pipeline.js");
+  const data = await repairCompletionPredictions({ days: 14 });
+  const example = data.repairs.find(({ id }) => id === "PI-CURRENT");
+  assert.ok(example.sample >= 30);
+  assert.ok(example.completionProbability > 0.4 && example.completionProbability < 0.6);
+  assert.ok(example.weightedProfit > example.weightedCash, "cash excludes the recorded deposit");
+  assert.ok(data.evaluation.completion.brier > 0);
+});
+
+await test("the existing daily job can assess forecasts and deduplicate risk snapshots", async () => {
+  const { runPredictiveMaintenance } = await import("../lib/predictive/monitor.js");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => String(url).startsWith("https://docs.google.com/spreadsheets/")
+    ? new Response("SCREENS\nDevice,Quality,Quantity\nSynthetic SKU,OLED,2\n") : originalFetch(url, options);
+  try {
+    const first = await runPredictiveMaintenance();
+    assert.equal(first.failures, 0);
+    assert.ok(first.risks > 0);
+    const repeated = await runPredictiveMaintenance();
+    assert.equal(repeated.reused, true);
+    const result = await call(orinApi, { action: "briefing", ownerPin: "9876" }, ownerCredential);
+    assert.ok(result.payload.briefing.sections.some((section) => section.key === "predictive"));
+    const staff = await call(orinApi, { action: "briefing" }, staffCredential);
+    assert.ok(!staff.payload.briefing.sections.some((section) => section.key === "predictive"));
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 console.log(`\nforecast: ${passed} passed`);

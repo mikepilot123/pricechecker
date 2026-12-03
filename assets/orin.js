@@ -120,8 +120,27 @@
     const partial = text.match(/\n[ \t]*\**[ \t]*N(?:e(?:x(?:t)?)?)?$/i);
     return { body: partial ? text.slice(0, partial.index) : text, next: [] };
   }
-  function nextChipsHtml(next) {
-    return next.length ? `<div class="orin-next" aria-label="Suggested next steps">${next.map((q) => `<button type="button" class="orin-chip orin-chip-next" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : "";
+  const PI_ACTIONS = {
+    forecast: "View forecast breakdown", repairs: "View priority repairs", recovery: "Generate sales recovery plan",
+    restock: "Review Smart Restock", simulation: "Simulate parts purchase", cash: "Review cash flow",
+    accuracy: "Compare forecast vs actual", risks: "Review financial risks", followups: "Prepare customer follow-ups",
+  };
+  const PI_TOOLS = {
+    sales_forecast: ["forecast", "accuracy"], get_revenue_forecast: ["forecast", "accuracy"], get_profit_forecast: ["forecast", "recovery"],
+    get_repair_completion_predictions: ["repairs"], get_weighted_pipeline_profit: ["repairs", "recovery"],
+    get_inventory_demand_forecast: ["restock", "simulation"], get_smart_restock_recommendations: ["restock", "simulation"],
+    get_cash_flow_forecast: ["cash", "simulation"], get_safe_to_spend_balance: ["cash", "simulation"], simulate_financial_decision: ["simulation", "cash"],
+    get_sales_target_recovery_plan: ["recovery", "repairs", "followups"], get_business_risks: ["risks", "cash"],
+    get_revenue_recovery_opportunities: ["repairs", "followups"], get_forecast_accuracy: ["accuracy", "forecast"],
+  };
+  function nextChipsHtml(next, tools = []) {
+    const access = window.RPC_DEVICE_ACCESS;
+    const financeActions = status?.role === "owner" && ownerPin() && !access?.isHidden("accounting")
+      ? [...new Set([...tools].flatMap((tool) => PI_TOOLS[tool] || []))].filter((key) =>
+        !(key === "restock" && access?.isHidden("partsOrders")) && !(["recovery", "followups"].includes(key) && access?.isHidden("targets"))).slice(0, 3)
+      : [];
+    if (!next.length && !financeActions.length) return "";
+    return `<div class="orin-next" aria-label="Suggested next steps">${financeActions.map((key) => `<button type="button" class="orin-chip orin-chip-next" data-pi-open="${key}">${PI_ACTIONS[key]}</button>`).join("")}${next.map((q) => `<button type="button" class="orin-chip orin-chip-next" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>`;
   }
 
   function renderMarkdown(src) {
@@ -772,7 +791,7 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
       answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
       // Only the newest answer offers next steps.
       $("orinThread").querySelectorAll(".orin-next").forEach((el) => el.remove());
-      answerEl.insertAdjacentHTML("beforeend", nextChipsHtml(next));
+      answerEl.insertAdjacentHTML("beforeend", nextChipsHtml(next, toolsRun));
       answerEl.dataset.raw = answerText;
       for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
       if (undos.length) answerEl.insertAdjacentHTML("beforeend", undoRowHtml(undos));
@@ -894,6 +913,7 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
   }
 
   function onThreadClick(e) {
+    if (e.target.closest("[data-pi-open]")) { if (isDocked()) closeDock(); return; }
     const undo = e.target.closest("[data-undo]");
     if (undo) { onUndoClick(undo); return; }
     const chip = e.target.closest("[data-suggest]");
@@ -2064,11 +2084,12 @@ const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.typ
           const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(past)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, costUsd: m.costUsd })}`);
           el.dataset.raw = past;
           el.dataset.next = JSON.stringify(next);
+          el.dataset.tools = JSON.stringify(m.meta?.tools || []);
         }
       }
       // A reopened conversation offers the last answer's next steps again.
       const last = [...$("orinThread").querySelectorAll(".orin-msg-assistant")].pop();
-      if (last?.dataset.next) last.insertAdjacentHTML("beforeend", nextChipsHtml(JSON.parse(last.dataset.next)));
+      if (last?.dataset.next) last.insertAdjacentHTML("beforeend", nextChipsHtml(JSON.parse(last.dataset.next), JSON.parse(last.dataset.tools || "[]")));
       loadConversations();
       closeHistoryOnPhone();
     } catch (err) { window.RPC_TOAST?.("Couldn't open it: " + err.message); }
