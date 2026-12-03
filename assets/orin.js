@@ -79,6 +79,8 @@
   }
 
   let status = null;
+  let statusRequestId = 0;
+  let statusLoading = false;
   let intelligence;
   let conversationId = "";
   let busy = null; // AbortController while answering
@@ -220,6 +222,7 @@
             </div>
             <div class="orin-input-row">
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to add a reference, Ctrl+@ for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
+              <button type="button" class="ghost-btn orin-quick-replies" id="orinQuickReplies" aria-label="Saved shortcuts" title="Saved shortcuts (Ctrl+@)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg></button>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
@@ -239,7 +242,7 @@
     // Predictive autocomplete (assets/orin-predict.js): on this device, no AI calls.
     predict = window.RPC_PREDICT?.attach($("orinInput"), { blocked: () => !$("orinMentionMenu").hidden || !!statusPicker }) || null;
     $("orinInput").addEventListener("keydown", (e) => {
-      if (isQuickReplyKey(e)) { e.preventDefault(); openQuickPicker(); return; }
+      if (handleQuickReplyKey(e)) return;
       if (mentionKeydown(e)) return;
       if (predict?.keydown(e)) return;
       if (recallKeydown(e)) return;
@@ -267,10 +270,11 @@
     $("orinStatusQuery").addEventListener("blur", closeOnBlur);
     $("orinStatusQuery").addEventListener("input", filterPicker);
     $("orinStatusQuery").addEventListener("keydown", (e) => {
-      if (isQuickReplyKey(e)) { e.preventDefault(); return; }
+      if (handleQuickReplyKey(e)) return;
       if (mentionKeydown(e)) return;
       if (e.key === "Enter") e.preventDefault();
     });
+    $("orinQuickReplies").addEventListener("click", openQuickPicker);
     $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
     $("orinReplyPreview").addEventListener("click", (e) => { if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); } });
     $("orinMentionMenu").addEventListener("mousedown", (e) => { if (e.target.closest("[data-mention]")) e.preventDefault(); });
@@ -442,7 +446,7 @@
   // (stops Sorin if it's still answering, then edit and send again).
   function addUserMessage(text, { quote = "", mentions = null, id = "" } = {}) {
     const el = addMessage("user", `${quote ? replyQuoteHtml(quote) : ""}<p class="orin-user-text">${esc(text).replace(/\n/g, "<br>")}</p>
-      <div class="orin-user-foot"><button type="button" class="orin-user-edit" data-edit-msg title="Edit and send again" aria-label="Edit this message"><svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>Edit</button></div>`);
+      <div class="orin-user-foot"><button type="button" class="orin-user-edit" data-edit-msg title="Edit and send again" aria-label="Edit this message"><svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg></button></div>`);
     el.dataset.raw = text;
     if (quote) el.dataset.quote = quote;
     if (mentions?.length) el.dataset.mentions = JSON.stringify(mentions);
@@ -549,6 +553,12 @@
   // Ctrl+@ (Ctrl+Shift+2 on most keyboards). Not AltGr, which types "@" on some layouts.
   const isQuickReplyKey = (e) => e.ctrlKey && !e.metaKey && !e.isComposing && !e.getModifierState?.("AltGraph")
     && (e.key === "@" || (e.shiftKey && !e.altKey && e.code === "Digit2"));
+  function handleQuickReplyKey(e) {
+    if (e.defaultPrevented || !isQuickReplyKey(e)) return false;
+    e.preventDefault();
+    if (!e.repeat && pickerKind !== "quick") openQuickPicker();
+    return true;
+  }
   // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
   let askedHistory = [];
   let recallIndex = 0;
@@ -625,18 +635,24 @@
     $("orinStatusFilter").hidden = false;
     $("orinStatusQuery").setAttribute("aria-expanded", "true");
     $("orinStatusQuery").value = "";
+    if (!status && !statusLoading) refreshStatus();
     filterQuickReplies();
     $("orinStatusQuery").focus();
   }
   function filterQuickReplies() {
     const query = $("orinStatusQuery").value.trim();
+    mentionActive = 0;
+    if (!status) {
+      mentionResults = [];
+      renderMentionMenu(query, statusLoading ? "Loading saved shortcuts…" : "Couldn't load saved shortcuts. Reopen to try again.");
+      return;
+    }
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const all = quickReplies();
     // Name matches first, then ones that only match in the text.
     const hit = (r, field) => words.every((w) => r[field].toLowerCase().includes(w));
     mentionResults = [...all.filter((r) => hit(r, "name")), ...all.filter((r) => !hit(r, "name") && hit(r, "text"))]
       .map((r) => ({ type: "quickReply", name: r.name, text: r.text }));
-    mentionActive = 0;
     const none = status?.role === "owner" ? "No saved shortcuts yet — add them in Sorin settings → Shortcuts." : "No saved shortcuts yet — the owner can add them in Sorin settings → Shortcuts.";
     renderMentionMenu(query, all.length ? "" : none);
   }
@@ -2764,15 +2780,25 @@
   }
 
   async function refreshStatus() {
+    const requestId = ++statusRequestId;
+    statusLoading = true;
     try {
-      status = await post({ action: "status" });
+      const nextStatus = await post({ action: "status" });
+      if (requestId !== statusRequestId) return;
+      status = nextStatus;
     } catch (err) {
+      if (requestId !== statusRequestId) return;
       status = null;
       renderOwnerButton();
       $("orinBanner").hidden = false;
       $("orinBanner").className = "orin-banner is-blocking";
       $("orinBanner").innerHTML = `<p>${esc(err.message)}</p>`;
       return;
+    } finally {
+      if (requestId === statusRequestId) {
+        statusLoading = false;
+        if (pickerKind === "quick") filterQuickReplies();
+      }
     }
     renderOwnerButton();
     renderBanner();
@@ -3196,6 +3222,7 @@
   window.addEventListener("load", () => setTimeout(maybeShowBriefing, 2500));
 
   window.RPC_ORIN_API = {
+    isQuickReplyKey,
     openModelSwitch,
     showBriefing: () => showBriefing(),
     available: () => {

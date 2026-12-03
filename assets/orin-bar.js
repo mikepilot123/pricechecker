@@ -396,8 +396,8 @@
     if ((!e.ctrlKey && !e.metaKey) || e.isComposing || !available()) return;
     // Ctrl+@ (Ctrl+Shift+2): saved shortcuts. In the Sorin chat box assets/orin.js handles it;
     // anywhere else it opens the chat with the shortcut list. Not AltGr, which types "@" on some layouts.
-    if (e.ctrlKey && !e.metaKey && !e.getModifierState?.("AltGraph") && (e.key === "@" || (e.shiftKey && !e.altKey && e.code === "Digit2"))) {
-      if (e.repeat || e.target.closest?.("#orinInput, #orinStatusQuery") || API().voiceBusy() || document.querySelector(".modal-backdrop:not([hidden]), dialog[open]")) return;
+    if (API().isQuickReplyKey?.(e)) {
+      if (e.defaultPrevented || e.repeat || e.target.closest?.("#orinInput, #orinStatusQuery") || API().voiceBusy() || document.querySelector(".modal-backdrop:not([hidden]), dialog[open]")) return;
       e.preventDefault();
       closeBar();
       API().openChat({ pickQuick: true });

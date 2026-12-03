@@ -9379,11 +9379,15 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-msg p:last-child { margin-bottom: 0; }
 .orin-msg-user { align-self: flex-end; background: var(--orin); color: #fff; padding: 10px 14px; border-radius: 16px 16px 4px 16px; }
 .orin-user-text { margin: 0; }
-.orin-user-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
-.orin-user-edit { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: rgba(255, 255, 255, 0.82); font: inherit; font-size: 0.76rem; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
-.orin-user-edit:hover, .orin-user-edit:focus-visible { color: #fff; background: rgba(255, 255, 255, 0.16); }
-.orin-user-edit .icon { width: 13px; height: 13px; }
-.orin-msg-user.is-editing { align-self: stretch; background: var(--card); color: inherit; border: 1px solid var(--orin); }
+/* Edit sits under the bubble, outside its colour, and shows on hover (always on touch screens). */
+.orin-msg-user { position: relative; margin-bottom: 26px; }
+.orin-user-foot { position: absolute; top: 100%; right: 0; display: flex; padding-top: 2px; opacity: 0; transition: opacity 0.15s; }
+.orin-msg-user:hover .orin-user-foot, .orin-msg-user:focus-within .orin-user-foot { opacity: 1; }
+@media (hover: none) { .orin-user-foot { opacity: 1; } }
+.orin-user-edit { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; background: none; color: var(--text-dim); cursor: pointer; padding: 0; border-radius: 8px; }
+.orin-user-edit:hover, .orin-user-edit:focus-visible { color: var(--text); background: var(--bg-soft); }
+.orin-user-edit .icon { width: 16px; height: 16px; }
+.orin-msg-user.is-editing { align-self: stretch; margin-bottom: 0; background: var(--card); color: inherit; border: 1px solid var(--orin); }
 .orin-msg-user.is-editing > .orin-user-text, .orin-msg-user.is-editing > .orin-user-foot { display: none; }
 .orin-edit-box { display: grid; gap: 8px; }
 .orin-edit-box textarea { resize: none; min-height: 44px; }
@@ -9460,7 +9464,8 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-mention-opt[aria-selected="true"], .orin-mention-opt:hover { background: var(--orin-soft); }
 .orin-mention-empty { margin: 8px; color: var(--text-dim); font-size: 0.85rem; }
 .orin-input-row { display: flex; gap: 8px; align-items: flex-end; }
-.orin-input-row textarea { flex: 1; resize: none; min-height: 44px; max-height: 160px; line-height: 1.4; }
+.orin-input-row textarea { flex: 1; min-width: 0; resize: none; min-height: 44px; max-height: 160px; line-height: 1.4; }
+.orin-quick-replies { flex: none; width: 44px; min-height: 44px; padding: 0; justify-content: center; }
 .orin-send { width: 44px; min-height: 44px; padding: 0; justify-content: center; background: var(--orin); border-color: var(--orin); }
 .orin-send .icon { width: 20px; height: 20px; }
 .orin-send[hidden], .orin-stop[hidden] { display: none; }
@@ -9658,7 +9663,7 @@ body.orin-vm-open { overflow: hidden; }
   body.orin-page-open #view-orin .orin-brand p { display: none; }
   body.orin-page-open #view-orin .orin-brand h2 { font-size: 1.05rem; }
   body.orin-page-open #view-orin .orin-thread { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
-  body.orin-page-open #view-orin .orin-composer { position: static; }
+  body.orin-page-open #view-orin .orin-composer { position: relative; }
   body.orin-page-open #view-orin .orin-page-close { display: inline-flex; }
 }
 
