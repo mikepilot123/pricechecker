@@ -837,6 +837,82 @@ await test("endpoint: switching to owner mode carries on the staff conversation;
   assert.equal((await call(orinApi, { action: "conversation", id: other, ownerPin: "9876" }, ownerCredential)).status, 404);
 });
 
+await test("endpoint: editing a sent question replaces it and everything after, in the saved conversation", async () => {
+  script = [{ text: "First answer." }];
+  const first = await call(orinApi, { action: "ask", question: "how many repairs today?", ownerPin: "9876" }, ownerCredential);
+  const id = first.events.find((e) => e.type === "done").conversationId;
+  const firstMsg = first.events.find((e) => e.type === "meta")?.userMessageId;
+  assert.ok(firstMsg, "the question's id comes back so it can be edited");
+  script = [{ text: "Second answer." }];
+  const second = await call(orinApi, { action: "ask", question: "and yesterday?", conversationId: id, ownerPin: "9876" }, ownerCredential);
+  const secondMsg = second.events.find((e) => e.type === "meta").userMessageId;
+  const messages = async () => (await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages;
+  assert.equal((await messages()).length, 4);
+
+  // Edit the second question: its old answer goes, the new pair takes its place.
+  script = [{ text: "Edited answer." }];
+  const edited = await call(orinApi, { action: "ask", question: "and last week?", conversationId: id, editFrom: secondMsg, ownerPin: "9876" }, ownerCredential);
+  assert.ok(!edited.events.some((e) => e.type === "error"), JSON.stringify(edited.events));
+  assert.deepEqual((await messages()).map((m) => m.content), ["how many repairs today?", "First answer.", "and last week?", "Edited answer."]);
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /and yesterday\?|Second answer/, "the replaced turn isn't sent to the model");
+
+  // Editing the first question clears the rest of the chat.
+  script = [{ text: "Fresh start." }];
+  await call(orinApi, { action: "ask", question: "how many repairs this week?", conversationId: id, editFrom: firstMsg, ownerPin: "9876" }, ownerCredential);
+  assert.deepEqual((await messages()).map((m) => m.content), ["how many repairs this week?", "Fresh start."]);
+
+  // A message that's gone (or isn't a question of this conversation) can't be edited.
+  script = [{ text: "x" }];
+  const stale = await call(orinApi, { action: "ask", question: "again", conversationId: id, editFrom: secondMsg, ownerPin: "9876" }, ownerCredential);
+  assert.match(stale.events.find((e) => e.type === "error").message, /can't be edited/);
+  assert.equal((await messages()).length, 2, "nothing changed");
+
+  // An answer that finishes after its question was edited away isn't saved.
+  const store = await import("../lib/orin/store.js");
+  const ghost = await store.appendMessage(id, { role: "user", content: "ghost question" });
+  assert.ok(await store.messageExists(id, ghost));
+  assert.equal(await store.trimFromMessage(id, ghost), true);
+  assert.equal(await store.messageExists(id, ghost), false);
+});
+
+await test("reminders always have a date; Sorin sets an undated one for later today", async () => {
+  const { addReminder, updateReminder, listReminders } = await import("../lib/reminders.js");
+  const { laterToday } = await import("../lib/orin/when.js");
+  await assert.rejects(addReminder({ title: "No date" }), /due date is required/);
+  const r = await addReminder({ title: "Dated (test)", dueAt: new Date(Date.now() + 3600000).toISOString() });
+  await assert.rejects(updateReminder({ id: r.id, dueAt: null }), /due date is required/);
+  await assert.rejects(updateReminder({ id: r.id, dueAt: "" }), /due date is required/);
+  assert.equal((await call(intake, { action: "addReminder", title: "API no date" }, ownerCredential)).payload.ok, false);
+
+  // Later today: an hour on, on the quarter hour, the same shop day — never past midnight.
+  const at = (s) => new Date(s);
+  assert.equal(laterToday(at("2026-12-03T10:07:00-04:00")), "2026-12-03T11:15:00-04:00");
+  assert.equal(laterToday(at("2026-12-03T14:00:00-04:00")), "2026-12-03T15:00:00-04:00");
+  assert.equal(laterToday(at("2026-12-03T23:10:00-04:00")), "2026-12-03T23:59:00-04:00");
+  assert.equal(laterToday(at("2026-12-03T23:59:30-04:00")), "2026-12-04T00:00:00-04:00", "a minute on at the very end of the day");
+  assert.equal(laterToday(at("2026-12-04T02:30:00Z")), "2026-12-03T23:30:00-04:00", "shop time, not UTC");
+
+  // Sorin, asked with no date: saved for later today, after now.
+  script = [{ tools: [{ name: "create_reminder", input: { title: "Undated Sorin reminder (test)" } }] }, { text: "Done." }];
+  const before = Date.now();
+  const out = await call(orinApi, { action: "ask", question: "remind us to call the supplier", page: { quick: true } }, ownerCredential);
+  assert.ok(!out.events.some((e) => e.type === "error"), JSON.stringify(out.events));
+  const made = (await listReminders()).find((x) => x.title === "Undated Sorin reminder (test)");
+  assert.ok(made?.dueAt, "it has a date");
+  assert.ok(Date.parse(made.dueAt) > before, "after the request was sent");
+  const shopDay = (ms) => new Date(ms - 4 * 3600000).toISOString().slice(0, 10);
+  assert.ok(shopDay(Date.parse(made.dueAt)) === shopDay(before) || Date.parse(made.dueAt) - before <= 2 * 60000, "the same day");
+  // A date already past ("today 9am" in the afternoon) also moves to later today.
+  script = [{ tools: [{ name: "create_reminder", input: { title: "Past time (test)", dueAt: new Date(Date.now() - 3600000).toISOString() } }] }, { text: "Done." }];
+  await call(orinApi, { action: "ask", question: "remind us at 9 today", page: { quick: true } }, ownerCredential);
+  assert.ok(Date.parse((await listReminders()).find((x) => x.title === "Past time (test)").dueAt) > before);
+  // Sorin can't clear a reminder's date.
+  script = [{ tools: [{ name: "update_reminder", input: { id: made.id, dueAt: null } }] }, { text: "Done." }];
+  await call(orinApi, { action: "ask", question: "remove its date", page: { quick: true } }, ownerCredential);
+  assert.ok((await listReminders()).find((x) => x.id === made.id).dueAt, "still dated");
+  await db.exec("DELETE FROM reminders WHERE title LIKE '%(test)%'");
+});
+
 await test("quick commands: changes come back with an Undo that puts things right, once, on this device", async () => {
   const { addTicket, getTicketById, updateTicket } = await import("../lib/tickets.js");
   const { listReminders, addReminder } = await import("../lib/reminders.js");
@@ -875,7 +951,7 @@ await test("quick commands: changes come back with an Undo that puts things righ
   assert.equal((await getTicketById(ticket.id)).repairDueDate, "2031-02-03", "left alone");
 
   // An edited reminder is restored.
-  const reminder = await addReminder({ title: "Undo edit test" });
+  const reminder = await addReminder({ title: "Undo edit test", dueAt: new Date(Date.now() + 86400000).toISOString() });
   const [edit] = await quick([{ name: "update_reminder", input: { id: reminder.id, done: true, title: "Undo edit test (done)" } }]);
   assert.equal((await listReminders()).find((r) => r.id === reminder.id).done, true);
   assert.equal((await undo(edit)).payload.ok, true);

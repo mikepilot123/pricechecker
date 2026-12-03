@@ -438,6 +438,18 @@
     return el;
   }
 
+  // The person's own message: text, any quoted excerpt, and an Edit button
+  // (stops Sorin if it's still answering, then edit and send again).
+  function addUserMessage(text, { quote = "", mentions = null, id = "" } = {}) {
+    const el = addMessage("user", `${quote ? replyQuoteHtml(quote) : ""}<p class="orin-user-text">${esc(text).replace(/\n/g, "<br>")}</p>
+      <div class="orin-user-foot"><button type="button" class="orin-user-edit" data-edit-msg title="Edit and send again" aria-label="Edit this message"><svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>Edit</button></div>`);
+    el.dataset.raw = text;
+    if (quote) el.dataset.quote = quote;
+    if (mentions?.length) el.dataset.mentions = JSON.stringify(mentions);
+    if (id) el.dataset.msgId = id;
+    return el;
+  }
+
   function replyQuoteHtml(text) {
     return `<blockquote class="orin-reply-quote">${esc(text)}</blockquote>`;
   }
@@ -792,15 +804,17 @@
       think.checked = false;
       stopSpeaking();
     }
-    const mentioned = takeMentions();
-    const quote = replyQuote;
-    setReplyQuote("");
+    // An edit keeps the original message's quote and references; the composer's stay put.
+    const editing = opts.edit === true;
+    const mentioned = editing ? (opts.mentions?.length ? opts.mentions : undefined) : takeMentions();
+    const quote = editing ? opts.quote || "" : replyQuote;
+    if (!editing) setReplyQuote("");
     askedHistory.push(question);
     recallIndex = askedHistory.length;
     // The task log for autocomplete: saved on this device only (sensitive details removed).
     window.RPC_PREDICT?.log(question, { templateId: textArg == null ? predict?.takeTemplateId() || "" : "", source: spoken ? "voice" : "chat" });
     if (textArg == null) { input.value = ""; autosize(); }
-    addMessage("user", `${quote ? replyQuoteHtml(quote) : ""}<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
+    const userEl = addUserMessage(question, { quote, mentions: mentioned });
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
     const body = answerEl.querySelector(".orin-body");
     const working = answerEl.querySelector(".orin-working-text");
@@ -810,6 +824,8 @@
     const undos = [];
     const toolsRun = new Set();
     busy = new AbortController();
+    let finishAnswer;
+    answering = new Promise((resolve) => { finishAnswer = resolve; });
     $("orinSend").hidden = true;
     $("orinStop").hidden = false;
     let renderQueued = false;
@@ -823,7 +839,7 @@
       const res = await fetch(ORIN_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, page: spoken || mentioned || quote ? { ...(pageContext || {}), ...(spoken ? { voice: true } : {}), ...(mentioned ? { mentions: mentioned } : {}), ...(quote ? { replyQuote: quote } : {}) } : pageContext }),
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, editFrom: editing ? opts.editFrom || undefined : undefined, page: spoken || mentioned || quote ? { ...(pageContext || {}), ...(spoken ? { voice: true } : {}), ...(mentioned ? { mentions: mentioned } : {}), ...(quote ? { replyQuote: quote } : {}) } : pageContext }),
         signal: busy.signal,
       });
       const type = res.headers.get("content-type") || "";
@@ -845,7 +861,8 @@
           buffer = buffer.slice(cut + 2);
           if (!line.trim()) continue;
           const event = JSON.parse(line);
-          if (event.type === "meta") { meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
+          if (event.type === "meta") {
+            if (event.userMessageId) userEl.dataset.msgId = event.userMessageId; meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { toolsRun.add(event.name); working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
@@ -897,9 +914,61 @@
       sorinChanged([...toolsRun]);
       answerEl.classList.remove("is-streaming");
       busy = null;
+      answering = null;
+      finishAnswer();
       $("orinSend").hidden = false;
       $("orinStop").hidden = true;
     }
+  }
+
+  // ---- Editing a message already sent ---------------------------------------------
+  // Edit on one of the person's messages: stops Sorin if it's still answering,
+  // turns the bubble into a box, and Send replaces that message — and every
+  // message after it, here and in the saved conversation — with the new wording.
+  let answering = null; // settles when the answer in progress has finished or stopped
+  async function startEdit(msgEl) {
+    if (!msgEl || msgEl.classList.contains("is-editing")) return;
+    if (busy) {
+      busy.abort();
+      stopSpeaking();
+      await answering?.catch(() => {});
+    }
+    $("orinThread").querySelectorAll(".orin-msg-user.is-editing").forEach(cancelEdit);
+    msgEl.classList.add("is-editing");
+    const box = document.createElement("div");
+    box.className = "orin-edit-box";
+    box.innerHTML = `<textarea class="text-input" rows="2" maxlength="4000" aria-label="Edit your message"></textarea>
+      <div class="orin-edit-actions"><button type="button" class="ghost-btn" data-edit-cancel>Cancel</button><button type="button" class="primary-btn" data-edit-send>Send</button></div>`;
+    msgEl.appendChild(box);
+    const area = box.querySelector("textarea");
+    area.value = msgEl.dataset.raw || "";
+    const fit = () => { area.style.height = "auto"; area.style.height = Math.min(area.scrollHeight, 240) + "px"; };
+    area.addEventListener("input", fit);
+    area.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); cancelEdit(msgEl); $("orinInput")?.focus(); }
+      else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); resendEdit(msgEl); }
+    });
+    fit();
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+    msgEl.scrollIntoView({ block: "nearest" });
+  }
+  function cancelEdit(msgEl) {
+    msgEl.classList.remove("is-editing");
+    msgEl.querySelector(".orin-edit-box")?.remove();
+  }
+  async function resendEdit(msgEl) {
+    const text = msgEl.querySelector(".orin-edit-box textarea")?.value.trim() || "";
+    if (!text) { msgEl.querySelector(".orin-edit-box textarea")?.focus(); return; }
+    if (busy) { busy.abort(); await answering?.catch(() => {}); }
+    const editFrom = msgEl.dataset.msgId || "";
+    const quote = msgEl.dataset.quote || "";
+    let mentions;
+    try { mentions = msgEl.dataset.mentions ? JSON.parse(msgEl.dataset.mentions) : undefined; } catch (_) { mentions = undefined; }
+    // The edited message and everything after it go; the new one takes their place.
+    let el = msgEl;
+    while (el) { const next = el.nextElementSibling; el.remove(); el = next; }
+    send(text, { edit: true, editFrom, quote, mentions });
   }
 
   // ---- Keep the page in step with what Sorin changed ----------------------------
@@ -984,6 +1053,14 @@
 
   function onThreadClick(e) {
     if (e.target.closest("[data-pi-open]")) { if (isDocked()) closeDock(); return; }
+    const editBtn = e.target.closest("[data-edit-msg]");
+    if (editBtn) { startEdit(editBtn.closest(".orin-msg-user")); return; }
+    const editMsg = e.target.closest(".orin-msg-user.is-editing");
+    if (editMsg) {
+      if (e.target.closest("[data-edit-cancel]")) cancelEdit(editMsg);
+      else if (e.target.closest("[data-edit-send]")) resendEdit(editMsg);
+      return;
+    }
     const undo = e.target.closest("[data-undo]");
     if (undo) { onUndoClick(undo); return; }
     const chip = e.target.closest("[data-suggest]");
@@ -2148,7 +2225,7 @@
       recallIndex = askedHistory.length;
       $("orinThread").innerHTML = "";
       for (const m of messages) {
-        if (m.role === "user") addMessage("user", `${m.meta?.page?.replyQuote ? replyQuoteHtml(m.meta.page.replyQuote) : ""}<p>${esc(m.content).replace(/\n/g, "<br>")}</p>`);
+        if (m.role === "user") addUserMessage(m.content, { quote: m.meta?.page?.replyQuote || "", mentions: m.meta?.page?.mentions, id: m.meta?.live ? "" : m.id });
         else {
           const { body: past, next } = splitNext(m.content);
           const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(past)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, costUsd: m.costUsd })}`);

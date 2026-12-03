@@ -492,6 +492,7 @@ async function streamAnswer(req, res, body, ctx) {
     await askOrin({
       question: body.question, conversationId: body.conversationId || "", thinkHarder: body.thinkHarder === true,
       ctx, page, emit: send, signal: controller.signal,
+      editFrom: /^\d+$/.test(String(body.editFrom || "")) ? String(body.editFrom) : "",
     });
   } catch (err) {
     send({ type: "error", message: String(err?.message || err), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted, message: err.budget?.message } : undefined });

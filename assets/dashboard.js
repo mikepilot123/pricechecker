@@ -2220,7 +2220,7 @@
     const text = $("reminderDueDisplayText");
     if (!hidden || !text) return;
     const d = hidden.value ? new Date(hidden.value) : null;
-    if (!d || isNaN(d)) { text.textContent = "No due date"; return; }
+    if (!d || isNaN(d)) { text.textContent = "Pick a date"; return; }
     const pad = (n) => String(n).padStart(2, "0");
     let hours = d.getHours();
     const ampm = hours >= 12 ? "PM" : "AM";
@@ -2482,6 +2482,13 @@
     const msg = $("reminderMessage");
     if (!title) {
       if (msg) { msg.textContent = "Add a reminder title."; msg.hidden = false; }
+      return;
+    }
+    // Every reminder needs a date, or it never comes up.
+    const dueChosen = $("reminderDue")?.value || "";
+    if (!dueChosen || isNaN(new Date(dueChosen))) {
+      if (msg) { msg.textContent = "Pick when it's due — every reminder needs a date."; msg.hidden = false; }
+      $("reminderDueDisplay")?.focus();
       return;
     }
     const warn = $("reminderDuplicateWarning");

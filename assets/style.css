@@ -9378,6 +9378,16 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-msg p { margin: 0 0 8px; }
 .orin-msg p:last-child { margin-bottom: 0; }
 .orin-msg-user { align-self: flex-end; background: var(--orin); color: #fff; padding: 10px 14px; border-radius: 16px 16px 4px 16px; }
+.orin-user-text { margin: 0; }
+.orin-user-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
+.orin-user-edit { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: rgba(255, 255, 255, 0.82); font: inherit; font-size: 0.76rem; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+.orin-user-edit:hover, .orin-user-edit:focus-visible { color: #fff; background: rgba(255, 255, 255, 0.16); }
+.orin-user-edit .icon { width: 13px; height: 13px; }
+.orin-msg-user.is-editing { align-self: stretch; background: var(--card); color: inherit; border: 1px solid var(--orin); }
+.orin-msg-user.is-editing > .orin-user-text, .orin-msg-user.is-editing > .orin-user-foot { display: none; }
+.orin-edit-box { display: grid; gap: 8px; }
+.orin-edit-box textarea { resize: none; min-height: 44px; }
+.orin-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .orin-msg-assistant { align-self: flex-start; }
 .orin-body ul, .orin-body ol { margin: 4px 0 8px; padding-left: 20px; }
 .orin-body li { margin: 2px 0; }
@@ -10197,7 +10207,7 @@ body:has(#view-account:not([hidden]) [data-account-panel-section="forecast"]:not
 .orin-undo .icon { width: 14px; height: 14px; }
 .orin-undo.is-error { color: var(--danger, #b3261e); }
 
-@media print { .orin-bar-backdrop { display: none !important; } }
+@media print { .orin-bar-backdrop, .orin-rewrite, .orin-rewrite-undo { display: none !important; } }
 
 /* Hold-to-dictate indicator (assets/orin-bar.js) */
 .orin-hold-pill { position: fixed; z-index: 6100; left: 50%; bottom: calc(var(--bottom-nav-space, 0px) + 28px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 10px; max-width: min(560px, calc(100vw - 24px)); padding: 10px 16px; border-radius: 999px; background: #1f2937; color: #fff; font-size: 0.92rem; box-shadow: 0 12px 34px rgba(15, 23, 42, 0.35); pointer-events: none; }
