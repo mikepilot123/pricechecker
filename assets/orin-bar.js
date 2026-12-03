@@ -141,6 +141,7 @@
     const repairs = bar.records.repairs.map((r) => repairItem(r, "Repair"));
     const chat = { kind: "chat", icon: "i-chat", title: "Ask Sorin about this in the chat", sub: "Opens a new chat with what you're looking at" };
     if (/^(today'?s )?brief/i.test(q)) items.push({ kind: "briefing", icon: "i-clipboard", title: "Today's briefing", sub: "What needs attention today" });
+    if (/^(auto|templ|task log|sugg)/i.test(q) && window.RPC_PREDICT) items.push({ kind: "predict", icon: "i-wand", title: "Autocomplete & task log", sub: "Templates, pins, business tags, pause logging" });
     if (threadLive()) {
       const reply = { kind: "run", icon: "i-orin", title: `Reply: “${q}”`, sub: "Continues this conversation with Sorin" };
       return [reply, ...items, ...pages, ...customers, ...repairs];
@@ -240,6 +241,7 @@
     const q = bar.query.trim();
     if (item.kind === "fill") { fillInput(item.text); return; }
     if (item.kind === "briefing") { closeBar(); API().showBriefing?.(); return; }
+    if (item.kind === "predict") { closeBar(); window.RPC_PREDICT?.openManager(); return; }
     if (item.kind === "run") { if (q) runQuick(q); return; }
     const repairId = bar.useRepair ? currentRepairId() : "";
     const view = currentView();
@@ -312,6 +314,7 @@
     input.value = "";
     $("orinBarList").innerHTML = "";
     if (!threadLive()) bar.thread = { conversationId: "", turns: [], at: Date.now() };
+    window.RPC_PREDICT?.log(question, { source: "bar" });
     const turn = { q: question, a: "", pending: true, undos: [], drafts: 0 };
     bar.thread.turns.push(turn);
     renderThread(true);
