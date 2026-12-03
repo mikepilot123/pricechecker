@@ -9404,10 +9404,21 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-think { justify-self: end; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--orin-ink); font-size: 0.85rem; cursor: pointer; }
 .orin-think[hidden] { display: none; }
 .orin-composer-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.orin-status-ref { gap: 6px; min-height: 36px; padding: 4px 8px; font-size: 0.82rem; }
-.orin-status-ref .icon { width: 15px; height: 15px; }
-.orin-status-ref[aria-expanded="true"] { background: var(--orin-soft); color: var(--orin-ink); }
-@media (hover: none) { .orin-status-ref kbd { display: none; } }
+.orin-model-switch { min-height: 36px; padding: 4px 9px; font-size: 0.82rem; }
+.orin-composer-tools > [hidden], .orin-composer-tools:not(:has(> :not([hidden]))) { display: none; }
+.orin-composer-tools .orin-think { margin-left: auto; }
+.orin-model-dialog { width: min(420px, calc(100% - 24px)); padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--text); }
+.orin-model-dialog::backdrop { background: rgba(15, 23, 42, 0.48); }
+.orin-model-dialog form, .orin-model-dialog label, .orin-model-tiers:not([hidden]) { display: grid; gap: 8px; }
+.orin-model-dialog h3 { margin: 0; }
+.orin-model-dialog select { min-width: 0; width: 100%; }
+.orin-reply-menu { position: fixed; z-index: 6000; display: grid; min-width: 112px; padding: 4px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); box-shadow: var(--shadow); }
+.orin-reply-menu button { border: 0; border-radius: 5px; background: transparent; color: var(--text); padding: 8px 12px; font: inherit; text-align: left; cursor: pointer; }
+.orin-reply-menu button:hover, .orin-reply-menu button:focus-visible { background: var(--orin-soft); color: var(--orin-ink); }
+.orin-reply-preview:not([hidden]) { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; background: var(--bg-soft); border-radius: 10px; padding: 8px 10px; font-size: 0.85rem; }
+.orin-reply-preview > div { min-width: 0; }
+.orin-reply-preview button { flex: none; }
+.orin-reply-quote { max-height: 5em; overflow: auto; margin: 4px 0; padding-left: 8px; border-left: 2px solid currentColor; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9em; }
 .orin-think input { appearance: none; box-sizing: border-box; display: flex; align-items: center; width: 34px; height: 20px; margin: 0; padding: 2px; border: 1px solid var(--text-dim); border-radius: 999px; background: var(--bg-soft); color: var(--text-dim); cursor: inherit; }
 .orin-think input::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
 .orin-think input:checked { justify-content: end; border-color: var(--orin); background: var(--orin); color: #fff; }

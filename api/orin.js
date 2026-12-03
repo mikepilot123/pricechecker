@@ -402,6 +402,7 @@ async function streamAnswer(req, res, body, ctx) {
         customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,
         customerChannel: String(body.page.customerChannel || "").slice(0, 40) || undefined,
         mentions: cleanMentions(body.page.mentions),
+        replyQuote: typeof body.page.replyQuote === "string" ? body.page.replyQuote.trim().slice(0, 2000) || undefined : undefined,
         quick: body.page.quick === true || undefined,
       }
     : null;

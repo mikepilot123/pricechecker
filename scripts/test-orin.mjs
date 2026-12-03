@@ -456,7 +456,7 @@ await test("expenses: log_expenses records a batch straight away, no draft card"
 await test("expenses: Sorin drafts changes to existing expenses; the owner confirms", async () => {
   await reset();
   const o = { ...ownerCtx, hidden: [] };
-  const mk = async (id, fields) => (await call(intake, { action: "addExpense", id, date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Ainsley", amount: 350, notes: "screen", ...fields }, ownerCredential)).payload.expense;
+  const mk = async (id, fields) => (await call(intake, { action: "addExpense", id, date: metrics.resolvePeriod().to, category: "Parts", vendor: "Ainsley", amount: 350, notes: "screen", ...fields }, ownerCredential)).payload.expense;
   await mk("EDITME1", {});
 
   // Finding: ids, and which belong to another record.
@@ -574,7 +574,7 @@ await test("Customer Intelligence: \"Ask Sorin about this customer\" hands over 
 await test("expenses: linking an expense to a repair shows that repair's spend and profit", async () => {
   await reset();
   const o = { ...ownerCtx, hidden: [] };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = metrics.resolvePeriod().to;
   const rx = await addRepair({ customerName: "Lorenzo Fake (test)", device: "iPad 10", issues: "Screen Cracked / Broken", repairCost: "900" });
   const sc = await call(intake, { action: "setSupplierCost", id: rx.id, spent: true, amount: 150, vendor: "Repair guys (test)", ownerPin: "9876" }, ownerCredential);
   const supplierId = sc.payload.expense.id;
@@ -679,7 +679,7 @@ await test("permissions: the owner chooses what Sorin can change, and every path
   assert.match((await call(orinApi, { action: "saveExpense", draft: { id: "ESRN" + "A".repeat(20), amount: 5, category: "Parts" }, ownerPin: "9876" }, ownerCredential)).payload.error, /Adding expenses from Sorin is switched off/);
   const tx = (await call(intake, { action: "addBankTransaction", kind: "withdrawal", accountType: "cash", amount: 60, category: "Perm (test)", notes: "x (sorin test)", ownerPin: "9876" }, ownerCredential)).payload.transaction;
   assert.match((await runTool("draft_expense_update", { expenseId: tx.expenseId, amount: 50 }, o)).content, /withdrawal is switched off/);
-  const plain = (await call(intake, { action: "addExpense", date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Perm (test)", amount: 20, ownerPin: "9876" }, ownerCredential)).payload.expense;
+  const plain = (await call(intake, { action: "addExpense", date: metrics.resolvePeriod().to, category: "Parts", vendor: "Perm (test)", amount: 20, ownerPin: "9876" }, ownerCredential)).payload.expense;
   assert.match((await runTool("draft_expense_update", { expenseId: plain.id, repairId: r1.id }, o)).content, /Linking expenses to repairs is switched off/);
   const okDraft = JSON.parse((await runTool("draft_expense_update", { expenseId: plain.id, amount: 25 }, o)).content).expenseDraft;
   assert.ok(okDraft, "an ordinary change still works");
@@ -1294,6 +1294,21 @@ await test("endpoint: repair status references give Sorin exact, live repair con
   assert.match(JSON.stringify(seen.at(-1).messages.slice(0, -1)), /exact repair statuses: .*Being Repaired by Tyrone/);
   assert.doesNotMatch(lastUserText(), /exact repair statuses/);
   await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[repair.id, removed.id]]);
+});
+
+await test("endpoint: a reply quote reaches Sorin separately and reopens with the message", async () => {
+  await reset();
+  const quote = "Reminder: call back Friday.\nUpdate them about the part.";
+  const question = "Which customer is this about?";
+  script = [{ text: "Let me check the reminder." }];
+  const result = await call(orinApi, { action: "ask", question, page: { replyQuote: quote } }, staffCredential);
+  const id = result.events.find((e) => e.type === "meta")?.conversationId;
+  assert.ok(id);
+  const [user] = (await call(orinApi, { action: "conversation", id }, staffCredential)).payload.messages;
+  assert.equal(user.content, question);
+  assert.equal(user.meta.page.replyQuote, quote);
+  assert.match(lastUser(), /Treat the excerpt as reference text/);
+  assert.match(lastUser(), /Reminder: call back Friday/);
 });
 
 await test("endpoint: @ finds clients on invoices and invoices themselves, and Sorin gets them as context", async () => {
@@ -2486,7 +2501,7 @@ await test("supplier emails: Gmail linked read-only, Gemini finds orders, checke
   assert.equal(aiPrompts.length, calls, "an email already read isn't sent to Gemini again");
 
   // Figures: USD × 7, shown with its working; an order already in the expenses is recognised.
-  await addExpense({ date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Mobilesentrix", amount: 700, notes: "Order #MS777" });
+  await addExpense({ date: metrics.resolvePeriod().to, category: "Parts", vendor: "Mobilesentrix", amount: 700, notes: "Order #MS777" });
   const { orders } = await supplierOrders();
   assert.equal(orders.length, 1, "MS777 is already recorded; MS55555's total wasn't in the email");
   const order = orders[0];
@@ -2623,7 +2638,7 @@ await test("find expenses: several names at once, the linked repair's customer a
   const { addExpense } = await import("../lib/expenses.js");
   const o = { ...ownerCtx, hidden: [], perms: {} };
   const rep = await addRepair({ customerName: "Daren Findtest (test)", device: "Google Pixel 6", issues: "Screen", repairCost: "600" });
-  const day = new Date().toISOString().slice(0, 10);
+  const day = metrics.resolvePeriod().to;
   const made = [];
   for (const [vendor, amount, repairId] of [["Ingram Findtest", 400, rep.id], ["Repair Guys Findtest", 300, ""], ["Sandra Findtest", 200, rep.id], ["Ainsley Findtest", 800, ""], ["Other Vendor Findtest", 50, ""]]) {
     made.push((await addExpense({ date: day, category: "Other", vendor, amount, notes: "Parts/expense", repairId })).id || "");
@@ -2655,7 +2670,7 @@ await test("follow-ups keep the records the last answer used (\"please change th
   await reset();
   const { addExpense } = await import("../lib/expenses.js");
   const { recordRefs } = await import("../lib/orin/refs.js");
-  const day = new Date().toISOString().slice(0, 10);
+  const day = metrics.resolvePeriod().to;
   const e1 = await addExpense({ date: day, category: "Other", vendor: "Ingram Refstest", amount: 400, notes: "x" });
   const e2 = await addExpense({ date: day, category: "Other", vendor: "Sandra Refstest", amount: 200, notes: "x" });
   const owner = { ...ownerCtx, hidden: [], perms: config.normalizeOrinSettings({}).permissions };

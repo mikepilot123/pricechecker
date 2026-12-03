@@ -604,7 +604,7 @@
   function onShortcut(e) {
     if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.defaultPrevented || e.isComposing || e.repeat || e.target.isContentEditable || e.target.closest?.("input, textarea, select") || !available()
-        || API().voiceBusy() || document.querySelector(".modal-backdrop:not([hidden])")) return;
+        || API().voiceBusy() || document.querySelector(".modal-backdrop:not([hidden]), dialog[open]")) return;
       e.preventDefault();
       closeBar();
       API().openChat({ pickStatus: true });

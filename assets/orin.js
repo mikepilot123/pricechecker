@@ -82,6 +82,7 @@
   let conversationId = "";
   let busy = null; // AbortController while answering
   let pageContext = null;
+  let replyQuote = "";
 
   async function post(payload) {
     const res = await fetch(ORIN_URL, {
@@ -188,6 +189,7 @@
           <div class="orin-thread" id="orinThread" aria-live="polite"></div>
           <form class="orin-composer" id="orinForm" autocomplete="off">
             <div class="orin-context" id="orinContext" hidden></div>
+            <div class="orin-reply-preview" id="orinReplyPreview" hidden></div>
             <div class="orin-mentions" id="orinMentions" hidden></div>
             <div class="orin-mention-menu" id="orinMentionMenu" hidden>
               <div class="orin-status-filter" id="orinStatusFilter" hidden>
@@ -203,7 +205,7 @@
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <div class="orin-composer-tools">
-              <button type="button" class="ghost-btn orin-status-ref" id="orinStatusRef" aria-controls="orinMentionMenu" aria-expanded="false" aria-keyshortcuts="/"><svg class="icon" aria-hidden="true"><use href="#i-filter"></use></svg>Repair status <kbd class="orin-kbd" aria-hidden="true">/</kbd></button>
+              <button type="button" class="ghost-btn orin-model-switch" id="orinModelSwitch" aria-haspopup="dialog" hidden>Switch model</button>
               <label class="orin-think" id="orinThinkControl" hidden>
                 <input type="checkbox" role="switch" id="orinThinkHarder" />
                 Think harder
@@ -234,7 +236,7 @@
       openStatusPicker();
     });
     const closeOnBlur = () => setTimeout(() => {
-      if (document.activeElement !== mentionInput() && document.activeElement !== $("orinStatusRef")) closeMentionMenu();
+      if (document.activeElement !== mentionInput()) closeMentionMenu();
     }, 150);
     $("orinInput").addEventListener("blur", closeOnBlur);
     $("orinStatusQuery").addEventListener("blur", closeOnBlur);
@@ -243,10 +245,8 @@
       if (mentionKeydown(e)) return;
       if (e.key === "Enter") e.preventDefault();
     });
-    $("orinStatusRef").addEventListener("click", () => {
-      if (statusPicker) { closeMentionMenu(); $("orinInput").focus(); }
-      else openStatusPicker();
-    });
+    $("orinModelSwitch").addEventListener("click", openModelSwitch);
+    $("orinReplyPreview").addEventListener("click", (e) => { if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); } });
     $("orinMentionMenu").addEventListener("mousedown", (e) => { if (e.target.closest("[data-mention]")) e.preventDefault(); });
     $("orinMentionMenu").addEventListener("click", (e) => { const opt = e.target.closest("[data-mention]"); if (opt) pickMention(Number(opt.dataset.mention)); });
     $("orinMentions").addEventListener("click", (e) => { const b = e.target.closest("[data-unmention]"); if (b) { mentions.splice(Number(b.dataset.unmention), 1); renderMentions(); $("orinInput").focus(); } });
@@ -268,6 +268,8 @@
     $("orinSearch").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadConversations, 250); });
     $("orinConversations").addEventListener("click", onConversationClick);
     $("orinThread").addEventListener("click", onThreadClick);
+    $("orinThread").addEventListener("contextmenu", openReplyMenu);
+    $("orinThread").addEventListener("scroll", closeReplyMenu, { passive: true });
   }
 
   function autosize() {
@@ -284,6 +286,8 @@
     const control = $("orinThinkControl");
     const toggle = $("orinThinkHarder");
     control.hidden = status?.role !== "owner" || !ownerPin();
+    $("orinModelSwitch").hidden = control.hidden;
+    if (control.hidden) $("orinModelDialog")?.close();
     toggle.disabled = control.hidden || !status?.advancedAvailable;
     if (toggle.disabled) toggle.checked = false;
     control.title = !control.hidden && toggle.disabled ? "Think harder is paused at the current AI budget." : "Use deeper reasoning for the next chat message.";
@@ -315,6 +319,8 @@
   }
 
   function renderEmpty() {
+    setReplyQuote("");
+    closeReplyMenu();
     const role = status?.role === "owner" ? "owner" : "employee";
     // Opened "Ask Sorin about this customer": skip the generic chips for ones
     // about this specific conversation — no need to re-type who it's about.
@@ -402,6 +408,57 @@
     return el;
   }
 
+  function replyQuoteHtml(text) {
+    return `<blockquote class="orin-reply-quote">${esc(text)}</blockquote>`;
+  }
+
+  function setReplyQuote(text) {
+    replyQuote = text;
+    const preview = $("orinReplyPreview");
+    preview.hidden = !text;
+    preview.innerHTML = text ? `<div><strong>Replying to Sorin</strong>${replyQuoteHtml(text)}</div><button type="button" class="modal-close" data-orin-clear-reply aria-label="Remove reply selection">×</button>` : "";
+  }
+
+  function closeReplyMenu() { $("orinReplyMenu")?.remove(); }
+
+  function openReplyMenu(e) {
+    closeReplyMenu();
+    const answer = e.target.closest(".orin-msg-assistant .orin-body");
+    const selection = window.getSelection();
+    const text = selection?.toString().trim();
+    if (!answer || !text || !answer.contains(selection.anchorNode) || !answer.contains(selection.focusNode)) return;
+    e.preventDefault();
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    const menu = document.createElement("div");
+    menu.id = "orinReplyMenu";
+    menu.className = "orin-reply-menu";
+    menu.setAttribute("role", "group");
+    menu.setAttribute("aria-label", "Selected Sorin text");
+    menu.innerHTML = `<button type="button">Copy</button><button type="button">Reply</button>`;
+    document.body.appendChild(menu);
+    menu.style.left = Math.max(8, Math.min(e.clientX || rect.left, innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.top = Math.max(8, Math.min(e.clientY || rect.bottom, innerHeight - menu.offsetHeight - 8)) + "px";
+    const [copy, reply] = menu.querySelectorAll("button");
+    copy.onclick = async () => {
+      closeReplyMenu();
+      try { await navigator.clipboard.writeText(text); window.RPC_TOAST?.("Copied."); }
+      catch (_) { window.RPC_TOAST?.("Couldn't copy the selection."); }
+    };
+    reply.onclick = () => {
+      closeReplyMenu();
+      setReplyQuote(text.length > 2000 ? text.slice(0, 1999) + "…" : text);
+      selection.removeAllRanges();
+      $("orinInput").focus();
+    };
+    menu.onkeydown = (event) => {
+      if (event.key === "Escape") { event.preventDefault(); closeReplyMenu(); $("orinInput").focus(); }
+      else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); (document.activeElement === copy ? reply : copy).focus(); }
+    };
+    menu.onfocusout = (event) => { if (!menu.contains(event.relatedTarget)) closeReplyMenu(); };
+    copy.focus({ preventScroll: true });
+  }
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#orinReplyMenu")) closeReplyMenu(); });
+
   function footerHtml({ model, tier, reason, costUsd }) {
     const name = modelName(model);
     const cost = status?.role !== "owner" || !Number.isFinite(costUsd) ? ""
@@ -470,14 +527,12 @@
     menu.hidden = true;
     $("orinMentionList").innerHTML = "";
     $("orinStatusFilter").hidden = true;
-    $("orinStatusRef").setAttribute("aria-expanded", "false");
     $("orinStatusQuery").setAttribute("aria-expanded", "false");
   }
   async function openStatusPicker() {
     closeMentionMenu();
     statusPicker = true;
     $("orinStatusFilter").hidden = false;
-    $("orinStatusRef").setAttribute("aria-expanded", "true");
     $("orinStatusQuery").setAttribute("aria-expanded", "true");
     $("orinStatusQuery").value = "";
     if (repairStatuses) filterRepairStatuses();
@@ -642,10 +697,12 @@
       stopSpeaking();
     }
     const mentioned = takeMentions();
+    const quote = replyQuote;
+    setReplyQuote("");
     askedHistory.push(question);
     recallIndex = askedHistory.length;
     if (textArg == null) { input.value = ""; autosize(); }
-    addMessage("user", `<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
+    addMessage("user", `${quote ? replyQuoteHtml(quote) : ""}<p>${esc(question).replace(/\n/g, "<br>")}</p>`);
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
     const body = answerEl.querySelector(".orin-body");
     const working = answerEl.querySelector(".orin-working-text");
@@ -668,7 +725,7 @@
       const res = await fetch(ORIN_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, page: spoken || mentioned ? { ...(pageContext || {}), ...(spoken ? { voice: true } : {}), ...(mentioned ? { mentions: mentioned } : {}) } : pageContext }),
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, page: spoken || mentioned || quote ? { ...(pageContext || {}), ...(spoken ? { voice: true } : {}), ...(mentioned ? { mentions: mentioned } : {}), ...(quote ? { replyQuote: quote } : {}) } : pageContext }),
         signal: busy.signal,
       });
       const type = res.headers.get("content-type") || "";
@@ -1985,12 +2042,14 @@
     if (!id || busy) return;
     try {
       const { messages } = await post({ action: "conversation", id });
+      setReplyQuote("");
+      closeReplyMenu();
       conversationId = id;
       askedHistory = messages.filter((m) => m.role === "user").map((m) => m.content);
       recallIndex = askedHistory.length;
       $("orinThread").innerHTML = "";
       for (const m of messages) {
-        if (m.role === "user") addMessage("user", `<p>${esc(m.content).replace(/\n/g, "<br>")}</p>`);
+        if (m.role === "user") addMessage("user", `${m.meta?.page?.replyQuote ? replyQuoteHtml(m.meta.page.replyQuote) : ""}<p>${esc(m.content).replace(/\n/g, "<br>")}</p>`);
         else {
           const { body: past, next } = splitNext(m.content);
           const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(past)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, costUsd: m.costUsd })}`);
@@ -2007,9 +2066,66 @@
   }
 
   // ---- Owner mode & settings -------------------------------------------------------
+  async function openModelSwitch() {
+    const trigger = $("orinModelSwitch");
+    if (trigger.hidden || trigger.disabled) return;
+    trigger.disabled = true;
+    try {
+      const { settings, openaiChoices } = await post({ action: "getSettings" });
+      if (status?.role !== "owner" || !ownerPin()) return;
+      const dialog = document.createElement("dialog");
+      dialog.id = "orinModelDialog";
+      dialog.className = "orin-model-dialog";
+      dialog.setAttribute("aria-labelledby", "orinModelDialogTitle");
+      const models = (tier) => openaiChoices.map((m) => `<option value="${esc(m.id)}" ${settings.openaiModels[tier] === m.id ? "selected" : ""}>${esc(m.label)} · US$${m.input.toFixed(2)} in / US$${m.output.toFixed(2)} out per million tokens</option>`).join("");
+      dialog.innerHTML = `<form>
+        <h3 id="orinModelDialogTitle">Switch model</h3>
+        <p class="orin-fine">Changes apply to Sorin for the whole shop.</p>
+        <label>AI service<select name="provider" class="text-input" autofocus>
+          ${[["gemini", "Google Gemini (free tier)"], ["anthropic", "Anthropic Claude (paid)"], ["openai", "OpenAI GPT (paid)"]].map(([id, label]) => `<option value="${id}" ${settings.provider === id ? "selected" : ""}>${label}</option>`).join("")}
+        </select></label>
+        <div class="orin-model-tiers" data-model-tiers>
+          <label>Fast model<select name="fast" class="text-input">${models("fast")}</select></label>
+          <label>Advanced model<select name="advanced" class="text-input">${models("advanced")}</select></label>
+        </div>
+        <p class="orin-error" role="alert" hidden></p>
+        <div class="form-actions"><button type="button" class="ghost-btn" data-model-cancel>Cancel</button><button type="submit" class="primary-btn">Save</button></div>
+      </form>`;
+      const form = dialog.querySelector("form");
+      const { provider, fast, advanced } = form.elements;
+      const showTiers = () => { form.querySelector("[data-model-tiers]").hidden = provider.value !== "openai"; };
+      provider.onchange = showTiers;
+      showTiers();
+      const cancel = dialog.querySelector("[data-model-cancel]");
+      cancel.onclick = () => dialog.close();
+      dialog.addEventListener("cancel", (event) => { if (cancel.disabled) event.preventDefault(); });
+      dialog.addEventListener("close", () => { dialog.remove(); if (!trigger.hidden) trigger.focus(); });
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('[type="submit"]');
+        if (button.disabled) return;
+        cancel.disabled = button.disabled = true;
+        const error = form.querySelector('[role="alert"]');
+        error.hidden = true;
+        try {
+          await post({ action: "saveSettings", settings: { provider: provider.value, ...(provider.value === "openai" ? { openaiModels: { fast: fast.value, advanced: advanced.value } } : {}) } });
+          dialog.close();
+          await refreshStatus();
+          window.RPC_TOAST?.("Sorin model settings updated.");
+        } catch (err) { error.textContent = err.message; error.hidden = false; }
+        finally { cancel.disabled = button.disabled = false; }
+      };
+      document.body.appendChild(dialog);
+      dialog.showModal();
+    } catch (err) { window.RPC_TOAST?.(err.message); }
+    finally { trigger.disabled = false; }
+  }
+
   async function toggleOwner() {
     if (status?.role === "owner") {
       setOwnerPin("");
+      setReplyQuote("");
+      closeReplyMenu();
       renderThinkControl();
       window.dispatchEvent(new Event("rpc-owner-mode-change"));
       await refreshStatus();
@@ -2450,6 +2566,7 @@
   // needs its own way back to the page it was opened from.
   let returnView = "";
   window.addEventListener("rpc-view-change", (e) => {
+    closeReplyMenu();
     document.body.classList.toggle("orin-page-open", e.detail === "orin");
   });
   window.addEventListener("rpc-enter-orin", (e) => {
@@ -2530,6 +2647,7 @@
     stopDictation(true);
     const dock = $("orinDock");
     if (!dock || dock.hidden) return;
+    closeReplyMenu();
     closeMentionMenu();
     const page = dock.querySelector(".orin-page");
     if (page) $("view-orin")?.appendChild(page);
