@@ -7,8 +7,7 @@
 //   Ctrl/Cmd+Shift+N      new chat (browsers keep this one for a private window, so
 //   Ctrl/Cmd+Alt+N        …this works everywhere too)
 //   /                     attach a repair status (outside text fields or in Sorin's composer)
-//   Option+@ (⌥⇧2;        saved shortcuts (Sorin settings → Shortcuts), like WhatsApp quick replies
-//     Alt+Shift+2)
+//   Shift+2               saved shortcuts (outside text fields or in Sorin’s composer)
 //   Esc                   closes the bar
 (() => {
   "use strict";
@@ -394,10 +393,10 @@
       API().openChat({ pickStatus: true });
       return;
     }
-    // Option+@ (Option+Shift+2): saved shortcuts. In the Sorin chat box assets/orin.js handles it;
+    // Shift+2: saved shortcuts. In the Sorin chat box assets/orin.js handles it;
     // anywhere else it opens the chat with the shortcut list.
     if (available() && API().isQuickReplyKey?.(e)) {
-      if (e.defaultPrevented || e.repeat || e.target.closest?.("#orinInput, #orinStatusQuery") || API().voiceBusy() || document.querySelector(".modal-backdrop:not([hidden]), dialog[open]")) return;
+      if (e.defaultPrevented || e.repeat || e.target.isContentEditable || e.target.closest?.("input, textarea, select") || API().voiceBusy() || document.querySelector(".modal-backdrop:not([hidden]), dialog[open]")) return;
       e.preventDefault();
       closeBar();
       API().openChat({ pickQuick: true });

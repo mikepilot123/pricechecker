@@ -11,8 +11,7 @@
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
   const LS_SPEAK = "rpc_orin_speak";
   const $ = (id) => document.getElementById(id);
-  const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
-  const QUICK_KEY = IS_MAC ? "⌥@" : "Alt+@"; // saved shortcuts (Option+Shift+2 / Alt+Shift+2)
+  const QUICK_KEY = "Shift+2";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch (_) { return null; } },
@@ -224,7 +223,8 @@
               <div id="orinMentionList" role="listbox" aria-label="Sorin references"></div>
             </div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to add a reference, ${QUICK_KEY} for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — ${QUICK_KEY} for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
+              <button type="button" class="ghost-btn" id="orinAddReference" aria-label="Add a reference" title="Add a reference">@</button>
               <button type="button" class="ghost-btn orin-quick-replies" id="orinQuickReplies" aria-label="Saved shortcuts" title="Saved shortcuts (${QUICK_KEY})"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg></button>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
@@ -281,6 +281,13 @@
         // No shortcut matches: Enter opens "Create shortcut" with the search as its name.
         if (pickerKind === "quick" && !mentionResults.length && canCreateQuickReply()) openQuickReplyCreate();
       }
+    });
+    $("orinAddReference").addEventListener("click", () => {
+      const input = $("orinInput");
+      const needsSpace = input.selectionStart > 0 && !/\s/.test(input.value[input.selectionStart - 1]);
+      input.setRangeText(needsSpace ? " @" : "@", input.selectionStart, input.selectionEnd, "end");
+      input.focus();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     $("orinQuickReplies").addEventListener("click", openQuickPicker);
     $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
@@ -565,9 +572,7 @@
   let pickerKind = "";
   let quickCaret = null; // where in the chat box the chosen shortcut goes
   let repairStatuses = null;
-  // Option+@ (Option+Shift+2; Alt+Shift+2 on Windows). Matched on the 2 key itself:
-  // with Option held a Mac types "€" there, not "@". Ctrl/Cmd/AltGr combinations aren't it.
-  const isQuickReplyKey = (e) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "Digit2";
+  const isQuickReplyKey = (e) => e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "Digit2";
   function handleQuickReplyKey(e) {
     if (e.defaultPrevented || !isQuickReplyKey(e)) return false;
     e.preventDefault();
@@ -2557,7 +2562,7 @@
           </section>
           <section class="orin-settings-form orin-qr-settings" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
             <h4 id="orinQrTitle">Saved shortcuts</h4>
-            <p class="orin-fine">Like WhatsApp quick replies: press <kbd>${IS_MAC ? "Option" : "Alt"}</kbd>+<kbd>@</kbd> (${IS_MAC ? "Option" : "Alt"}+Shift+2) anywhere in the app, or the chat button beside the Sorin chat box, pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
+            <p class="orin-fine">Like WhatsApp quick replies: press <kbd>Shift</kbd>+<kbd>2</kbd> in Sorin or outside a text field, or the chat button beside the Sorin chat box, pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
             <div class="orin-qr-list" id="orinQrList">
               ${(s.quickReplies || []).map(quickReplyRow).join("")}
             </div>
