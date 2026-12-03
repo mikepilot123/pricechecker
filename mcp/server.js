@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { handleMcpHttp, isMcpPath } from "./http.js";
+import { handleMcpHttp, isMcpPath, oauthRoute } from "./http.js";
 
 const port = Number(process.env.MCP_PORT || process.env.PORT || 8787);
 
@@ -9,6 +9,16 @@ const httpServer = createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/") {
     res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
     res.end("Repair Hub MCP server");
+    return;
+  }
+
+  if (oauthRoute(req)) {
+    try {
+      await handleMcpHttp(req, res);
+    } catch (error) {
+      console.error("MCP OAuth error:", error && error.message ? error.message : error);
+      if (!res.headersSent) res.writeHead(500).end("Internal server error");
+    }
     return;
   }
 

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { actOnFinding, intelligenceAllowed, readIntelligence, runIntelligence, saveIntelligenceSettings, unreadIntelligenceCount } from "../lib/orin/intelligence.js";
+import { getInvoiceById } from "../lib/invoices.js";
 import { confirmMoneyChange } from "../lib/orin/change-tools.js";
 import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 // Sorin — the business assistant (lib/orin/). Separate from api/intake.js so
@@ -12,7 +13,7 @@ import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 import { applyCors, checkPin, checkOwnerPin, deviceIdForCredential } from "../lib/security.js";
 import { ensureSchema } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
-import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
+import { ownerPinSource, verifyOwnerPin, saveOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden } from "../lib/devices.js";
 import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain, may, OPENAI_MODEL_CHOICES } from "../lib/orin/config.js";
 import { budgetStatus, usageBreakdown, openAiBudgetStatus, BudgetError } from "../lib/orin/budget.js";
@@ -22,9 +23,24 @@ import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../
 import { geminiConfigured } from "../lib/orin/providers/gemini.js";
 import { createLiveToken, runLiveTools, saveLiveTurn, LiveError } from "../lib/orin/live.js";
 import { saveNoteFromChat } from "../lib/orin/notes.js";
+import { searchMentions, cleanMentions } from "../lib/orin/mentions.js";
+import { listSenders } from "../lib/email.js";
+import { buildBriefing, listReports, saveReport, deleteReport, sendReport, describeReport, REPORT_KINDS, WEEKDAYS } from "../lib/orin/briefing.js";
+import { rewriteText } from "../lib/orin/rewrite.js";
+import { undoChange } from "../lib/orin/undo.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
+import { gmailStatus, authUrl, completeLink, disconnectGmail, saveGoogleCredentials, clearGoogleCredentials } from "../lib/gmail-link.js";
+import { scanSupplierMail, supplierOrders, dismissSupplierOrder } from "../lib/orin/supplier-orders.js";
+import { salesForecast, reviewForecast, confirmForecast, deleteConfirmedForecast, listConfirmedForecasts, saveForecastVintage, todayLocal } from "../lib/orin/forecast.js";
+import { predictiveOverview, runPredictiveMaintenance } from "../lib/predictive/monitor.js";
+import { auditPredictionAction, dailyRiskSnapshot, savePredictiveSettings } from "../lib/predictive/store.js";
+import { cashFlowForecast, financialScenario } from "../lib/predictive/finance.js";
+import { inventoryDemandForecast } from "../lib/predictive/restock.js";
+
+const publicBase = (req) => (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "");
+const page = (title, message) => `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head><body style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;text-align:center;padding:60px 20px;color:#334"><h1 style="font-size:22px">${title}</h1><p style="max-width:420px;margin:12px auto;line-height:1.5;color:#607086">${message}</p><p><a href="/">Back to the app</a></p></body></html>`;
 
 export const maxDuration = 60;
 
@@ -56,6 +72,39 @@ export default async function handler(req, res) {
     }
   }
   if (req.method === "OPTIONS") return res.status(204).end();
+  // Google sends the owner back here after approving the Gmail link (GET with code + state),
+  // and the daily background check (Vercel cron, Bearer CRON_SECRET) runs here too.
+  if (req.method === "GET") {
+    if (isReadOnlyDeployment()) return res.status(403).send(page("Not available", "Gmail can only be linked on the live app."));
+    if (req.query?.job === "supplierMail") {
+      const secret = process.env.CRON_SECRET;
+      if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(403).json({ ok: false });
+      try {
+        await ensureSchema();
+        const [supplier, intelligence] = await Promise.allSettled([
+          getOrinSettings().then((settings) => scanSupplierMail(settings, { force: true })),
+          runPredictiveMaintenance(),
+        ]);
+        return res.status(200).json({ ok: supplier.status === "fulfilled",
+          ...(supplier.status === "fulfilled" ? supplier.value : { error: String(supplier.reason?.message || supplier.reason) }),
+          intelligence: intelligence.status === "fulfilled" ? intelligence.value : { unavailable: true },
+        });
+      } catch (err) { return res.status(200).json({ ok: false, error: String(err.message || err) }); }
+    }
+    if (req.query?.code || req.query?.error) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      if (req.query.error) return res.status(200).send(page("Gmail wasn't connected", "You cancelled, or Google declined. You can try again from Sorin settings."));
+      try {
+        await ensureSchema();
+        const { email } = await completeLink({ code: req.query.code, state: req.query.state, base: publicBase(req) });
+        return res.status(200).send(page("Gmail connected", `Sorin can now read supplier order emails${email ? ` in ${email.replace(/[<>&"]/g, "")}` : ""} (read-only). You can close this tab and go back to Sorin settings.`));
+      } catch (err) {
+        return res.status(200).send(page("Gmail wasn't connected", String(err.message || err).replace(/[<>&"]/g, "")));
+      }
+    }
+    return res.status(405).json({ ok: false, error: "POST only" });
+  }
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "POST only" });
   // Previews never reach production data through Sorin.
   if (isReadOnlyDeployment()) return res.status(403).json({ ok: false, error: "Sorin is off on preview deployments." });
@@ -81,7 +130,7 @@ export default async function handler(req, res) {
       role = "owner";
     }
     const ciSettings = await getCiSettings();
-    const ctx = { role, hidden, deviceId, canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, allowExpenses: settings.allowExpenses, perms: settings.permissions, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
+    const ctx = { role, hidden, deviceId, baseUrl: (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, ""), canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, allowExpenses: settings.allowExpenses, perms: settings.permissions, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
 
     if (action.startsWith("intelligence")) {
@@ -113,12 +162,56 @@ export default async function handler(req, res) {
     // Settings and usage stay reachable when Sorin is switched off, so the owner can turn it back on.
     if (action === "getSettings") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, settings, permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") },
+      return res.status(200).json({ ok: true, settings, ownerPinSource: await ownerPinSource(), permissionCatalog: PERMISSION_CATALOG, connected: hasApiKey(settings), keyName: apiKeyName(settings), environmentDisabled: orinDisabledByEnvironment(), voices: GEMINI_VOICES, geminiVoiceReady: geminiConfigured(), models: { fast: modelChain(settings, "fast"), advanced: modelChain(settings, "advanced") },
         openaiChoices: Object.entries(OPENAI_MODEL_CHOICES).map(([id, m]) => ({ id, label: m.label, input: m.input, output: m.output })) });
+    }
+    // Supplier order emails: owner only, and only where this device may see Accounting.
+    if (["gmailStatus", "gmailConnect", "gmailDisconnect", "gmailSaveCredentials", "gmailClearCredentials", "supplierScan", "supplierOrders", "supplierDismiss"].includes(action)) {
+      if (ownerOnly()) return;
+      if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting is hidden on this device." });
+      if (action === "gmailStatus") return res.status(200).json({ ok: true, gmail: await gmailStatus() });
+      if (action === "gmailConnect") {
+        try { return res.status(200).json({ ok: true, url: await authUrl(publicBase(req), deviceId) }); }
+        catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
+      }
+      if (action === "gmailSaveCredentials") {
+        try { await saveGoogleCredentials({ clientId: body.clientId, clientSecret: body.clientSecret }); }
+        catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
+        return res.status(200).json({ ok: true, gmail: await gmailStatus() });
+      }
+      if (action === "gmailClearCredentials") { await clearGoogleCredentials(); return res.status(200).json({ ok: true, gmail: await gmailStatus() }); }
+      if (action === "gmailDisconnect") { await disconnectGmail(); return res.status(200).json({ ok: true, gmail: await gmailStatus() }); }
+      if (action === "supplierScan") {
+        try { return res.status(200).json({ ok: true, ...(await scanSupplierMail(settings, { force: !!body.force })) }); }
+        catch (err) { return res.status(200).json({ ok: false, error: "Couldn't check supplier emails: " + String(err.message || err) }); }
+      }
+      if (action === "supplierOrders") return res.status(200).json({ ok: true, ...(await supplierOrders({ includeRecorded: !!body.includeRecorded })) });
+      try { await dismissSupplierOrder(body.key); } catch (err) { return res.status(200).json({ ok: false, error: err.message }); }
+      return res.status(200).json({ ok: true, ...(await supplierOrders()) });
+    }
+    // Create the owner PIN (first time) or change it. Changing needs an owner
+    // session AND the current PIN typed again, so an unlocked, unattended screen
+    // can't replace it. Uses the same lockout as every other PIN attempt.
+    if (action === "setOwnerPin") {
+      const source = await ownerPinSource();
+      if (source === "server") return res.status(200).json({ ok: false, error: "The owner PIN is set on the server (OWNER_PIN), so it can only be changed there." });
+      const newPin = String(body.newOwnerPin || "").trim();
+      if (source === "app") {
+        if (ownerOnly()) return;
+        const denied = await checkOwnerPin(req, body.currentOwnerPin, verifyOwnerPin);
+        if (denied) return res.status(denied.status).json({ ok: false, error: denied.error === "Wrong owner PIN" ? "The current owner PIN is wrong." : denied.error });
+        if (newPin === String(body.currentOwnerPin || "").trim()) return res.status(200).json({ ok: false, error: "The new PIN is the same as the current one." });
+      }
+      try {
+        await saveOwnerPin(newPin, { replacing: source === "app" });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: err.message });
+      }
+      return res.status(200).json({ ok: true, created: source !== "app", ownerPinSet: true });
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "openaiModels", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays"];
+      const allowed = ["enabled", "provider", "openaiModels", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays", "supplierMail", "quickReplies"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }
@@ -128,6 +221,57 @@ export default async function handler(req, res) {
     }
 
     const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);
+
+    if (["predictiveOverview", "savePredictiveSettings", "predictiveScenario", "predictiveRestock"].includes(action)) {
+      if (ownerOnly()) return;
+      const section = action === "predictiveRestock" ? "partsOrders" : "accounting";
+      if (hidden.includes(section) || hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "This device cannot access these analytics." });
+      try {
+        if (action === "savePredictiveSettings") return res.status(200).json({ ok: true, settings: await savePredictiveSettings(body.settings, deviceId) });
+        if (action === "predictiveScenario") return res.status(200).json({ ok: true, scenario: financialScenario(await cashFlowForecast({ days: body.days }), body.scenario) });
+        if (action === "predictiveRestock") return res.status(200).json({ ok: true, restock: await inventoryDemandForecast({ days: body.days }) });
+        return res.status(200).json({ ok: true, ...(await predictiveOverview({ basis: body.basis, ctx })) });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: action === "predictiveScenario" ? String(err?.message || err) : "Predictive intelligence is temporarily unavailable." });
+      }
+    }
+
+    // Accounting → Forecast. Owner only, and only where this device may see
+    // Accounting. The baseline and confirmed forecasts work even with Sorin
+    // switched off; only Sorin's check needs Sorin on and connected.
+    if (["forecast", "forecastReview", "forecastConfirm", "forecastDelete"].includes(action)) {
+      if (ownerOnly()) return;
+      if (hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "Accounting is hidden on this device." });
+      const horizon = String(body.horizon || "thisMonth");
+      const basis = String(body.basis || "invoiced");
+      if (action === "forecast") {
+        const [forecast, confirmed] = await Promise.all([salesForecast({ horizon, basis }), listConfirmedForecasts()]);
+        try { await saveForecastVintage(forecast); } catch (err) { console.warn("Forecast snapshot failed:", err?.message || err); }
+        return res.status(200).json({ ok: true, forecast, confirmed, sorin: { available: !switchedOff && hasApiKey(settings), provider: settings.provider, models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] } } });
+      }
+      if (action === "forecastReview") {
+        if (switchedOff) return res.status(200).json({ ok: false, error: "Sorin is switched off. The owner can turn it on in Sorin settings." });
+        if (!hasApiKey(settings)) return res.status(200).json({ ok: false, error: `Sorin isn't connected yet: add the ${apiKeyName(settings)} setting on the server.` });
+        try {
+          const { note: ownerNote, message, history, assumptions, period } = body;
+          return res.status(200).json({ ok: true, ...(await reviewForecast({ horizon, basis, ownerNote, message, history, assumptions, period, thinkHarder: body.thinkHarder === true, ctx })) });
+        } catch (err) {
+          return res.status(200).json({ ok: false, error: String(err?.message || err) });
+        }
+      }
+      if (action === "forecastConfirm") {
+        try {
+          const confirmed = await confirmForecast({ horizon, basis, period: body.period, figure: body.figure, source: body.source, review: body.review, note: body.note, deviceId });
+          await auditPredictionAction(deviceId, "forecast_confirmed", { id: confirmed[0]?.id, source: confirmed[0]?.source }).catch((err) => console.warn("Forecast audit failed:", err?.message || err));
+          return res.status(200).json({ ok: true, confirmed });
+        } catch (err) {
+          return res.status(200).json({ ok: false, error: String(err?.message || err) });
+        }
+      }
+      const confirmed = await deleteConfirmedForecast(body.id);
+      await auditPredictionAction(deviceId, "forecast_removed", { id: String(body.id || "").slice(0, 100) }).catch((err) => console.warn("Forecast audit failed:", err?.message || err));
+      return res.status(200).json({ ok: true, confirmed });
+    }
     // Opening suggestions from live records (no AI call): staff get the day's
     // work, the owner money and decisions. Empty when Sorin is off.
     if (action === "suggestions") {
@@ -138,6 +282,40 @@ export default async function handler(req, res) {
         console.warn("Sorin suggestions failed:", err?.message || err);
         return res.status(200).json({ ok: true, suggestions: [] });
       }
+    }
+    // Today's briefing: built from the records, no AI call (so it's free and can't invent anything).
+    if (action === "briefing") {
+      const briefing = await buildBriefing(ctx);
+      if (role === "owner" && !hidden.includes("accounting")) {
+        const snapshot = await dailyRiskSnapshot().catch(() => null);
+        const risks = snapshot?.date === todayLocal() ? snapshot.risks.filter((r) =>
+          !(r.action === "restock" && hidden.includes("partsOrders")) && !(r.action === "recovery" && hidden.includes("targets"))) : [];
+        if (risks.length) briefing.sections.push({ key: "predictive", title: "Business risks", count: risks.length,
+          lines: risks.slice(0, 6).map((r) => `${r.title}. ${r.detail}`), more: Math.max(0, risks.length - 6), ask: "Review the latest business risks", alert: risks.some((r) => r.severity === "high") });
+      }
+      return res.status(200).json({ ok: true, briefing });
+    }
+    // Scheduled report emails (owner): list, add/change, remove, send one now.
+    if (["listReports", "saveReport", "deleteReport", "sendReportNow"].includes(action)) {
+      if (ownerOnly()) return;
+      try {
+        if (action === "saveReport") await saveReport(body.report || {});
+        if (action === "deleteReport") await deleteReport(String(body.id || ""));
+        if (action === "sendReportNow") {
+          const report = (await listReports()).find((r) => r.id === String(body.id || ""));
+          if (!report) throw new Error("There's no such report.");
+          const sent = await sendReport(report);
+          return res.status(200).json({ ok: true, sent });
+        }
+        const senders = await listSenders();
+        return res.status(200).json({ ok: true, reports: (await listReports()).map((r) => ({ ...r, label: describeReport(r) })), kinds: REPORT_KINDS, weekdays: WEEKDAYS, canSend: senders.length > 0 });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: err.message });
+      }
+    }
+    // "@" and the dedicated repair status picker (no AI call).
+    if (action === "mentionSearch") {
+      return res.status(200).json({ ok: true, ...(await searchMentions(body.query, { statusesOnly: body.scope === "repairStatus" })) });
     }
     if (action === "status") {
       const allowIntelligence = intelligenceAllowed(ctx) && !settings.disabledDevices.includes(deviceId);
@@ -156,13 +334,14 @@ export default async function handler(req, res) {
         intelligenceAllowed: allowIntelligence,
         intelligenceUnread,
         ownerPinSet: managed,
-        defaultMode: settings.defaultMode,
-        advancedAvailable: (role === "owner" || settings.employeeAdvanced) && budget.advancedAllowed,
+        advancedAvailable: role === "owner" && budget.advancedAllowed,
         allowNotes: settings.allowNotes,
         allowExpenses: settings.allowExpenses,
         // What this session may do (the chat's "Save as note" follows canSaveNote).
         canSaveNote: may(settings.permissions, "repairNotes", role),
         permissions: settings.permissions,
+        // Saved shortcuts for Ctrl+@ in the chat box — everyone may use them.
+        quickReplies: settings.quickReplies,
         // Staff see the budget's state, not its figures.
         budget: role === "owner" ? budget : { level: budget.level, message: budget.message, exhausted: budget.exhausted, resetsOn: budget.resetsOn },
         models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] },
@@ -181,12 +360,32 @@ export default async function handler(req, res) {
     if (action === "conversation") {
       if (!(await ownsConversation(body.id, { deviceId, role }))) return res.status(404).json({ ok: false, error: "Conversation not found." });
       // meta.sent is the exact text sent to the model (context line included) — kept server-side.
-      return res.status(200).json({ ok: true, messages: (await getMessages(body.id)).map(({ meta: { sent, ...meta } = {}, ...m }) => ({ ...m, meta })) });
+      return res.status(200).json({ ok: true, messages: (await getMessages(body.id)).map(({ meta: { sent, refs, ...meta } = {}, ...m }) => ({ ...m, meta })) });
     }
     if (action === "deleteConversation") {
       return res.status(200).json({ ok: await deleteConversation(body.id, { deviceId, role }) });
     }
-    if (action === "ask") return streamAnswer(req, res, body, ctx);
+    if (action === "ask") {
+      if (body.thinkHarder === true && ownerOnly()) return;
+      return streamAnswer(req, res, body, ctx);
+    }
+    // Ctrl/Cmd+K on selected text: reword it (nothing is saved here).
+    if (action === "rewrite") {
+      try {
+        const out = await rewriteText({ text: body.text, instruction: body.instruction, mentions: cleanMentions(body.mentions), ctx });
+        return res.status(200).json({ ok: true, text: out.text });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: String(err?.message || err), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted } : undefined });
+      }
+    }
+    // The Undo button on something Sorin just changed: the signed token says what to put back.
+    if (action === "undoChange") {
+      try {
+        return res.status(200).json({ ok: true, ...(await undoChange(body.undo, ctx)) });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: String(err?.message || err) });
+      }
+    }
     // ---- Live voice: token, tool calls, transcript --------------------------
     if (action === "liveToken") {
       if (settings.provider === "openai") return res.status(200).json({ ok: false, error: "OpenAI uses standard voice mode.", code: "off" });
@@ -214,10 +413,15 @@ export default async function handler(req, res) {
       if (result.error) return res.status(200).json({ ok: false, error: result.error });
       return res.status(200).json({ ok: true, ...result });
     }
+    if (action === "getInvoiceForChat") {
+      if (!may(settings.permissions, "createInvoice", role)) return res.status(403).json({ ok: false, error: "Invoice review is not permitted on this device." });
+      const invoice = await getInvoiceById(String(body.id || ""));
+      return res.status(200).json({ ok: true, invoice, canEmail: may(settings.permissions, "emailInvoice", role) });
+    }
     if (action === "saveMoneyChange") {
-      if (ownerOnly()) return;
+      // The signed draft handler checks the exact action, device and current role.
       try {
-        const record = await confirmMoneyChange(body.draft, ctx);
+        const record = await confirmMoneyChange(body.draft, { ...ctx, baseUrl: (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "") });
         return res.status(200).json({ ok: true, record });
       } catch (err) {
         return res.status(200).json({ ok: false, error: err.message });
@@ -289,11 +493,14 @@ async function streamAnswer(req, res, body, ctx) {
         customer: String(body.page.customer || "").slice(0, 80) || undefined,
         customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,
         customerChannel: String(body.page.customerChannel || "").slice(0, 40) || undefined,
+        mentions: cleanMentions(body.page.mentions),
+        replyQuote: typeof body.page.replyQuote === "string" ? body.page.replyQuote.trim().slice(0, 2000) || undefined : undefined,
+        quick: body.page.quick === true || undefined,
       }
     : null;
   try {
     await askOrin({
-      question: body.question, conversationId: body.conversationId || "", mode: body.mode,
+      question: body.question, conversationId: body.conversationId || "", thinkHarder: body.thinkHarder === true,
       ctx, page, emit: send, signal: controller.signal,
     });
   } catch (err) {

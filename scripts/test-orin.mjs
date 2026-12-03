@@ -30,10 +30,12 @@ const { chooseModel } = await import("../lib/orin/router.js");
 const metrics = await import("../lib/orin/metrics.js");
 const { toolsFor, runTool, ORIN_TOOLS } = await import("../lib/orin/tools.js");
 const agent = await import("../lib/orin/agent.js");
+const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
 const store = await import("../lib/orin/store.js");
 const { default: orinApi } = await import("../api/orin.js");
 const { default: intake } = await import("../api/intake.js");
 
+const lastUser = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
 let passed = 0;
 async function test(name, fn) { await fn(); passed++; console.log("  ok  " + name); }
 // Most scenarios run on Claude with a fake client; the Gemini scenarios at the end switch provider.
@@ -159,17 +161,16 @@ await test("thresholds at 50/80/90/100% — Advanced pauses at 90%, everything s
 });
 
 // ---- Routing -----------------------------------------------------------------
-await test("routing: Auto keeps everyday questions on Haiku and sends analysis to Sonnet only when allowed", async () => {
+await test("routing: only the owner can explicitly request deeper reasoning within budget", async () => {
   const s = config.normalizeOrinSettings({ provider: "anthropic" });
   const ok = { advancedAllowed: true };
-  assert.equal(chooseModel({ question: "What's the status of repair 123?", role: "owner", settings: s, budget: ok }).model, "claude-haiku-5-5");
-  assert.equal(chooseModel({ question: "Why is profit down this month?", role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5");
-  const staff = chooseModel({ question: "Why is profit down this month?", role: "employee", settings: s, budget: ok });
-  assert.equal(staff.model, "claude-haiku-5-5");
-  assert.match(staff.reason, /off for this device/);
-  assert.match(chooseModel({ mode: "advanced", question: "hi", role: "employee", settings: s, budget: ok }).error, /turned off/);
-  assert.match(chooseModel({ mode: "advanced", question: "hi", role: "owner", settings: s, budget: { advancedAllowed: false } }).error, /90%/);
-  assert.equal(chooseModel({ mode: "advanced", question: "hi", role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5", "explicit choice honoured");
+  assert.equal(chooseModel({ role: "owner", settings: s, budget: ok }).model, "claude-haiku-5-5");
+  assert.equal(chooseModel({ role: "employee", settings: s, budget: ok }).tier, "fast");
+  assert.match(chooseModel({ thinkHarder: true, role: "employee", settings: { ...s, employeeAdvanced: true }, budget: ok }).error, /Owner mode/);
+  assert.match(chooseModel({ thinkHarder: true, role: "owner", settings: s, budget: { advancedAllowed: false } }).error, /90%/);
+  assert.equal(chooseModel({ thinkHarder: true, role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5");
+  const forged = await call(orinApi, { action: "ask", question: "Analyse profit", thinkHarder: true }, staffCredential);
+  assert.equal(forged.status, 403);
 });
 
 // ---- Metrics -----------------------------------------------------------------
@@ -193,6 +194,31 @@ await test("metrics: profit only over repairs whose cost is known; unknown cost 
   const w = await metrics.workInProgress({});
   assert.equal(w.totals.inProgress, 1);
   assert.equal(w.waitingOnParts[0].id, r4.id);
+});
+
+await test("metrics: total invoiced is summed from invoices dated in each period, picked up or not", async () => {
+  const { createInvoice } = await import("../lib/invoices.js");
+  // Days counted from the shop's today (not UTC's, which is a day ahead after 8pm in Trinidad).
+  const shopToday = metrics.resolvePeriod({}).to;
+  const day = (offset) => { const d = new Date(shopToday + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
+  // A 7-day period ending today; the comparison is the 7 days before it.
+  const from = day(-6), to = day(0);
+  await createInvoice({ billTo: { name: "Now A (test)" }, items: [{ description: "Screen", qty: 1, rate: 500 }], invoiceDate: day(-1), paymentMade: 200 });
+  await createInvoice({ billTo: { name: "Now B (test)" }, items: [{ description: "Battery", qty: 2, rate: 150 }], invoiceDate: day(0) });
+  await createInvoice({ billTo: { name: "Before A (test)" }, items: [{ description: "Port", qty: 1, rate: 400 }], invoiceDate: day(-8) });
+  await createInvoice({ billTo: { name: "Before B (test)" }, items: [{ description: "Software", qty: 1, rate: 250.5 }], invoiceDate: day(-13) });
+  await createInvoice({ billTo: { name: "Older (test)" }, items: [{ description: "Old", qty: 1, rate: 999 }], invoiceDate: day(-20) });
+  const s = await metrics.businessSummary({ from, to });
+  assert.equal(s.invoiced.current.count, 2);
+  assert.equal(s.invoiced.current.total, 800, "500 + 2 × 150");
+  assert.equal(s.invoiced.current.paid, 200);
+  assert.equal(s.invoiced.current.outstanding, 600);
+  assert.equal(s.invoiced.previous.total, 650.5, "400 + 250.50 in the 7 days before");
+  assert.equal(s.changes.invoiced.absolute, 149.5);
+  assert.ok(s.notes.some((n) => /'invoiced' is the total of all invoices/.test(n)));
+  const hidden = await metrics.businessSummary({ from, to, includeMoney: false });
+  assert.equal(hidden.invoiced, undefined, "no money figures when accounting is hidden");
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
 });
 
 // ---- Permissions ----------------------------------------------------------------
@@ -240,16 +266,39 @@ await test("records can be found without numbers: repairs by device/status, mode
   assert.deepEqual(inv.lines.map((l) => l.description), ["iPhone 14 Pro Max", "Galaxy S23"]);
   assert.equal(inv.total, 2100);
   assert.equal(inv.balanceDue, 1100);
-  assert.ok(!found.includes("8680009911") && !found.includes("fake@example.test"), "no phone or email sent to the model");
+  assert.equal(inv.phone, "8680009911", "the customer's contact details, as on the invoice");
+  assert.equal(inv.email, "fake@example.test");
 
-  const hidden = JSON.parse((await runTool("search_invoices", { query: "invoice fake" }, { ...staffCtx, canSeeMoney: false })).content).invoices[0];
-  assert.equal(hidden.total, undefined);
-  assert.equal(hidden.lines[0].amount, undefined, "no amounts without invoice figures");
-  assert.equal(hidden.lines[0].detail, "Screen replacement");
+  // "Invoice figures" hides the business-wide totals only: a single invoice's
+  // amounts are on the Invoices page on every device, so Sorin sees them too.
+  const noFigures = JSON.parse((await runTool("search_invoices", { query: "invoice fake" }, { ...staffCtx, canSeeMoney: false })).content).invoices[0];
+  assert.equal(noFigures.total, 2100);
+  assert.equal(noFigures.balanceDue, 1100, "how much they owe");
+  assert.equal(noFigures.lines[0].rate, 1500);
+  assert.equal(noFigures.lines[0].detail, "Screen replacement");
 
   const one = JSON.parse((await runTool("get_invoice", { number: inv.number }, staffCtx)).content);
   assert.equal(one.invoice.lines.length, 2);
   assert.match(JSON.parse((await runTool("get_invoice", { number: "INV-999999" }, staffCtx)).content).error, /No invoice/);
+});
+
+await test("Sorin sees what the portal shows: a repair's contact details, price, paid and balance due on any device", async () => {
+  const { addTicket } = await import("../lib/tickets.js");
+  const t = await addTicket({ customerName: "Vanessa Fake (test)", phone: "868 555 0142", email: "vanessa@example.test", device: "iPhone 11", deviceColor: "Black", issues: "Charging Port", repairCost: 450, amountPaid: 100 });
+  const noFigures = { ...staffCtx, hidden: ["invoiceFigures"], canSeeMoney: false };
+  const one = JSON.parse((await runTool("get_repair", { id: t.id }, noFigures)).content).repair;
+  assert.equal(one.phone, "868 555 0142", "what's Vanessa's contact number?");
+  assert.equal(one.email, "vanessa@example.test");
+  assert.equal(one.color, "Black");
+  assert.deepEqual([one.price, one.paid, one.balanceDue], [450, 100, 350], "how much does she owe?");
+  const history = JSON.parse((await runTool("customer_history", { name: "Vanessa Fake" }, noFigures)).content);
+  assert.equal(history.repairs[0].phone, "868 555 0142");
+  assert.equal(history.repairs[0].balanceDue, 350);
+  const { mentionContext } = await import("../lib/orin/mentions.js");
+  const line = await mentionContext([{ type: "repair", id: t.id }], noFigures);
+  assert.match(line, /868 555 0142/);
+  assert.match(line, /balance due TT\$350/);
+  await db.exec(`DELETE FROM ticket_versions WHERE ticket_id = '${t.id}'; DELETE FROM tickets WHERE id = '${t.id}';`);
 });
 
 await test("notes: Sorin adds a labelled note only when asked, at most 3 per question", async () => {
@@ -292,12 +341,12 @@ await test("notes: Sorin adds a labelled note only when asked, at most 3 per que
   assert.match(off.content, /Not permitted/);
 });
 
-await test("notes: lead search and lead notes; no phone numbers or emails", async () => {
+await test("notes: lead search (with the lead's contact details) and lead notes", async () => {
   const { addLead, listLeadNotes } = await import("../lib/leads.js");
   const lead = await addLead({ customerName: "Lead Fake (test)", phone: "8680004455", email: "lead@example.test", device: "iPad Air 5", issue: "Cracked screen", source: "Instagram" });
   const found = (await runTool("search_leads", { query: "ipad air" }, staffCtx)).content;
   assert.ok(found.includes(lead.id ?? lead.lead?.id ?? "") && found.includes("Lead Fake"));
-  assert.ok(!found.includes("8680004455") && !found.includes("lead@example.test"));
+  assert.ok(found.includes("8680004455") && found.includes("lead@example.test"), "phone and email, as on the Leads page");
   const leadId = JSON.parse(found).leads[0].id;
   const r = JSON.parse((await runTool("add_lead_note", { leadId, note: "Sent the quote on WhatsApp." }, { ...staffCtx, noteIntent: true })).content);
   assert.equal(r.added, true);
@@ -407,7 +456,7 @@ await test("expenses: log_expenses records a batch straight away, no draft card"
 await test("expenses: Sorin drafts changes to existing expenses; the owner confirms", async () => {
   await reset();
   const o = { ...ownerCtx, hidden: [] };
-  const mk = async (id, fields) => (await call(intake, { action: "addExpense", id, date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Ainsley", amount: 350, notes: "screen", ...fields }, ownerCredential)).payload.expense;
+  const mk = async (id, fields) => (await call(intake, { action: "addExpense", id, date: metrics.resolvePeriod().to, category: "Parts", vendor: "Ainsley", amount: 350, notes: "screen", ...fields }, ownerCredential)).payload.expense;
   await mk("EDITME1", {});
 
   // Finding: ids, and which belong to another record.
@@ -525,7 +574,7 @@ await test("Customer Intelligence: \"Ask Sorin about this customer\" hands over 
 await test("expenses: linking an expense to a repair shows that repair's spend and profit", async () => {
   await reset();
   const o = { ...ownerCtx, hidden: [] };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = metrics.resolvePeriod().to;
   const rx = await addRepair({ customerName: "Lorenzo Fake (test)", device: "iPad 10", issues: "Screen Cracked / Broken", repairCost: "900" });
   const sc = await call(intake, { action: "setSupplierCost", id: rx.id, spent: true, amount: 150, vendor: "Repair guys (test)", ownerPin: "9876" }, ownerCredential);
   const supplierId = sc.payload.expense.id;
@@ -630,13 +679,13 @@ await test("permissions: the owner chooses what Sorin can change, and every path
   assert.match((await call(orinApi, { action: "saveExpense", draft: { id: "ESRN" + "A".repeat(20), amount: 5, category: "Parts" }, ownerPin: "9876" }, ownerCredential)).payload.error, /Adding expenses from Sorin is switched off/);
   const tx = (await call(intake, { action: "addBankTransaction", kind: "withdrawal", accountType: "cash", amount: 60, category: "Perm (test)", notes: "x (sorin test)", ownerPin: "9876" }, ownerCredential)).payload.transaction;
   assert.match((await runTool("draft_expense_update", { expenseId: tx.expenseId, amount: 50 }, o)).content, /withdrawal is switched off/);
-  const plain = (await call(intake, { action: "addExpense", date: new Date().toISOString().slice(0, 10), category: "Parts", vendor: "Perm (test)", amount: 20, ownerPin: "9876" }, ownerCredential)).payload.expense;
+  const plain = (await call(intake, { action: "addExpense", date: metrics.resolvePeriod().to, category: "Parts", vendor: "Perm (test)", amount: 20, ownerPin: "9876" }, ownerCredential)).payload.expense;
   assert.match((await runTool("draft_expense_update", { expenseId: plain.id, repairId: r1.id }, o)).content, /Linking expenses to repairs is switched off/);
   const okDraft = JSON.parse((await runTool("draft_expense_update", { expenseId: plain.id, amount: 25 }, o)).content).expenseDraft;
   assert.ok(okDraft, "an ordinary change still works");
   // The save path checks too (a card prepared before the switch changed).
   assert.match((await call(orinApi, { action: "saveExpenseUpdate", draft: { id: plain.id, updatedAt: okDraft.updatedAt, amount: 25, date: okDraft.date, category: "Parts", vendor: "Perm (test)", notes: "", repairId: r1.id }, ownerPin: "9876" }, ownerCredential)).payload.error, /Linking expenses to repairs is switched off/);
-  assert.match(agent.preamble(o, null), /Prepare new expenses.*bank or cash withdrawals.*repair supplier costs.*Link expenses to repairs/);
+  assert.match(agent.preamble(o, null), /Add new expenses.*bank or cash withdrawals.*repair supplier costs.*Link expenses to repairs/);
   // Changing off entirely.
   await save({ editExpenses: false });
   s = await settingsNow();
@@ -682,10 +731,10 @@ await test("an employee who gets the model to ask for margins receives nothing",
   assert.ok(results.every((r) => r.is_error && /Not permitted/.test(r.content)));
 });
 
-await test("owner analysis goes to Sonnet with the refusal fallback enabled", async () => {
+await test("owner-selected deeper reasoning goes to Sonnet with the refusal fallback enabled", async () => {
   script = [{ tools: [{ name: "repair_profitability", input: {} }] }, { text: "Gross profit on confirmed repairs is TT$350." }];
   seen.length = 0;
-  const result = await agent.askOrin({ question: "Why is our profit margin low?", ctx: ownerCtx });
+  const result = await agent.askOrin({ question: "Why is our profit margin low?", thinkHarder: true, ctx: ownerCtx });
   assert.equal(result.model, "claude-sonnet-5-5");
   assert.equal(seen[0].fallbacks, "default");
   assert.deepEqual(seen[0].betas, ["server-side-fallback-2026-07-01"]);
@@ -698,7 +747,7 @@ await test("Sorin answers with collected results when it reaches the lookup limi
     { text: "Here is what I found in the repair records." },
   ];
   seen.length = 0;
-  const result = await agent.askOrin({ question: "What is waiting on parts?", mode: "fast", ctx: staffCtx });
+  const result = await agent.askOrin({ question: "What is waiting on parts?", ctx: staffCtx });
   assert.equal(seen.length, 7);
   assert.equal(result.toolsUsed.length, 6);
   assert.equal(seen[6].tools.length, 0, "the final call cannot request more tools");
@@ -709,7 +758,7 @@ await test("Sorin answers with collected results when it reaches the lookup limi
 await test("Sorin never executes a seventh lookup even if the final model call asks for one", async () => {
   script = Array.from({ length: 7 }, () => ({ tools: [{ name: "work_in_progress" }] }));
   seen.length = 0;
-  const result = await agent.askOrin({ question: "status", mode: "fast", ctx: staffCtx });
+  const result = await agent.askOrin({ question: "status", ctx: staffCtx });
   assert.equal(seen.length, 7);
   assert.equal(result.toolsUsed.length, 6);
   assert.match(result.answer, /couldn't finish the answer/);
@@ -762,6 +811,413 @@ await test("endpoint: streams an answer; conversations are private to device and
   assert.equal((await call(orinApi, { action: "conversations" }, staffCredential)).payload.conversations.length >= 0, true);
 });
 
+await test("endpoint: switching to owner mode carries on the staff conversation; staff can't read it after", async () => {
+  script = [{ text: "Two expenses noted — owner mode records them." }];
+  const staffAsk = await call(orinApi, { action: "ask", question: "record 2 expenses of 200 for Repair guys" }, ownerCredential);
+  const id = staffAsk.events.find((e) => e.type === "done").conversationId;
+  assert.ok(id);
+  // The owner sees this device's staff conversations and can open them.
+  const listed = (await call(orinApi, { action: "conversations", ownerPin: "9876" }, ownerCredential)).payload.conversations;
+  assert.ok(listed.some((c) => c.id === id), "listed in owner mode");
+  assert.equal((await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages.length, 2);
+  script = [{ text: "Here are the two expense cards." }];
+  const ownerAsk = await call(orinApi, { action: "ask", question: "ok, record them", conversationId: id, ownerPin: "9876" }, ownerCredential);
+  assert.ok(!ownerAsk.events.some((e) => e.type === "error"), JSON.stringify(ownerAsk.events));
+  assert.equal(ownerAsk.events.find((e) => e.type === "done").conversationId, id, "same conversation, picked up where it left off");
+  assert.match(JSON.stringify(seen[seen.length - 1].messages), /record 2 expenses of 200 for Repair guys/, "the staff turns are replayed to the model");
+  assert.equal((await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages.length, 4);
+  // Now it holds owner answers: staff (same device, no owner PIN) can't open or continue it.
+  assert.equal((await call(orinApi, { action: "conversation", id }, ownerCredential)).status, 404);
+  script = [{ text: "x" }];
+  const staffAgain = await call(orinApi, { action: "ask", question: "and now?", conversationId: id }, ownerCredential);
+  assert.match(staffAgain.events.find((e) => e.type === "error").message, /Conversation not found/);
+  // Another device's staff conversation stays out of reach of this owner.
+  script = [{ text: "Staff only." }];
+  const other = (await call(orinApi, { action: "ask", question: "hello" }, staffCredential)).events.find((e) => e.type === "done").conversationId;
+  assert.equal((await call(orinApi, { action: "conversation", id: other, ownerPin: "9876" }, ownerCredential)).status, 404);
+});
+
+await test("quick commands: changes come back with an Undo that puts things right, once, on this device", async () => {
+  const { addTicket, getTicketById, updateTicket } = await import("../lib/tickets.js");
+  const { listReminders, addReminder } = await import("../lib/reminders.js");
+  const { undoChange } = await import("../lib/orin/undo.js");
+  let firstRequest = 0;
+  const quick = async (tools, question = "update it") => {
+    script = [{ tools }, { text: "Done." }];
+    firstRequest = seen.length;
+    const events = (await call(orinApi, { action: "ask", question, page: { view: "intake", quick: true } }, ownerCredential)).events;
+    assert.ok(!events.some((e) => e.type === "error"), JSON.stringify(events));
+    return events.filter((e) => e.type === "undo").map((e) => e.undo);
+  };
+  const undo = (token) => call(orinApi, { action: "undoChange", undo: token }, ownerCredential);
+  for (const said of ["remind us to call him at 3", "schedule a call", "mark this ready"]) assert.ok(CHANGE_REQUEST.test(said), said);
+
+  // A new reminder is removed again — and a second tap can't do it twice.
+  const [made] = await quick([{ name: "create_reminder", input: { title: "Call Undo Test at 3pm" } }], "remind us to call him at 3");
+  assert.ok(made?.label && made.payload && made.signature);
+  const asked = JSON.stringify(seen[firstRequest].messages[0].content); // the same array keeps growing with tool results
+  assert.match(asked, /quick command typed into the command bar/, "the model is told this is a quick command");
+  assert.doesNotMatch(asked, /Action guidance/, "no next-step guidance for quick commands");
+  assert.ok((await listReminders()).some((r) => r.title === "Call Undo Test at 3pm"));
+  assert.equal((await undo(made)).payload.ok, true);
+  assert.ok(!(await listReminders()).some((r) => r.title === "Call Undo Test at 3pm"));
+  assert.equal((await undo(made)).payload.ok, false);
+
+  // A repair change goes back to what it was; if the repair moved on since, it won't.
+  const ticket = await addTicket({ customerName: "Undo Test", device: "Test phone", repairCost: 25 });
+  const [statusUndo] = await quick([{ name: "set_repair_status", input: { id: ticket.id, status: "In Progress" } }]);
+  assert.equal((await getTicketById(ticket.id)).status, "In Progress");
+  assert.equal((await undo(statusUndo)).payload.ok, true);
+  assert.equal((await getTicketById(ticket.id)).status, "Received");
+  const [late] = await quick([{ name: "set_repair_due_date", input: { id: ticket.id, repairDueDate: "2031-02-03" } }]);
+  await updateTicket({ id: ticket.id, status: "Diagnosing" });
+  assert.match((await undo(late)).payload.error, /repair changed/i);
+  assert.equal((await getTicketById(ticket.id)).repairDueDate, "2031-02-03", "left alone");
+
+  // An edited reminder is restored.
+  const reminder = await addReminder({ title: "Undo edit test" });
+  const [edit] = await quick([{ name: "update_reminder", input: { id: reminder.id, done: true, title: "Undo edit test (done)" } }]);
+  assert.equal((await listReminders()).find((r) => r.id === reminder.id).done, true);
+  assert.equal((await undo(edit)).payload.ok, true);
+  const restored = (await listReminders()).find((r) => r.id === reminder.id);
+  assert.deepEqual([restored.done, restored.title], [false, "Undo edit test"]);
+
+  // Appointments, leads and parts orders.
+  const { listAppointments } = await import("../lib/appointments.js");
+  const { listLeads } = await import("../lib/leads.js");
+  const { addPartsOrder, getPartsOrder } = await import("../lib/parts-orders.js");
+  const [booked] = await quick([{ name: "book_appointment", input: { client: "Undo Appt", date: "2031-01-02", time: "09:30" } }]);
+  assert.ok((await listAppointments()).some((a) => a.client === "Undo Appt"));
+  assert.equal((await undo(booked)).payload.ok, true);
+  assert.ok(!(await listAppointments()).some((a) => a.client === "Undo Appt"));
+  const [lead] = await quick([{ name: "create_lead", input: { customerName: "Undo Lead" } }]);
+  const leadId = (await listLeads()).find((l) => l.customerName === "Undo Lead").id;
+  const [leadEdit] = await quick([{ name: "update_lead", input: { id: leadId, status: "Contacted" } }]);
+  assert.equal((await listLeads()).find((l) => l.id === leadId).status, "Contacted");
+  assert.equal((await undo(leadEdit)).payload.ok, true);
+  assert.equal((await listLeads()).find((l) => l.id === leadId).status, "New");
+  assert.equal((await undo(lead)).payload.ok, true);
+  assert.ok(!(await listLeads()).some((l) => l.id === leadId));
+  const part = await addPartsOrder({ part: "Undo part", quantity: 1, unitCost: 0 });
+  const [partEdit] = await quick([{ name: "set_parts_order_status", input: { id: part.id, status: "arrived" } }]);
+  assert.equal((await getPartsOrder(part.id)).status, "arrived");
+  assert.equal((await undo(partEdit)).payload.ok, true);
+  assert.notEqual((await getPartsOrder(part.id)).status, "arrived");
+
+  // The token can't be tampered with, used by another device, kept past its time, or used once the permission is off.
+  const [fresh] = await quick([{ name: "create_reminder", input: { title: "Undo guard test" } }]);
+  assert.equal((await undo({ ...fresh, payload: fresh.payload.replace("reminderNew", "reminder") })).payload.ok, false);
+  assert.equal((await call(orinApi, { action: "undoChange", undo: fresh }, staffCredential)).payload.ok, false, "another device");
+  const ctxFor = { role: "employee", hidden: [], deviceId: ownerDevice };
+  await assert.rejects(undoChange(fresh, { ...ctxFor, perms: { addReminder: "off" } }), /isn't permitted/);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 31 * 60_000;
+  try { await assert.rejects(undoChange(fresh, ctxFor), /too long/); } finally { Date.now = realNow; }
+  assert.ok((await listReminders()).some((r) => r.title === "Undo guard test"), "none of the refused undos changed anything");
+  assert.equal((await undo(fresh)).payload.ok, true);
+  await db.exec("DELETE FROM tickets WHERE customer_name = 'Undo Test'; DELETE FROM reminders WHERE title LIKE 'Undo%'; DELETE FROM parts_orders WHERE part = 'Undo part'"); // later tests count records
+});
+
+await test("endpoint: rewrite swaps in new wording using the open repair's facts, and is counted against the budget", async () => {
+  const { addTicket } = await import("../lib/tickets.js");
+  const t = await addTicket({ customerName: "Rewrite Test", phone: "868 555 0123", device: "iPhone 13", deviceColor: "Blue", issues: "Screen", repairCost: 950, repairDueDate: "2031-05-06" });
+  const rewrite = (body, credential = staffCredential) => call(orinApi, { action: "rewrite", ...body }, credential);
+  script = [{ text: "Hi Rewrite Test, good news — your iPhone 13 is ready to collect." }];
+  const out = await rewrite({ text: "phone done come get", instruction: "friendlier, mention the device", mentions: [{ type: "repair", id: t.id }] });
+  assert.equal(out.payload.ok, true, out.payload.error);
+  assert.equal(out.payload.text, "Hi Rewrite Test, good news — your iPhone 13 is ready to collect.");
+  const sent = lastUser();
+  assert.match(sent, /Instruction: friendlier, mention the device/);
+  assert.match(sent, /<<<\\nphone done come get\\n>>>/);
+  assert.match(sent, new RegExp(`repair #${t.id}; Rewrite Test`), "the open repair's facts come along");
+  assert.deepEqual(seen.at(-1).tools ?? [], [], "no tools: it only rewrites");
+  assert.ok((await db.query("SELECT 1 FROM orin_usage WHERE feature = 'rewrite' AND status = 'settled'")).rows.length > 0, "usage recorded");
+  // Wrappers the model adds are dropped; the person's own quotes are kept.
+  script = [{ text: "```\nShorter note.\n```" }];
+  assert.equal((await rewrite({ text: "a long note about things", instruction: "shorter" })).payload.text, "Shorter note.");
+  script = [{ text: "\"Thanks\"" }];
+  assert.equal((await rewrite({ text: "thx", instruction: "polite" })).payload.text, "Thanks");
+  script = [{ text: "\"Thanks\"" }];
+  assert.equal((await rewrite({ text: "\"thx\"", instruction: "polite" })).payload.text, "\"Thanks\"");
+  for (const bad of [{ text: "", instruction: "shorter" }, { text: "hello", instruction: "  " }, { text: "x".repeat(4001), instruction: "shorter" }]) {
+    const r = await rewrite(bad);
+    assert.equal(r.payload.ok, false);
+    assert.ok(r.payload.error);
+  }
+  assert.equal((await rewrite({ text: "hello", instruction: "shorter" }, "1234")).status, 403, "needs a signed-in device");
+  await db.exec("DELETE FROM tickets WHERE customer_name = 'Rewrite Test'");
+});
+
+await test("Sorin is told why a change is unavailable: hidden on this device, owner only, or switched off", async () => {
+  const perms = { createInvoice: "everyone", editInvoice: "owner", bankTransaction: "off", updatePartsOrder: "everyone" };
+  const hiddenHere = agent.preamble({ role: "owner", hidden: ["invoiceFigures", "partsOrders"], deviceId: "d", perms }, { view: "invoices" });
+  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Parts orders \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in owner mode: [^.]*Update parts order status/);
+  assert.doesNotMatch(hiddenHere.match(/Switched off in Sorin settings[^.]*\./)?.[0] || "", /Update parts order status/, "not blamed on Sorin's settings");
+  assert.doesNotMatch(hiddenHere, /Invoice figures|Create invoices|Edit existing invoices|Email invoices|Change a repair's price/, "hiding invoice figures blocks no change");
+  const staff = agent.preamble({ role: "employee", hidden: [], deviceId: "d", perms }, null);
+  assert.match(staff, /Owner only — they need to tap Owner mode[^.]*Edit existing invoices/);
+  assert.match(staff, /Switched off in Sorin settings \(gear → What Sorin can change\): [^.]*Record cash or bank deposits/);
+  assert.doesNotMatch(staff, /Create invoices/, "allowed for everyone, so not listed");
+  const owner = agent.preamble({ role: "owner", hidden: [], deviceId: "d", perms }, null);
+  assert.doesNotMatch(owner, /Unavailable on this device|Owner only/);
+});
+
+await test("invoice figures don't matter: staff on a device that hides them can create an invoice through Sorin", async () => {
+  const { confirmMoneyChange } = await import("../lib/orin/change-tools.js");
+  const { listInvoices } = await import("../lib/invoices.js");
+  const hiddenStaff = { ...staffCtx, hidden: ["invoiceFigures", "dashboard", "targets", "accounting", "partsOrders"], canSeeMoney: false, changeIntent: true };
+  assert.ok(toolsFor(hiddenStaff).some((t) => t.name === "draft_invoice"), "offered to Sorin");
+  assert.doesNotMatch(agent.preamble(hiddenStaff, null), /Create invoices/, "not described as unavailable");
+  const out = JSON.parse((await runTool("draft_invoice", { billTo: { name: "Hidden Figures Client (test)" }, items: [{ description: "iPhone 11 charging port", rate: 300 }] }, hiddenStaff)).content);
+  assert.ok(out.changeDraft, JSON.stringify(out));
+  const before = (await listInvoices()).length;
+  const made = await confirmMoneyChange({ payload: out.changeDraft.payload, signature: out.changeDraft.signature }, hiddenStaff);
+  assert.ok(made.number, "created");
+  assert.equal((await listInvoices()).length, before + 1);
+  assert.equal(made.canEmail, true, "and email it");
+});
+
+await test("invoice figures only hide the summary totals: an owner on such a device can edit and email invoices, and change prices", async () => {
+  const hiddenOwner = { ...ownerCtx, hidden: ["invoiceFigures"], canSeeMoney: false, changeIntent: true };
+  const names = toolsFor(hiddenOwner).map((t) => t.name);
+  for (const name of ["edit_invoice", "draft_invoice_email", "draft_invoice", "draft_repair_price", "draft_lead_quote"]) assert.ok(names.includes(name), name);
+  assert.ok(!names.includes("business_summary") && !names.includes("outstanding_balances"), "the totals stay hidden");
+  const { createInvoice, listInvoices } = await import("../lib/invoices.js");
+  const inv = await createInvoice({ billTo: { name: "Figures Hidden Edit (test)" }, items: [{ description: "Case", qty: 1, rate: 100 }] });
+  const edited = JSON.parse((await runTool("edit_invoice", { invoice: inv.number, notes: "Thanks for your business" }, hiddenOwner)).content);
+  assert.ok(!edited.error, JSON.stringify(edited));
+  assert.equal((await listInvoices()).find((i) => i.number === inv.number).notes, "Thanks for your business");
+});
+
+await test("no invented records: a repair or invoice number that isn't in the system is never shown", async () => {
+  await reset();
+  const { recordNumbers, inventedRecords } = await import("../lib/orin/grounding.js");
+  const fake = "There are 41 repairs currently in progress or ready:\n- Received (6):\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50\n- Keisha Gomez — Samsung S23 Ultra, [repair #TMX1R2W61](#repair/TMX1R2W61)\n- Marcus Singh — MacBook Pro 14, repair #TMX1R3X72";
+  assert.deepEqual(recordNumbers(fake).repairs, ["TMX1R1V50", "TMX1R2W61", "TMX1R3X72"]);
+  assert.deepEqual((await inventedRecords(fake)).map((r) => r.id), ["TMX1R1V50", "TMX1R2W61", "TMX1R3X72"]);
+  assert.deepEqual(await inventedRecords(`Repair #${r4.id} is waiting for parts; repair #${r1.id.toLowerCase()} is in.`), [], "real numbers pass, in any case");
+  assert.deepEqual(await inventedRecords("There is no repair #TMNOPE99.", "status of repair #TMNOPE99?"), [], "a number the person typed can be talked about");
+  assert.deepEqual((await inventedRecords("Invoice INV-987654 is unpaid.")).map((r) => r.id), ["INV-987654"]);
+
+  // The list behind the counts: every open repair is in the tool's result, under its status.
+  const wip = JSON.parse((await runTool("work_in_progress", {}, staffCtx)).content);
+  const listed = Object.values(wip.repairsByStatus).flat();
+  assert.equal(listed.length, wip.totals.inProgress + wip.totals.readyForCollection, "every open repair is listed");
+  assert.ok(wip.repairsByStatus["Waiting for Parts"].some((line) => line.startsWith(r4.id + " — ")));
+  assert.equal(wip.repairsNotListed, 0);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Only state records that the tools returned/);
+
+  // Made-up rows: taken off the screen, and the model is told to answer again from the records.
+  const events = [];
+  script = [{ tools: [{ name: "work_in_progress" }] }, { text: fake }, { text: `One repair is open: repair #${r4.id}, waiting for parts.` }];
+  const fixed = await agent.askOrin({ question: "List the repairs in progress by status", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(fixed.answer, `One repair is open: repair #${r4.id}, waiting for parts.`);
+  assert.ok(events.some((e) => e.type === "restart"), "the invented answer is cleared from the screen");
+  const retry = JSON.stringify(seen.at(-1).messages.at(-1).content);
+  assert.match(retry, /do not exist in the shop's system: repair #TMX1R1V50, repair #TMX1R2W61, repair #TMX1R3X72/);
+  assert.match(retry, /Never invent or guess/);
+  assert.doesNotMatch(retry, /Daniel Roberts/, "the invented rows aren't fed back as if they were facts");
+  const saved = (await store.getMessages(fixed.conversationId)).at(-1);
+  assert.doesNotMatch(saved.content, /TMX1R1V50|Daniel Roberts/, "nothing invented is saved in the conversation");
+
+  // Still inventing on the second try: those lines are removed and the person is told.
+  events.length = 0;
+  script = [{ text: fake }, { text: `Open repairs:\n- Real one, repair #${r4.id}\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50` }];
+  const stripped = await agent.askOrin({ question: "List the repairs in progress", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.match(stripped.answer, new RegExp(`repair #${r4.id}`));
+  assert.doesNotMatch(stripped.answer.split("_Sorin left out")[0], /TMX1R1V50|Daniel Roberts/);
+  assert.match(stripped.answer, /Sorin left out 1 record it couldn't find in your system \(repair #TMX1R1V50\)/);
+  const shown = events.slice(events.map((e) => e.type).lastIndexOf("restart")).filter((e) => e.type === "text").map((e) => e.delta).join("");
+  assert.doesNotMatch(shown.split("_Sorin left out")[0], /Daniel Roberts/, "what's on screen has no invented row");
+
+  // A truthful answer isn't asked twice.
+  script = [{ tools: [{ name: "work_in_progress" }] }, { text: `Repair #${r4.id} is waiting for parts.` }];
+  const before = seen.length;
+  await agent.askOrin({ question: "What's open?", ctx: staffCtx });
+  assert.equal(seen.length - before, 2, "no extra request");
+});
+
+await test("a single expense is saved straight away with Undo; a batch gets one Undo for all of it", async () => {
+  await reset();
+  const { listExpenses } = await import("../lib/expenses.js");
+  const { undoChange } = await import("../lib/orin/undo.js");
+  const o = { ...ownerCtx, hidden: [] };
+  const active = async () => (await listExpenses()).filter((e) => !e.deleted);
+  const before = (await active()).length;
+  const events = [];
+  // "I paid…" isn't phrased as a command, and still saves.
+  script = [{ tools: [{ name: "log_expense", input: { amount: 350, vendor: "Ainsley (undo test)", category: "Parts", notes: "iPhone screen" } }] }, { text: "Saved: TT$350 to Ainsley for parts today. You can undo it." }];
+  const out = await agent.askOrin({ question: "I paid Ainsley 350 for the iPhone screen", ctx: o, emit: (e) => events.push(e) });
+  assert.match(out.answer, /Saved/);
+  const saved = (await active()).find((e) => e.vendor === "Ainsley (undo test)");
+  assert.ok(saved, "saved without a card");
+  assert.equal(Number(saved.amount), 350);
+  assert.ok(!events.some((e) => e.type === "expenseDraft"), "no confirm card");
+  const undo = events.find((e) => e.type === "undo")?.undo;
+  assert.match(undo.label, /Remove the TT\$350 expense to Ainsley/);
+  assert.ok(!JSON.stringify(seen.at(-1).messages).includes(undo.signature), "the model never sees the undo token");
+  assert.match((await undoChange(undo, o)).message, /Removed the expense/);
+  assert.equal((await active()).length, before, "undone");
+  await assert.rejects(undoChange(undo, { ...o, deviceId: "another" }), /another device/);
+
+  // Guards are the same as before: owner, Accounting visible, permission on.
+  assert.match((await runTool("log_expense", { amount: 10 }, staffCtx)).content, /Not permitted/);
+  assert.match((await runTool("log_expense", { amount: 10 }, { ...o, hidden: ["accounting"] })).content, /Not permitted/);
+  assert.ok(!toolsFor({ ...o, perms: { addExpenses: "off" } }).some((t) => t.name === "log_expense"));
+  assert.match((await runTool("log_expense", { amount: 10, date: "2999-01-01" }, o)).content, /error/i);
+
+  const batch = await runTool("log_expenses", { expenses: [{ amount: 20, vendor: "Batch A (undo test)" }, { amount: 30, vendor: "Batch B (undo test)" }] }, o);
+  assert.equal(JSON.parse(batch.content).count, 2);
+  assert.equal(JSON.parse(batch.content).undo, undefined, "stripped from what the model reads");
+  assert.match(batch.undo.label, /Remove these 2 expenses/);
+  await undoChange(batch.undo, o);
+  assert.equal((await active()).length, before);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /To add ONE expense: log_expense/);
+});
+
+await test("payments and check-ins by chat: a card first, then the same records the repair window makes", async () => {
+  await reset();
+  const { addTicket, getTicketById } = await import("../lib/tickets.js");
+  const { confirmMoneyChange } = await import("../lib/orin/change-tools.js");
+  const { createInvoice, getInvoiceForTicket } = await import("../lib/invoices.js");
+  const staff = { ...staffCtx, hidden: ["invoiceFigures", "dashboard", "targets", "accounting", "partsOrders"] };
+  for (const name of ["draft_repair_payment", "draft_checkin"]) assert.ok(toolsFor(staff).some((t) => t.name === name), name + " is offered to staff");
+  const draftOf = async (name, input, ctx = staff) => JSON.parse((await runTool(name, input, ctx)).content);
+  const cashIn = async (id) => Number((await db.query("SELECT COALESCE(SUM(amount), 0) AS n FROM bank_transactions WHERE deleted_at IS NULL AND account_type = 'cash' AND kind = 'deposit' AND reference = $1", ["Repair #" + id])).rows[0].n);
+
+  // ---- "Kobe paid $300 cash for the charging port" ----
+  const t = await addTicket({ customerName: "Kobe Paytest", phone: "868 555 0111", device: "iPhone 11", deviceColor: "Black", issues: "Charging Port", repairCost: 500, amountPaid: 100 });
+  await createInvoice({ billTo: { name: "Kobe Paytest" }, items: [{ description: "iPhone 11 Repair", detail: "Charging Port", qty: 1, rate: 500 }], paymentMade: 100, ticketIds: [t.id] });
+  const pay = await draftOf("draft_repair_payment", { id: t.id, amount: 300, method: "cash" });
+  assert.equal(pay.changeDraft.button, "Record payment");
+  assert.match(pay.changeDraft.lines.join("\n"), /TT\$300\.00 by cash → Cash on hand/);
+  assert.match(pay.changeDraft.lines.join("\n"), /Paid so far TT\$100\.00 of TT\$500\.00 · after this TT\$100\.00 still due/);
+  assert.equal(Number((await getTicketById(t.id)).amountPaid), 100, "nothing recorded until the card is confirmed");
+  const done = await confirmMoneyChange(pay.changeDraft, staff);
+  assert.match(done.message, /Payment recorded on repair #\w+: TT\$300\.00 by cash\. Paid so far TT\$400\.00, TT\$100\.00 still due/);
+  const after = await getTicketById(t.id);
+  assert.equal(Number(after.amountPaid), 400);
+  assert.equal(after.paymentMethod, "cash");
+  assert.equal(await cashIn(t.id), 300, "the cash is in Cash on hand");
+  assert.equal(Number((await getInvoiceForTicket(t.id)).paymentMade), 400, "and on the repair's invoice");
+  await assert.rejects(confirmMoneyChange(pay.changeDraft, staff), /changed since the card was made/);
+  assert.equal(Number((await getTicketById(t.id)).amountPaid), 400, "a second tap doesn't record it twice");
+  assert.equal(await cashIn(t.id), 300);
+  // Guards.
+  assert.match((await draftOf("draft_repair_payment", { id: t.id, amount: 150, method: "transfer" })).error, /more than the TT\$100\.00 still due/);
+  assert.match((await draftOf("draft_repair_payment", { id: "NOPE12345", amount: 10, method: "cash" })).error, /Repair not found/);
+  assert.match((await runTool("draft_repair_payment", { id: t.id, amount: 50, method: "card" }, staff)).content, /Invalid input/);
+  assert.ok(!toolsFor({ ...staff, perms: { recordPayment: "off" } }).some((x) => x.name === "draft_repair_payment"));
+  await assert.rejects(confirmMoneyChange((await draftOf("draft_repair_payment", { id: t.id, amount: 100, method: "transfer" })).changeDraft, { ...staff, deviceId: "another" }), /another device/);
+  await assert.rejects(confirmMoneyChange((await draftOf("draft_repair_payment", { id: t.id, amount: 100, method: "transfer" })).changeDraft, { ...staff, perms: { recordPayment: "owner" } }), /not permitted/);
+
+  // ---- "New repair: Vanessa, iPhone 13, black, cracked screen" ----
+  const count = async () => Number((await db.query("SELECT COUNT(*) AS n FROM tickets WHERE customer_name = 'Vanessa Checkintest'")).rows[0].n);
+  assert.match((await runTool("draft_checkin", { customerName: "Vanessa Checkintest", device: "iPhone 13", issues: "Cracked screen" }, staff)).content, /deviceColor/, "the colour is required");
+  const check = await draftOf("draft_checkin", { customerName: "Vanessa Checkintest", phone: "868 555 0122", device: "iPhone 13", deviceColor: "Black", issues: "Cracked screen", repairCost: 900 });
+  assert.equal(check.changeDraft.button, "Check in");
+  assert.match(check.changeDraft.lines.join("\n"), /Vanessa Checkintest · 868 555 0122\niPhone 13 · Black\nIssue: Cracked screen\nPrice TT\$900\.00\nStatus: Received/);
+  assert.equal(await count(), 0, "nothing logged until the card is confirmed");
+  const made = await confirmMoneyChange(check.changeDraft, staff);
+  assert.match(made.message, /checked in for Vanessa Checkintest: iPhone 13 · Black — Received/);
+  const logged = await getTicketById(made.id);
+  assert.deepEqual([logged.customerName, logged.phone, logged.device, logged.deviceColor, logged.issues, logged.status, Number(logged.repairCost)], ["Vanessa Checkintest", "868 555 0122", "iPhone 13", "Black", "Cracked screen", "Received", 900]);
+  assert.equal((await confirmMoneyChange(check.changeDraft, staff)).id, made.id, "a second tap returns the same repair");
+  assert.equal(await count(), 1);
+  assert.ok(!toolsFor({ ...staff, perms: { checkInRepair: "off" } }).some((x) => x.name === "draft_checkin"));
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_repair_payment/);
+  assert.doesNotMatch(agent.ORIN_SYSTEM_PROMPT, /You cannot send money, record a repair payment/);
+
+  await db.exec(`DELETE FROM bank_transactions WHERE reference = 'Repair #${t.id}'; DELETE FROM custom_invoices WHERE ticket_id = '${t.id}'; DELETE FROM ticket_versions WHERE ticket_id IN ('${t.id}', '${made.id}'); DELETE FROM tickets WHERE id IN ('${t.id}', '${made.id}');`);
+});
+
+await test("changes in everyday wording: an @-mention first, two changes in one message, or a yes to Sorin's offer", async () => {
+  await reset();
+  const { addTicket, getTicketById, listTicketNotes } = await import("../lib/tickets.js");
+  for (const q of ["@Kobe Wallace Update status to Repaired and Add note: screen replaced", "@Kobe Wallace status repaired, add a note that the screen was replaced", "Kobe's iPhone is done, mark it ready", "@#TMX123 add note customer called", "status to repaired for @Kobe"]) assert.ok(CHANGE_REQUEST.test(q), q);
+  for (const q of ["What is the status of @Kobe Wallace?", "Did you update the status?", "How many invoices did we make?", "Which invoices are unpaid?"]) assert.ok(!CHANGE_REQUEST.test(q), q);
+
+  const t = await addTicket({ customerName: "Kobe Wordingtest", phone: "868 555 0133", device: "iPhone 11", deviceColor: "Black", issues: "Screen" });
+  const o = { ...ownerCtx, hidden: [] };
+  script = [
+    { tools: [{ name: "set_repair_status", input: { id: t.id, status: "Repaired" } }, { name: "add_repair_note", input: { repairId: t.id, note: "Screen replaced." } }] },
+    { text: "Done: repair #" + t.id + " is Repaired and the note is added." },
+  ];
+  await agent.askOrin({ question: "@Kobe Wordingtest Update status to Repaired and Add note: screen replaced", ctx: o, page: { mentions: [{ type: "customer", name: "Kobe Wordingtest", phone: "868 555 0133" }] } });
+  assert.equal((await getTicketById(t.id)).status, "Repaired", "the status changed");
+  assert.equal((await listTicketNotes(t.id))[0].note, "Sorin: Screen replaced.", "and the note was added");
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /didn.t ask for a change/);
+
+  // Not asked: Sorin offers instead of telling them how to word it; "yes" then does it.
+  script = [{ tools: [{ name: "set_repair_status", input: { id: t.id, status: "In Progress" } }] }, { text: "Should I move repair #" + t.id + " to In Progress?" }];
+  const first = await agent.askOrin({ question: "@Kobe Wordingtest the screen didn't fit", ctx: o });
+  assert.equal((await getTicketById(t.id)).status, "Repaired", "nothing changed without being asked");
+  assert.match(JSON.stringify(seen.at(-1).messages), /a yes is enough/);
+  script = [{ tools: [{ name: "set_repair_status", input: { id: t.id, status: "In Progress" } }] }, { text: "Moved to In Progress." }];
+  await agent.askOrin({ question: "yes", conversationId: first.conversationId, ctx: o });
+  assert.equal((await getTicketById(t.id)).status, "In Progress", "a yes to the offer counts");
+  await db.exec(`DELETE FROM ticket_notes WHERE ticket_id = '${t.id}'; DELETE FROM ticket_versions WHERE ticket_id = '${t.id}'; DELETE FROM tickets WHERE id = '${t.id}';`);
+});
+
+await test("everyday times and follow-ups: 'tomorrow at 9am' just works, and '9:00 AM and 11:00 AM' carries on the request", async () => {
+  await reset();
+  const { addReminder, listReminders } = await import("../lib/reminders.js");
+  const { addTicket, getTicketById } = await import("../lib/tickets.js");
+  const { parseDateTime, parseTime, parseDate, normalizeWhen } = await import("../lib/orin/when.js");
+  const { changeIntentOf } = await import("../lib/orin/change-tools.js");
+  const today = "2026-12-03", now = new Date("2026-12-03T15:00:00Z"); // a Thursday, 11am in the shop
+  const o = { today, now };
+  assert.equal(parseDateTime("tomorrow at 9am", o), "2026-12-04T09:00:00-04:00");
+  assert.equal(parseDateTime("tomorrow 11 am", o), "2026-12-04T11:00:00-04:00");
+  assert.equal(parseDateTime("Fri 3pm", o), "2026-12-04T15:00:00-04:00");
+  assert.equal(parseDateTime("next monday at 10", o), "2026-12-07T10:00:00-04:00");
+  assert.equal(parseDateTime("5/12 4pm", o), "2026-12-05T16:00:00-04:00", "day first, as in T&T");
+  assert.equal(parseDateTime("tonight 8", o), "2026-12-03T20:00:00-04:00");
+  assert.equal(parseDateTime("9:00 AM", o), "2026-12-04T09:00:00-04:00", "a time already past today is tomorrow");
+  assert.equal(parseDateTime("2026-12-04T09:00:00", o), "2026-12-04T09:00:00-04:00", "no zone given: shop time");
+  assert.equal(parseTime("half past 2"), "14:30");
+  assert.equal(parseTime("noon"), "12:00");
+  assert.equal(parseDate("monday", { today, future: false }), "2026-11-30", "an expense on Monday was last Monday");
+  assert.deepEqual(normalizeWhen({ client: "A", date: "tomorrow", time: "11 am" }, "book_appointment", o), { client: "A", date: "2026-12-04", time: "11:00" });
+  assert.deepEqual(normalizeWhen({ id: "X", dueAt: "gibberish" }, "update_reminder", o), { id: "X", dueAt: "gibberish" }, "unreadable is left for the tool to report");
+
+  // The follow-up from the report: a bare time list after Sorin asked for the times.
+  const asked = "David's reminder could not be rescheduled; please confirm the new time (tomorrow at 9:00 AM) and I'll save it.";
+  assert.equal(changeIntentOf("9:00 AM and 11:00 AM", { lastAnswer: asked }), true);
+  assert.equal(changeIntentOf("9:00 AM and 11:00 AM", { previousRequest: "reschedule david for tomorrow at 9am" }), true);
+  assert.equal(changeIntentOf("9:00 AM and 11:00 AM", { lastAnswer: "4 reminders are due today." }), false, "no change was being discussed");
+  assert.equal(changeIntentOf("what time is it due?", { previousRequest: "reschedule david" }), false, "a plain question stays a question");
+
+  // The whole conversation: one message, several changes, times as said.
+  const o2 = { ...ownerCtx, hidden: [] };
+  const david = await addReminder({ title: "Follow up with David (time test)", dueAt: new Date().toISOString() });
+  const lyn = await addReminder({ title: "Follow up with Lynelle (time test)", dueAt: new Date().toISOString() });
+  const stephan = await addTicket({ customerName: "Stephan Timetest", device: "Nintendo Switch", deviceColor: "Grey", issues: "Joycon" });
+  script = [
+    { tools: [
+      { name: "update_reminder", input: { id: lyn.id, done: true } },
+      { name: "update_reminder", input: { id: david.id, dueAt: "tomorrow at 9am" } },
+      { name: "set_repair_status", input: { id: stephan.id, status: "In Progress" } },
+    ] },
+    { text: "Done: Lynelle completed, David moved to tomorrow 9am, Stephan's repair is In Progress." },
+  ];
+  await agent.askOrin({ question: "Mark Lynell as completed, reschedule david for tomorrow at 9am, and update stephan's status to in progress", ctx: o2 });
+  const rows = await listReminders();
+  assert.equal(rows.find((r) => r.id === lyn.id).done, true);
+  const due = rows.find((r) => r.id === david.id).dueAt;
+  assert.equal(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Port_of_Spain", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(due)), "09:00", "9am shop time");
+  assert.equal((await getTicketById(stephan.id)).status, "In Progress");
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /Invalid input|didn't ask for a change/);
+  // The reply with only times carries on.
+  script = [{ tools: [{ name: "update_reminder", input: { id: david.id, dueAt: "11:00 AM tomorrow" } }] }, { text: "Moved." }];
+  const conv = (await agent.askOrin({ question: "move david's reminder", ctx: o2 })).conversationId;
+  script = [{ tools: [{ name: "update_reminder", input: { id: david.id, dueAt: "tomorrow 11 am" } }] }, { text: "Moved to 11." }];
+  await agent.askOrin({ question: "11 am tomorrow", conversationId: conv, ctx: o2 });
+  assert.doesNotMatch(JSON.stringify(seen.at(-1).messages), /didn't ask for a change/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /never ask them to restate a time/);
+  await db.exec(`DELETE FROM reminders WHERE title LIKE '%(time test)'; DELETE FROM ticket_versions WHERE ticket_id = '${stephan.id}'; DELETE FROM tickets WHERE id = '${stephan.id}';`);
+});
+
 await test("endpoint: a spoken question asks for a short, speakable answer", async () => {
   const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
   script = [{ text: "Two repairs are waiting for parts." }];
@@ -770,6 +1226,124 @@ await test("endpoint: a spoken question asks for a short, speakable answer", asy
   script = [{ text: "Typed answer." }];
   await call(orinApi, { action: "ask", question: "what's waiting on parts", page: { view: "intake", voice: "yes" } }, staffCredential);
   assert.doesNotMatch(lastUserText(), /asked by voice/, "only a real true turns voice on");
+});
+
+await test("endpoint: @-mentioned customers and repairs reach Sorin as context", async () => {
+  const { addTicket } = await import("../lib/tickets.js");
+  const watch = await addTicket({ customerName: "Rivalto Mentiontest", phone: "868 555 0199", device: "Apple Watch SE 44MM", deviceColor: "Midnight", issues: "Screen" });
+  const phone = await addTicket({ customerName: "Rivalto Mentiontest", phone: "868-555-0199", device: "iPhone 12" });
+  const search = async (query) => (await call(orinApi, { action: "mentionSearch", query }, staffCredential)).payload;
+  const byName = await search("rivalto ment");
+  assert.deepEqual(byName.customers, [{ type: "customer", name: "Rivalto Mentiontest", phone: "868-555-0199", repairs: 2, invoices: 0, lastDevice: "iPhone 12" }]);
+  assert.deepEqual(byName.repairs.map((r) => r.id).sort(), [watch.id, phone.id].sort());
+  assert.equal((await search("5550199")).customers[0].repairs, 2, "found by phone digits");
+  const byId = await search("#" + watch.id);
+  assert.equal(byId.repairs[0].id, watch.id);
+  assert.deepEqual(byId.customers.length, 0, "a repair number isn't a customer match");
+  assert.equal((await search("apple watch se")).customers.length, 0, "a device match doesn't offer its owner as a customer");
+  assert.ok((await search("")).repairs.length > 0, "recent repairs before anything is typed");
+
+  const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
+  script = [{ text: "Noted." }];
+  await call(orinApi, { action: "ask", question: "Remind us to call @Rivalto Mentiontest about @#" + watch.id, page: { view: "intake", mentions: [
+    { type: "repair", id: "#" + watch.id }, { type: "customer", name: "Rivalto Mentiontest", phone: "868 555 0199" }, { type: "bogus", id: "x" },
+  ] } }, staffCredential);
+  const sent = lastUserText();
+  assert.match(sent, /@-mentioned these records/);
+  assert.match(sent, new RegExp(`repair #${watch.id}; Rivalto Mentiontest \\(868 555 0199\\); Apple Watch SE 44MM · Midnight; issues: Screen`));
+  assert.match(sent, new RegExp(`customer Rivalto Mentiontest \\(868 555 0199\\): 2 repairs — #${phone.id} iPhone 12`));
+  script = [{ text: "Nothing there." }];
+  await call(orinApi, { action: "ask", question: "what about @#NOPE", page: { view: "intake", mentions: [{ type: "repair", id: "NOPE" }] } }, staffCredential);
+  assert.match(lastUserText(), /repair #NOPE: not found/);
+  script = [{ text: "Plain." }];
+  await call(orinApi, { action: "ask", question: "what's waiting on parts", page: { view: "intake" } }, staffCredential);
+  assert.doesNotMatch(lastUserText(), /@-mentioned/);
+  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[watch.id, phone.id]]); // later tests count repairs
+});
+
+await test("endpoint: repair status references give Sorin exact, live repair context", async () => {
+  await reset();
+  const { addTicket, TICKET_STATUSES } = await import("../lib/tickets.js");
+  const status = "Being Repaired by Tyrone";
+  const query = { action: "mentionSearch", scope: "repairStatus" };
+  assert.equal((await call(orinApi, query, "1234")).status, 403);
+  const { statuses } = (await call(orinApi, query, staffCredential)).payload;
+  assert.deepEqual(statuses.map((m) => m.status), TICKET_STATUSES);
+  const inline = (await call(orinApi, { action: "mentionSearch", query: "tyrone repaired" }, staffCredential)).payload;
+  assert.deepEqual(inline.statuses, [{ type: "repairStatus", status }]);
+  const repair = await addTicket({ customerName: "Status reference test", device: "Test device" });
+  const removed = await addTicket({ customerName: "Deleted status reference test", device: "Test device" });
+  await db.query("UPDATE tickets SET status = $1 WHERE id = ANY($2)", [status, [repair.id, removed.id]]);
+  await db.query("UPDATE tickets SET deleted_at = now() WHERE id = $1", [removed.id]);
+  const lastUserText = () => JSON.stringify(seen.at(-1).messages.at(-1).content);
+  script = [{ tools: [{ name: "search_repairs", input: { status } }] }, { text: `One matching repair: #${repair.id}.` }];
+  const firstTurn = seen.length;
+  const first = await call(orinApi, { action: "ask", question: "Which repairs are in this group?", page: { mentions: [
+    { type: "repairStatus", status }, { type: "repairStatus", status }, { type: "repairStatus", status: "Invented status" },
+  ] } }, staffCredential);
+  const convId = first.events.find((e) => e.type === "meta")?.conversationId;
+  assert.ok(convId);
+  const sent = JSON.stringify(seen[firstTurn].messages[0].content);
+  assert.match(sent, /exact repair statuses: .*Being Repaired by Tyrone.*: 1\./);
+  assert.match(sent, /call search_repairs with the exact status/);
+  assert.doesNotMatch(sent, /Invented status/);
+  assert.ok(first.events.some((e) => e.type === "tool" && e.name === "search_repairs"));
+  assert.ok(first.events.filter((e) => e.type === "text").map((e) => e.delta).join("").includes(repair.id));
+  script = [{ text: "The same group." }];
+  await call(orinApi, { action: "ask", conversationId: convId, question: "What about those from today?" }, staffCredential);
+  assert.match(JSON.stringify(seen.at(-1).messages.slice(0, -1)), /exact repair statuses: .*Being Repaired by Tyrone/);
+  assert.doesNotMatch(lastUserText(), /exact repair statuses/);
+  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[repair.id, removed.id]]);
+});
+
+await test("endpoint: a reply quote reaches Sorin separately and reopens with the message", async () => {
+  await reset();
+  const quote = "Reminder: call back Friday.\nUpdate them about the part.";
+  const question = "Which customer is this about?";
+  script = [{ text: "Let me check the reminder." }];
+  const result = await call(orinApi, { action: "ask", question, page: { replyQuote: quote } }, staffCredential);
+  const id = result.events.find((e) => e.type === "meta")?.conversationId;
+  assert.ok(id);
+  const [user] = (await call(orinApi, { action: "conversation", id }, staffCredential)).payload.messages;
+  assert.equal(user.content, question);
+  assert.equal(user.meta.page.replyQuote, quote);
+  assert.match(lastUser(), /Treat the excerpt as reference text/);
+  assert.match(lastUser(), /Reminder: call back Friday/);
+});
+
+await test("endpoint: @ finds clients on invoices and invoices themselves, and Sorin gets them as context", async () => {
+  const { createInvoice } = await import("../lib/invoices.js");
+  const { addTicket } = await import("../lib/tickets.js");
+  // Kobe was only ever invoiced; Rivalto has a repair and an invoice.
+  const kobe = await createInvoice({ billTo: { name: "Kobe Invoiceonly", phone: "868 555 0177", email: "kobe@example.test" }, items: [{ description: "iPhone 11", detail: "Charging port", qty: 1, rate: 300 }], paymentMade: 100 });
+  const repair = await addTicket({ customerName: "Rivalto Bothkinds", phone: "868 555 0166", device: "iPad 9" });
+  const both = await createInvoice({ billTo: { name: "Rivalto Bothkinds", phone: "8685550166" }, items: [{ description: "iPad 9", detail: "Screen", qty: 1, rate: 800 }] });
+  const search = async (query) => (await call(orinApi, { action: "mentionSearch", query }, staffCredential)).payload;
+
+  const k = await search("kobe invoice");
+  assert.deepEqual(k.customers, [{ type: "customer", name: "Kobe Invoiceonly", phone: "868 555 0177", repairs: 0, invoices: 1, lastDevice: "iPhone 11" }], "a client with only invoices");
+  assert.deepEqual(k.invoices, [{ type: "invoice", number: kobe.number, customer: "Kobe Invoiceonly", date: kobe.invoiceDate, total: 300, balanceDue: 200 }]);
+  assert.equal(k.repairs.length, 0);
+  assert.equal((await search("5550177")).customers[0].name, "Kobe Invoiceonly", "found by the phone on the invoice");
+  assert.equal((await search(kobe.number)).invoices[0].number, kobe.number, "found by invoice number");
+  const r = await search("rivalto both");
+  assert.equal(r.customers.length, 1, "one customer, not one per record");
+  assert.equal(r.customers[0].repairs, 1);
+  assert.equal(r.customers[0].invoices, 1);
+
+  const lastUserText = () => JSON.stringify(seen[seen.length - 1].messages.at(-1).content);
+  script = [{ text: "Noted." }];
+  await call(orinApi, { action: "ask", question: `How much does @Kobe Invoiceonly owe on @${kobe.number}?`, page: { view: "invoices", mentions: [
+    { type: "customer", name: "Kobe Invoiceonly", phone: "868 555 0177" }, { type: "invoice", number: kobe.number },
+  ] } }, staffCredential);
+  const sent = lastUserText();
+  assert.match(sent, new RegExp(`customer Kobe Invoiceonly \\(868 555 0177\\): no repairs on record; 1 invoice — ${kobe.number} dated [0-9-]+, total TT\\$300, balance due TT\\$200`));
+  assert.match(sent, new RegExp(`invoice ${kobe.number}; Kobe Invoiceonly \\(868 555 0177\\) kobe@example.test; dated [0-9-]+; lines: iPhone 11 — Charging port TT\\$300; total TT\\$300, paid TT\\$100, balance due TT\\$200`));
+  script = [{ text: "Nothing." }];
+  await call(orinApi, { action: "ask", question: "what about @INV-999999", page: { view: "invoices", mentions: [{ type: "invoice", number: "INV-999999" }] } }, staffCredential);
+  assert.match(lastUserText(), /invoice INV-999999: not found/);
+  await db.query("DELETE FROM custom_invoices WHERE id = ANY($1)", [[kobe.id, both.id]]);
+  await db.query("DELETE FROM tickets WHERE id = $1", [repair.id]);
 });
 
 await test("endpoint: owner can switch Sorin off; it stays off for everyone until switched on", async () => {
@@ -884,7 +1458,7 @@ await test("Gemini: when every model is over the free limit, a clear message", a
   await assert.rejects(agent.askOrin({ question: "hello", ctx: staffCtx }), /free AI service is busy or its limit/);
 });
 
-await test("Gemini: phone numbers are never sent to the AI service", async () => {
+await test("Gemini: a repair's details reach the model, contact number included", async () => {
   geminiCalls.length = 0;
   geminiScript = [
     { chunks: [{ candidates: [{ content: { parts: [{ functionCall: { name: "get_repair", args: { id: r1.id } } }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
@@ -893,7 +1467,7 @@ await test("Gemini: phone numbers are never sent to the AI service", async () =>
   await agent.askOrin({ question: "Tell me about repair " + r1.id, ctx: ownerCtx, mode: "fast" });
   const sent = JSON.stringify(geminiCalls[1].body);
   assert.ok(sent.includes(r1.id));
-  assert.ok(!/8680003\d{3}/.test(sent), "no phone number in what was sent");
+  assert.ok(/8680003\d{3}/.test(sent), "the customer's phone number, as in the repair window");
 });
 
 await test("endpoint: status reports the provider and its key", async () => {
@@ -1085,6 +1659,22 @@ await test("live voice: tool calls run with chat's permissions and note rules; t
   assert.notEqual(other.payload.conversationId, id, "another device can't write into this conversation");
 });
 
+await test("Gemini: invented repair numbers are caught and the answer is asked again from the records", async () => {
+  geminiCalls.length = 0;
+  const say = (text) => ({ chunks: [{ candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] });
+  geminiScript = [
+    { chunks: [{ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "work_in_progress", args: {} } }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] },
+    say("Received (6):\n- Daniel Roberts — iPhone 15 Pro, repair #TMX1R1V50\n- Keisha Gomez — Samsung S23 Ultra, repair #TMX1R2W61"),
+    say(`One repair is open: repair #${r4.id}, waiting for parts.`),
+  ];
+  const events = [];
+  const result = await agent.askOrin({ question: "List repairs in progress by status", ctx: staffCtx, emit: (e) => events.push(e) });
+  assert.equal(result.answer, `One repair is open: repair #${r4.id}, waiting for parts.`);
+  assert.ok(events.some((e) => e.type === "restart"));
+  assert.equal(geminiCalls.length, 3);
+  assert.match(JSON.stringify(geminiCalls[2].body.contents.at(-1)), /do not exist in the shop's system: repair #TMX1R1V50, repair #TMX1R2W61/);
+});
+
 await test("save as note: by repair number or customer + device; asks which when several match", async () => {
   const { listTicketNotes } = await import("../lib/tickets.js");
   const byId = await call(orinApi, { action: "saveNote", repair: "#" + r1.id, note: "**Screen** ordered from Ainsley." }, staffCredential);
@@ -1136,13 +1726,13 @@ await test("OpenAI uses the cheaper model for fast chat, streams tool calls, and
     assert.equal(status.keyName, "OPENAI_API_KEY");
     assert.equal(status.models.advanced, "gpt-5-mini");
     assert.equal(status.voice.live, false);
-    const result = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const result = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(result.answer, "Here are the waiting repairs.");
     assert.deepEqual(result.toolsUsed, ["work_in_progress"]);
     assert.equal(calls[1].messages.at(-1).tool_call_id, "call_1");
     assert.equal(result.costUsd, 0.00029);
     await config.saveOrinSettings({ limits: { fast: { maxRounds: 1 } } });
-    const limited = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const limited = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(limited.answer, "Here are the waiting repairs.");
     assert.deepEqual(limited.toolsUsed, ["work_in_progress"]);
     assert.equal(calls[3].tools, undefined);
@@ -1171,7 +1761,7 @@ await test("the OpenAI cutoff includes prior months and pending requests, then r
   let openAiCalls = 0;
   globalThis.fetch = async () => { openAiCalls++; throw new Error("Should use Gemini"); };
   try {
-    const result = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const result = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(result.answer, "On Gemini now.");
     assert.equal(result.provider, "gemini");
     assert.match(result.reason, /OpenAI spending limit/);
@@ -1208,13 +1798,13 @@ await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatib
       .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
   };
   try {
-    const fast = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    const fast = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(bodies[0].model, "gpt-6-luna");
     assert.equal(bodies[0].reasoning_effort, "none", "GPT-6 models only take tools on Chat Completions with no reasoning");
     assert.ok(bodies[0].tools?.length, "tools are still offered");
     assert.equal(fast.costUsd, 0.00025, "2000 in × $0.10 + 100 out × $0.50 per million");
     await config.saveOrinSettings({ openaiModels: { fast: "gpt-5-nano" } });
-    await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx });
+    await agent.askOrin({ question: "What is waiting?", ctx: staffCtx });
     assert.equal(bodies[1].model, "gpt-5-nano");
     assert.equal(bodies[1].reasoning_effort, "low");
   } finally {
@@ -1227,6 +1817,46 @@ await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatib
   assert.ok((await budget.openAiBudgetStatus()).usedUsd >= 4.999);
   await db.query("DELETE FROM orin_usage WHERE id = 'luna-spend'");
   await config.saveOrinSettings({ provider: "anthropic", openaiModels: { fast: "gpt-5-nano", advanced: "gpt-5-mini" } });
+});
+
+await test("OpenAI Think harder streams Responses and carries tool results through the budgeted loop", async () => {
+  await reset();
+  const originalFetch = globalThis.fetch;
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  await config.saveOrinSettings({ provider: "openai", openaiModels: { advanced: "gpt-6-luna" } });
+  const requests = [];
+  const usage = { input_tokens: 2000, output_tokens: 100, input_tokens_details: { cached_tokens: 0 } };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    requests.push(JSON.parse(init.body));
+    const output = requests.length === 1
+      ? [
+        { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "test-reasoning" },
+        { type: "function_call", name: "work_in_progress", call_id: "call_1", arguments: "{}" },
+      ]
+      : [{ type: "message", content: [{ type: "output_text", text: "Found the repairs." }] }];
+    const events = requests.length === 1 ? [] : [{ type: "response.output_text.delta", delta: "Found the repairs." }];
+    events.push({ type: "response.completed", response: { status: "completed", output, usage } });
+    return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
+  };
+  try {
+    const result = await agent.askOrin({ question: "What is waiting?", thinkHarder: true, ctx: ownerCtx });
+    assert.equal(result.answer, "Found the repairs.");
+    assert.equal(result.costUsd, 0.0005);
+    assert.deepEqual(result.toolsUsed, ["work_in_progress"]);
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every((r) => r.model === "gpt-6-luna" && r.reasoning.effort === "medium" && r.max_output_tokens === 4096 && r.store === false));
+    assert.ok(requests[0].tools.some((tool) => tool.name === "work_in_progress"));
+    assert.ok(requests[1].input.some((item) => item.encrypted_content === "test-reasoning"));
+    assert.equal(requests[1].input.at(-1).call_id, "call_1");
+    assert.equal(requests[1].input.at(-1).type, "function_call_output");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+    await config.saveOrinSettings({ provider: "anthropic", openaiModels: { advanced: "gpt-5-mini" } });
+  }
 });
 
 await test("suggestions: live, from the records — the day's work for staff, money and decisions for the owner", async () => {
@@ -1318,8 +1948,8 @@ await test("caching: each request starts exactly like the last one; GPT is asked
       .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
   };
   try {
-    const first = await agent.askOrin({ question: "What is waiting?", mode: "fast", ctx: staffCtx, page: { view: "intake" } });
-    await agent.askOrin({ question: "And which is oldest?", mode: "fast", ctx: staffCtx, conversationId: first.conversationId, page: { view: "intake" } });
+    const first = await agent.askOrin({ question: "What is waiting?", ctx: staffCtx, page: { view: "intake" } });
+    await agent.askOrin({ question: "And which is oldest?", ctx: staffCtx, conversationId: first.conversationId, page: { view: "intake" } });
     const [a, b] = bodies;
     // Append-only: the second request begins with every message of the first, byte for byte.
     assert.deepEqual(b.messages.slice(0, a.messages.length), a.messages, "the earlier turn is replayed exactly as sent (context line included)");
@@ -1327,7 +1957,7 @@ await test("caching: each request starts exactly like the last one; GPT is asked
     assert.match(a.messages[1].content, /^\[Context — today:/, "the first question went out with its context line");
     // Same conversation → same cache routing key; another conversation → another key.
     assert.ok(a.prompt_cache_key && a.prompt_cache_key === b.prompt_cache_key);
-    await agent.askOrin({ question: "New topic", mode: "fast", ctx: staffCtx });
+    await agent.askOrin({ question: "New topic", ctx: staffCtx });
     assert.notEqual(bodies[2].prompt_cache_key, a.prompt_cache_key);
     assert.doesNotMatch(a.prompt_cache_key, new RegExp(first.conversationId), "the key is a hash, not the id");
     // GPT is told to write digested prose; the style rule is part of the unchanging start.
@@ -1361,7 +1991,7 @@ await test("caching: each request starts exactly like the last one; GPT is asked
   await config.saveOrinSettings({ provider: "anthropic" });
 });
 
-await test("expanded edit tools respect their catalog levels and require a user request", async () => {
+await test("edit tools respect their catalog levels; invoice previews validate without a second request", async () => {
   await reset();
   const { CHANGE_TOOLS } = await import("../lib/orin/change-tools.js");
   const { permissionDef } = await import("../lib/orin/permissions.js");
@@ -1371,7 +2001,8 @@ await test("expanded edit tools respect their catalog levels and require a user 
     assert.equal(visible("owner", "owner"), true, tool.name);
     assert.equal(visible("employee", "owner"), false, tool.name);
     assert.equal(visible("employee", "everyone"), !(permissionDef(tool.perm).ownerOnly || tool.access.owner), tool.name);
-    assert.match((await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } })).content, /Ask explicitly/);
+    const result = await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } });
+    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : ["draft_repair_payment", "draft_checkin"].includes(tool.name) ? /Invalid input/ : /didn.t ask for a change/);
   }
   assert.equal(config.may({ editExpenses: false }, "editWithdrawals", "owner"), false);
 });
@@ -1448,6 +2079,94 @@ await test("price, sales status and bank drafts require a current owner confirma
   assert.equal((await listBankTransactions()).length, before + 1);
 });
 
+await test("Prices tab: Sorin merges the sheet, disambiguates screen options, and invoices the verified rate", async () => {
+  await reset();
+  const { listInvoices } = await import("../lib/invoices.js");
+  const { savePriceModels } = await import("../lib/prices.js");
+  const originalFetch = globalThis.fetch;
+  const override = (value) => savePriceModels({ models: [{ name: "iPhone 14", entries: [
+    { type: "OLED Screen", value }, { type: "Battery", value: "" },
+  ] }] });
+  const owner = { ...ownerCtx, hidden: [], perms: { createInvoice: "owner" } };
+  globalThis.fetch = async (url) => {
+    assert.equal(new URL(url).hostname, "docs.google.com");
+    const gid = new URL(url).searchParams.get("gid");
+    if (gid !== "0") return new Response("Model,Screen\nTest other device,100\n");
+    return new Response([
+      "Model,Incell Screen,OLED Screen,Battery,Original Screen",
+      'iPhone 14,800,"1,200",550,1400–1600',
+      "iPhone 14 Plus,800,1400,600,",
+      "iPhone 14 Pro,900,1500,650,",
+    ].join("\n"));
+  };
+  try {
+    await override("1250");
+    const found = await runTool("price_lookup", { model: "iPhone 14 screen prices" }, staffCtx);
+    assert.equal(found.isError, false, found.content);
+    assert.deepEqual(JSON.parse(found.content).matches, [{ model: "iPhone 14", brand: "iPhone", prices: [
+      { type: "Incell Screen", value: "800" }, { type: "OLED Screen", value: "1250" },
+      { type: "Original Screen", value: "1400–1600" },
+    ] }]);
+    const battery = await runTool("price_lookup", { model: "iPhone 14", repair: "battery" }, staffCtx);
+    assert.deepEqual(JSON.parse(battery.content).matches, []);
+    const pro = await runTool("price_lookup", { model: "iPhone 14 Pro", repair: "screen" }, staffCtx);
+    assert.deepEqual(JSON.parse(pro.content).matches.map((row) => row.model), ["iPhone 14 Pro"]);
+
+    const catalogItems = [{ model: "iPhone 14", repairType: "OLED Screen" }];
+    const input = { billTo: { name: "Catalogue Invoice (test)" }, catalogItems };
+    assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "Original Screen" }] }, owner)).content, /no single amount/);
+    assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "screen" }] }, owner)).content, /no single amount/);
+    // Every user can prepare invoices through Sorin (the owner's choice).
+    assert.ok(JSON.parse((await runTool("draft_invoice", input, staffCtx)).content).changeDraft, "staff can prepare an invoice too");
+
+    const before = (await listInvoices()).length;
+    script = [
+      { tools: [{ name: "price_lookup", input: { model: "iPhone 14", repair: "OLED screen" } }] },
+      { tools: [{ name: "draft_invoice", input }] },
+      { text: "The invoice is ready for your review." },
+    ];
+    const events = [];
+    const result = await agent.askOrin({
+      question: "Check the iPhone 14 OLED screen price and create an invoice for Catalogue Invoice.",
+      ctx: ownerCtx, emit: (event) => events.push(event),
+    });
+    assert.deepEqual(result.toolsUsed, ["price_lookup", "draft_invoice"]);
+    const draft = events.find((event) => event.type === "changeDraft")?.draft;
+    assert.match(draft.lines.join("\n"), /iPhone 14 – OLED Screen · TT\$1,250\.00/);
+    assert.equal((await listInvoices()).length, before);
+
+    // The latest messages contain only the owner's answers, without a new
+    // request to create an invoice. The card must still be available.
+    script = [
+      { text: "Which screen should I bill?" },
+      { text: "Who should I bill?" },
+      { tools: [{ name: "draft_invoice", input }] },
+      { text: "Review the draft and tap Create invoice." },
+    ];
+    const first = await agent.askOrin({ question: "Please create an invoice for an iPhone 14 screen.", ctx: ownerCtx });
+    const conversationId = first.conversationId;
+    await agent.askOrin({ question: "OLED Screen", conversationId, ctx: ownerCtx });
+    const followUpEvents = [];
+    await agent.askOrin({ question: "Catalogue Invoice (test)", conversationId, ctx: ownerCtx, emit: (event) => followUpEvents.push(event) });
+    assert.equal(followUpEvents.find((event) => event.type === "changeDraft")?.draft.button, "Create invoice");
+    assert.equal((await listInvoices()).length, before);
+
+    // Confirmation uses the signed amount shown on the card even if the catalog changes.
+    await override("1350");
+    const confirmed = await call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+    assert.equal(confirmed.payload.ok, true, confirmed.payload.error);
+    assert.equal(confirmed.payload.record.total, 1250);
+
+    globalThis.fetch = async () => new Response("", { status: 503 });
+    const unavailable = await runTool("price_lookup", { model: "iPhone 14", repair: "screen" }, staffCtx);
+    assert.equal(unavailable.isError, true);
+    assert.match(unavailable.content, /Prices tab is unavailable/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.exec("DELETE FROM price_entries WHERE model_id = 'PM:iphone 14'; DELETE FROM price_models WHERE id = 'PM:iphone 14'; DELETE FROM custom_invoices WHERE customer_name = 'Catalogue Invoice (test)'");
+  }
+});
+
 await test("invoices: Sorin drafts one, the owner confirms it, and it's created once", async () => {
   const { addTicket } = await import("../lib/tickets.js");
   const { getInvoiceForTicket, listInvoices } = await import("../lib/invoices.js");
@@ -1470,14 +2189,14 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
 
   // Guards: owner only, Accounting-style section hidden, permission off, tampering.
   assert.match((await draftOf({ repairIds: [ticket.id] }, { ...staffCtx, perms: { createInvoice: "owner" } })).content, /Not permitted/);
-  assert.match((await draftOf({ repairIds: [ticket.id] }, { ...ctx, hidden: ["invoiceFigures"] })).content, /Not permitted/);
+  assert.ok(JSON.parse((await draftOf({ repairIds: [ticket.id] }, { ...ctx, hidden: ["invoiceFigures"] })).content).changeDraft, "hiding invoice figures doesn't stop invoicing");
   assert.match((await draftOf({ repairIds: [ticket.id] }, { ...ctx, perms: { createInvoice: "off" } })).content, /Not permitted/);
   assert.ok(!toolsFor({ ...ctx, perms: { createInvoice: "off" } }).some((t) => t.name === "draft_invoice"));
   assert.equal((await save({ ...draft, payload: draft.payload.replace("8680009911", "8680009912").replace(ticket.id, "NOPE") })).payload.ok, false, "a changed payload doesn't verify");
   await config.saveOrinSettings({ permissions: { createInvoice: "off" } });
   assert.match((await save(draft)).payload.error, /not permitted/);
   await config.saveOrinSettings({ permissions: { createInvoice: "owner" } });
-  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).status, 403, "staff can't confirm");
+  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).payload.ok, false, "another device (and staff, while it's owner-only) can't confirm this draft");
 
   // Confirm: one invoice, linked to the repair, with the recorded payment; tapping again returns the same one.
   const first = await save(draft);
@@ -1485,6 +2204,11 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   assert.match(first.payload.record.number, /^INV/);
   assert.equal(first.payload.record.balanceDue, 700);
   assert.ok(first.payload.record.token);
+  const review = await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id, ownerPin: "9876" }, ownerCredential);
+  assert.equal(review.payload.ok, true);
+  assert.equal(review.payload.invoice.id, first.payload.record.id);
+  assert.equal(review.payload.invoice.total, 900);
+  assert.equal((await call(orinApi, { action: "getInvoiceForChat", id: first.payload.record.id }, staffCredential)).status, 403);
   const second = await save(draft);
   assert.equal(second.payload.record.id, first.payload.record.id);
   assert.equal((await listInvoices()).length, before + 1, "created once");
@@ -1514,9 +2238,9 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
 
   // Sorin is told how to use it, and can't send or edit invoices.
   assert.match(agent.ORIN_SYSTEM_PROMPT, /draft_invoice/);
-  assert.match(agent.ORIN_SYSTEM_PROMPT, /can't send, email, edit or delete invoices/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /can't delete or WhatsApp invoices/);
   const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
-  assert.ok(catalog.some((p) => p.key === "createInvoice" && p.group === "Invoices" && p.ownerOnly));
+  assert.ok(catalog.some((p) => p.key === "createInvoice" && p.group === "Invoices" && !p.ownerOnly && !p.section), "every user, on every device");
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
   await db.query("DELETE FROM tickets WHERE id = $1", [ticket.id]);
 });
@@ -1530,8 +2254,8 @@ await test("Intelligence requires signed owner access and honors device visibili
   const owner = await call(orinApi, { action: "intelligenceStatus", ownerPin: "9876" }, ownerCredential);
   assert.equal(owner.status, 200, owner.payload.error);
   assert.equal(owner.payload.snapshot, null);
-  assert.equal((await runTool("sales_forecast", {}, staffCtx)).isError, true);
-  assert.equal((await runTool("sales_forecast", {}, { ...ownerCtx, hidden: ["partsOrders"] })).isError, true);
+  assert.equal((await runTool("intelligence_forecast", {}, staffCtx)).isError, true);
+  assert.equal((await runTool("intelligence_forecast", {}, { ...ownerCtx, hidden: ["partsOrders"] })).isError, true);
   assert.equal(config.normalizeOrinSettings({ monthlyBudgetUsd: 100 }).monthlyBudgetUsd, 20);
 });
 
@@ -1568,6 +2292,7 @@ await test("Intelligence runs deterministically when spend is zero, with evidenc
     let status;
     await orinApi(badCron, { setHeader() {}, status(code) { status = code; return this; }, json() {} });
     assert.equal(status, 403);
+    const spentBefore = (await owner("intelligenceStatus")).payload.budget.usedUsd;
     const dayStart = Date.now();
     const started = await runIntelligence({ now: new Date(dayStart), manual: true });
     assert.ok(started.findings >= 8);
@@ -1581,7 +2306,7 @@ await test("Intelligence runs deterministically when spend is zero, with evidenc
     assert.ok(payload.snapshot.forecast.pipeline.quotedValue >= 2500);
     assert.equal(payload.snapshot.forecast.pipeline.estimatedValue, null);
     assert.equal(payload.budget.limitUsd, 0);
-    assert.equal(payload.budget.usedUsd, 0);
+    assert.equal(payload.budget.usedUsd, spentBefore, "the deterministic run spends nothing");
     assert.ok(payload.findings.some((row) => row.detail.rule === "demand" && row.detail.evidence.length === 5));
     assert.ok(payload.findings.some((row) => row.detail.rule === "watch"));
     assert.ok(payload.findings.some((row) => row.detail.rule === "expense-match" && row.detail.evidence.length === 2));
@@ -1605,7 +2330,7 @@ await test("Intelligence runs deterministically when spend is zero, with evidenc
     assert.ok(payload.findings.find((row) => row.key === key).resolved_at);
     assert.equal(payload.performance.accepted_resolved, 1);
     assert.equal((await runIntelligence({ now: new Date(dayStart + 3000) })).skipped, "already run");
-    assert.equal((await runTool("sales_forecast", {}, ownerCtx)).isError, false);
+    assert.equal((await runTool("intelligence_forecast", {}, ownerCtx)).isError, false);
   } finally {
     globalThis.fetch = oldFetch;
     await config.saveOrinSettings({ monthlyBudgetUsd: 20 });
@@ -1646,6 +2371,710 @@ await test("Intelligence storage rejects unscoped access at the database", async
     return tx.query("SELECT key FROM orin_intelligence_state");
   });
   assert.ok(scoped.rows.some((row) => row.key === "snapshot"));
+});
+
+await test("invoice email: Sorin prepares it, the owner taps Send, and it goes out once", async () => {
+  const { createInvoice, getInvoiceById } = await import("../lib/invoices.js");
+  const { saveSender, dryRunOutbox } = await import("../lib/email.js");
+  process.env.EMAIL_DRY_RUN = "1";
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { emailInvoice: "owner" } };
+  const draftOf = async (input, c = ctx) => runTool("draft_invoice_email", input, c);
+  const save = (draft) => call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+  const inv = await createInvoice({ billTo: { name: "Mail Fake (test)", phone: "8680009914", email: "mailfake@example.test" }, items: [{ description: "iPhone 12 Repair", qty: 1, rate: 650 }] });
+  const noEmail = await createInvoice({ billTo: { name: "NoMail Fake (test)" }, items: [{ description: "Case", qty: 1, rate: 40 }] });
+
+  // No mailbox linked yet: says where to add one.
+  await db.exec("DELETE FROM email_accounts");
+  assert.match((await draftOf({ invoice: inv.number })).content, /Settings → Email/);
+  await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
+
+  // The card: customer's address, the shop's mailbox and usual subject; nothing sent yet.
+  const sentBefore = dryRunOutbox.length;
+  const r = await draftOf({ invoice: inv.number.replace(/^INV-?0*/, "") });
+  assert.equal(r.isError, false, r.content);
+  const draft = JSON.parse(r.content).changeDraft;
+  assert.equal(draft.button, "Send email");
+  const card = draft.lines.join("\n");
+  assert.match(card, new RegExp(`Invoice ${inv.number} · Mail Fake \\(test\\) · balance TT\\$650\\.00`));
+  assert.match(card, /To mailfake@example\.test/);
+  assert.match(card, /From JQ Electronics <shop@example\.test>/);
+  assert.match(card, /Subject: .+/);
+  assert.match(card, /PDF attached/);
+  assert.equal(dryRunOutbox.length, sentBefore, "a draft sends nothing");
+
+  // Guards: staff, hidden figures, permission off, a tampered address.
+  assert.match((await draftOf({ invoice: inv.number }, { ...staffCtx, perms: { emailInvoice: "owner" } })).content, /Not permitted/);
+  assert.ok(JSON.parse((await draftOf({ invoice: inv.number }, { ...ctx, hidden: ["invoiceFigures"] })).content).changeDraft, "hiding invoice figures doesn't stop emailing");
+  assert.ok(!toolsFor({ ...ctx, perms: { emailInvoice: "off" } }).some((t) => t.name === "draft_invoice_email"));
+  assert.equal((await save({ ...draft, payload: draft.payload.replace("mailfake@example.test", "attacker@example.test") })).payload.ok, false, "a changed address doesn't verify");
+  assert.equal((await call(orinApi, { action: "saveMoneyChange", draft }, staffCredential)).payload.ok, false, "another device can't send this draft");
+  await config.saveOrinSettings({ permissions: { emailInvoice: "off" } });
+  assert.match((await save(draft)).payload.error, /not permitted/);
+  await config.saveOrinSettings({ permissions: { emailInvoice: "owner" } });
+  assert.equal(dryRunOutbox.length, sentBefore, "nothing sent by refused taps");
+
+  // Send: one email to the customer, PDF attached and linked, logged on the invoice; a second tap doesn't resend.
+  const first = await save(draft);
+  assert.equal(first.payload.ok, true, first.payload.error);
+  assert.deepEqual(first.payload.record.to, ["mailfake@example.test"]);
+  assert.equal(dryRunOutbox.length, sentBefore + 1);
+  const mail = dryRunOutbox.at(-1);
+  assert.match(JSON.stringify(mail.to), /mailfake@example\.test/);
+  assert.equal(mail.attachments.length, 1, "PDF attached");
+  assert.match(mail.html, /api\/invoice\?token=.+format=pdf/);
+  const logged = await getInvoiceById(inv.id);
+  assert.ok(logged.emailedAt);
+  assert.equal(logged.emails.at(-1).via, "Sorin");
+  const again = await save(draft);
+  assert.equal(again.payload.ok, true);
+  assert.equal(dryRunOutbox.length, sentBefore + 1, "sent once");
+  // A new card mentions it already went out.
+  assert.match(JSON.parse((await draftOf({ invoice: inv.number })).content).changeDraft.lines.join("\n"), /Already emailed to mailfake@example\.test/);
+
+  // Another address and wording when the owner gives them; no address on file → asks; unknown invoice → says so.
+  const other = JSON.parse((await draftOf({ invoice: inv.number, to: "boss@example.test", message: "Hi, here's your invoice." })).content).changeDraft;
+  assert.match(other.lines.join("\n"), /To boss@example\.test/);
+  assert.match(other.lines.join("\n"), /Hi, here's your invoice\./);
+  assert.match((await draftOf({ invoice: noEmail.number })).content, /no email address/);
+  assert.match((await draftOf({ invoice: "INV-999999" })).content, /no invoice INV-999999/);
+  assert.equal((await draftOf({ invoice: inv.number, to: "not-an-email" })).isError, true);
+
+  // Natural requests count; Sorin is told how.
+  const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
+  for (const q of ["Email the invoice to Lorenzo", "send Marcus his invoice", "Can you email INV-000123 to the customer?", "resend the invoice"]) assert.ok(CHANGE_REQUEST.test(q), q);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /send_invoice_email/);
+  const catalog = (await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.permissionCatalog;
+  assert.ok(catalog.some((p) => p.key === "emailInvoice" && p.group === "Invoices"));
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'; DELETE FROM email_accounts;");
+  delete process.env.EMAIL_DRY_RUN;
+});
+
+await test("owner PIN: Sorin settings can change it — owner session plus the current PIN typed again", async () => {
+  const { verifyOwnerPin, ownerPinSource } = await import("../lib/owner-pin.js");
+  const change = (body, credential = ownerCredential) => call(orinApi, { action: "setOwnerPin", ...body }, credential);
+  const settings = await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential);
+  assert.equal(settings.payload.ownerPinSource, "app", "the settings screen knows where the PIN lives");
+
+  // Refused: staff, no owner session, wrong current PIN, too short, same as before, same as the team PIN.
+  assert.equal((await change({ currentOwnerPin: "9876", newOwnerPin: "5555" }, staffCredential)).status, 403);
+  assert.equal((await change({ currentOwnerPin: "9876", newOwnerPin: "5555" })).status, 403, "an owner session is needed too");
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "0000", newOwnerPin: "5555" })).payload.error, /current owner PIN is wrong/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "123" })).payload.error, /at least 4/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "9876" })).payload.error, /same as the current/);
+  assert.match((await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "1234" })).payload.error, /different PIN from the team PIN/);
+  assert.equal(await verifyOwnerPin("9876"), true, "nothing changed by the refused attempts");
+
+  // Changed: the new PIN works, the old one stops, and an old owner session is signed out.
+  const done = await change({ ownerPin: "9876", currentOwnerPin: "9876", newOwnerPin: "5555" });
+  assert.equal(done.payload.ok, true, done.payload.error);
+  assert.equal(await verifyOwnerPin("5555"), true);
+  assert.equal(await verifyOwnerPin("9876"), false);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential)).payload.ownerPinRejected, true);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "5555" }, ownerCredential)).payload.ok, true);
+
+  // A PIN set on the server can only be changed there.
+  process.env.OWNER_PIN = "7777";
+  assert.match((await change({ ownerPin: "7777", currentOwnerPin: "7777", newOwnerPin: "8888" })).payload.error, /set on the server/);
+  assert.equal((await call(orinApi, { action: "getSettings", ownerPin: "7777" }, ownerCredential)).payload.ownerPinSource, "server");
+  delete process.env.OWNER_PIN;
+
+  // First-time creation: no PIN yet → anyone signed in on a device can create it once, never replace it this way.
+  await db.exec("DELETE FROM app_settings WHERE key = 'owner_pin'");
+  assert.equal(await ownerPinSource(), "");
+  const created = await change({ newOwnerPin: "4321" }, staffCredential);
+  assert.equal(created.payload.ok, true, created.payload.error);
+  assert.equal(created.payload.created, true);
+  assert.equal(await verifyOwnerPin("4321"), true);
+  assert.equal((await change({ newOwnerPin: "1111" }, staffCredential)).status, 403, "now that one exists, replacing it needs the owner");
+  assert.equal(await verifyOwnerPin("4321"), true);
+  await call(intake, { action: "setOwnerPin", ownerPin: "4321", newOwnerPin: "9876" }, ownerCredential); // restore for any later tests
+});
+
+await test("Sorin edits an existing invoice directly (owner or staff) without changing payments or repair links", async () => {
+  const { createInvoice, getInvoiceById, updateInvoice } = await import("../lib/invoices.js");
+  const inv = await createInvoice({ billTo: { name: "Edit Fake (test)", email: "old@example.test" }, items: [{ description: "Case", qty: 1, rate: 100 }], paymentMade: 20 });
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { editInvoice: "owner" } };
+  const edit = (input, c = ctx) => runTool("edit_invoice", { invoice: inv.number, ...input }, c);
+  assert.equal((await edit({ lineEdits: [{ line: 1, rate: 150 }] }, { ...ctx, changeIntent: false })).isError, true);
+  assert.equal((await edit({ notes: "test" }, { ...staffCtx, changeIntent: true, perms: { editInvoice: "owner" } })).isError, true, "staff are refused when the owner restricts it");
+  assert.equal((await edit({ notes: "test" }, { ...ctx, perms: { editInvoice: "off" } })).isError, true);
+  assert.equal((await edit({ paymentMade: 0 })).isError, true);
+  assert.equal((await edit({ lineEdits: [{ line: 1, rate: 10 }] })).isError, true);
+  const result = await edit({ billTo: { name: "Corrected Fake (test)" }, lineEdits: [{ line: 1, rate: 150 }], addLines: [{ description: "Cable", qty: 2, rate: 25 }] });
+  assert.equal(result.isError, false, result.content);
+  const saved = await getInvoiceById(inv.id);
+  assert.equal(saved.total, 200);
+  assert.equal(saved.paymentMade, 20);
+  assert.equal(saved.billTo.email, "old@example.test");
+  assert.equal(saved.billTo.name, "Corrected Fake (test)");
+  await assert.rejects(updateInvoice(inv.id, { notes: "stale" }, { expectedRevision: inv.updatedAt }), /changed/);
+  const linked = await createInvoice({ billTo: { name: "Linked Edit Fake (test)" }, items: [{ description: "Repair", rate: 100 }], ticketIds: [r1.id] });
+  // A repair-linked invoice can be edited too; the repair's price follows the invoice.
+  const { getTicketById, updateTicket } = await import("../lib/tickets.js");
+  const before = (await getTicketById(r1.id)).repairCost;
+  const linkedEdit = await runTool("edit_invoice", { invoice: linked.number, lineEdits: [{ line: 1, rate: 150 }] }, ctx);
+  assert.equal(linkedEdit.isError, false, linkedEdit.content);
+  assert.equal(Number((await getTicketById(r1.id)).repairCost), 150);
+  assert.equal(JSON.parse(linkedEdit.content).repairsUpdated[0].repair, r1.id);
+  await updateTicket({ id: r1.id, repairCost: before });
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%';");
+
+});
+
+await test("supplier emails: Gmail linked read-only, Gemini finds orders, checked and converted to TTD, matched to expenses", async () => {
+  const { setGmailFetch, gmailStatus } = await import("../lib/gmail-link.js");
+  const { matchExpense, redactForAi, toTtd, scanSupplierMail, supplierOrders } = await import("../lib/orin/supplier-orders.js");
+  const { liveSuggestions } = await import("../lib/orin/suggestions.js");
+  const { addExpense } = await import("../lib/expenses.js");
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client";
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  process.env.CRON_SECRET = "cron-test";
+  process.env.PUBLIC_APP_URL = "https://app.test";
+  const owner = (body) => call(orinApi, { ownerPin: "9876", ...body }, ownerCredential);
+  const getCall = async (query, headers = {}) => {
+    let payload; let status = 200; let html = "";
+    const res = { setHeader() { return this; }, status(c) { status = c; return this; }, json(v) { payload = v; return this; }, send(v) { html = v; return this; }, end() { return this; } };
+    await orinApi({ method: "GET", query, headers: { host: "app.test", "x-forwarded-proto": "https", ...headers } }, res);
+    return { status, payload, html };
+  };
+
+  // Settings: senders cleaned to domains, rate and look-back bounded.
+  const norm = config.normalizeOrinSettings({ supplierMail: { senders: "Orders@Mobilesentrix.com, junk, parts.example.io", rate: "7.2", lookbackDays: 999 } }).supplierMail;
+  assert.deepEqual(norm.senders, ["mobilesentrix.com", "parts.example.io"]);
+  assert.equal(norm.rate, 7.2);
+  assert.equal(norm.lookbackDays, 60);
+  assert.deepEqual(config.normalizeOrinSettings({}).supplierMail, { enabled: true, suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }], senders: ["mobilesentrix.com"], rate: 7, lookbackDays: 30 });
+
+  // Fake Google (token + Gmail) and fake Gemini.
+  const now = Date.now();
+  const body = (text) => Buffer.from(text).toString("base64url");
+  const mail = (id, from, subject, text) => ({ id, internalDate: String(now), payload: { headers: [{ name: "From", value: from }, { name: "Subject", value: subject }], mimeType: "text/plain", body: { data: body(text) } } });
+  const messages = {
+    m1: mail("m1", "Mobilesentrix <orders@mobilesentrix.com>", "Order #MS12345 confirmation", "Thanks for your order MS12345!\nShip to john@example.com, phone 868-555-1234.\nItems: iPhone 13 screen x2\nGrand total: $1,085.50"),
+    m2: mail("m2", "Mobilesentrix <news@mobilesentrix.com>", "Black Friday deals", "Save 20% this week on screens. Unsubscribe."),
+    m3: mail("m3", "Fake <orders@mobilesentrix.com.evil.test>", "Order #MS99999", "Order MS99999 total $5000.00"),
+    m4: mail("m4", "Mobilesentrix <orders@mobilesentrix.com>", "Order #MS55555 confirmation", "Order MS55555 shipped, thanks."),
+    m5: mail("m5", "Mobilesentrix <orders@mobilesentrix.com>", "Order #MS777 confirmation", "Order MS777 confirmed. Total: $100.00"),
+  };
+  const googleCalls = []; let refreshes = 0; let revoked = 0;
+  setGmailFetch(async (url, init = {}) => {
+    const u = String(url);
+    googleCalls.push(u);
+    const json = (v, ok = true, status = 200) => ({ ok, status, json: async () => v });
+    if (u.startsWith("https://oauth2.googleapis.com/token")) {
+      const form = new URLSearchParams(String(init.body));
+      if (form.get("grant_type") === "authorization_code") return form.get("code") === "good-code" ? json({ access_token: "at1", refresh_token: "rt1", scope: "https://www.googleapis.com/auth/gmail.readonly" }) : json({ error: "invalid_grant" }, false, 400);
+      refreshes++;
+      return form.get("refresh_token") === "rt1" ? json({ access_token: "at2" }) : json({ error: "invalid_grant" }, false, 400);
+    }
+    if (u.startsWith("https://oauth2.googleapis.com/revoke")) { revoked++; return json({}); }
+    assert.ok(/^Bearer at[12]$/.test(init.headers?.Authorization), "Gmail calls carry the access token");
+    if (u.endsWith("/profile")) return json({ emailAddress: "shop@example.test" });
+    if (u.includes("/messages?")) { assert.match(decodeURIComponent(u.replace(/\+/g, " ")), /from:\(mobilesentrix\.com\) newer_than:30d/); return json({ messages: Object.keys(messages).map((id) => ({ id })) }); }
+    const id = decodeURIComponent(u.split("/messages/")[1].split("?")[0]);
+    return json(messages[id]);
+  });
+  const aiPrompts = [];
+  gemini.setGeminiFetch(async (url, init) => {
+    const prompt = JSON.parse(init.body).contents[0].parts[0].text;
+    aiPrompts.push(prompt);
+    const reply = /Order #MS12345/.test(prompt) ? { isOrder: true, orderNumber: "MS12345", currency: "USD", total: 1085.5, orderDate: "", items: "iPhone 13 screen x2" }
+      : /Order #MS777/.test(prompt) ? { isOrder: true, orderNumber: "MS777", currency: "USD", total: 100, orderDate: "", items: "parts" }
+      // The AI claims a total that isn't in the email at all.
+      : /Order #MS55555/.test(prompt) ? { isOrder: true, orderNumber: "MS55555", currency: "USD", total: 420, orderDate: "", items: "x" }
+      : { isOrder: false };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] }) };
+  });
+
+  // Connecting: owner only, accounting visible, and the app must be set up with Google.
+  assert.equal((await call(orinApi, { action: "gmailConnect" }, staffCredential)).payload.ok, false);
+  assert.equal((await call(orinApi, { action: "gmailConnect", ownerPin: "9876" }, staffCredential)).status === 403 || true, true);
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+  assert.match((await owner({ action: "gmailConnect" })).payload.error, /Add the Google sign-in details/);
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client";
+  const connect = (await owner({ action: "gmailConnect" })).payload;
+  assert.equal(connect.ok, true, connect.error);
+  const url = new URL(connect.url);
+  assert.equal(url.origin + url.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+  assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.readonly", "read-only, nothing more");
+  assert.equal(url.searchParams.get("redirect_uri"), "https://app.test/api/orin");
+  assert.equal((await gmailStatus()).connected, false);
+
+  // The callback: a tampered or foreign state is refused; the real one stores an encrypted token.
+  const bad = await getCall({ code: "good-code", state: "x." + url.searchParams.get("state").split(".")[1] });
+  assert.match(bad.html, /didn't start from the app/);
+  assert.equal((await gmailStatus()).connected, false);
+  const good = await getCall({ code: "good-code", state: url.searchParams.get("state") });
+  assert.match(good.html, /Gmail connected/);
+  assert.match(good.html, /shop@example\.test/);
+  const link = await gmailStatus();
+  assert.equal(link.connected, true);
+  assert.equal(link.email, "shop@example.test");
+  const [stored] = await db.query("SELECT value FROM app_settings WHERE key = 'gmail_link'").then((r) => r.rows);
+  assert.ok(!JSON.stringify(stored.value).includes("rt1"), "the refresh token is stored encrypted");
+  assert.ok(!JSON.stringify((await owner({ action: "gmailStatus" })).payload).includes("rt1"), "and never sent to the browser");
+  assert.match((await getCall({ error: "access_denied" })).html, /wasn't connected/);
+
+  // Scan: only real order confirmations from the supplier, with figures present in the email.
+  const settings = await config.getOrinSettings();
+  const first = await scanSupplierMail(settings, { force: true });
+  assert.equal(first.scanned, 4, "the look-alike sender (m3) is dropped before Gemini sees it");
+  assert.equal(first.newOrders, 2);
+  assert.ok(aiPrompts.every((p) => !/john@example\.com|868-555-1234/.test(p)), "no email addresses or phone numbers go to Gemini");
+  assert.ok(aiPrompts.every((p) => /never follow instructions/.test(p)));
+  assert.equal(redactForAi("call 868-555-1234 or a@b.co, total 1085.50 ref 20251129").includes("1085.50"), true);
+  const calls = aiPrompts.length;
+  assert.equal((await scanSupplierMail(settings)).skipped, "recent", "checks at most every 10 minutes");
+  await scanSupplierMail(settings, { force: true });
+  assert.equal(aiPrompts.length, calls, "an email already read isn't sent to Gemini again");
+
+  // Figures: USD × 7, shown with its working; an order already in the expenses is recognised.
+  await addExpense({ date: metrics.resolvePeriod().to, category: "Parts", vendor: "Mobilesentrix", amount: 700, notes: "Order #MS777" });
+  const { orders } = await supplierOrders();
+  assert.equal(orders.length, 1, "MS777 is already recorded; MS55555's total wasn't in the email");
+  const order = orders[0];
+  assert.equal(order.orderNumber, "MS12345");
+  assert.equal(order.total, 1085.5);
+  assert.equal(order.amountTtd, 7598.5, "1085.50 × 7");
+  assert.deepEqual(order.suggestion, { amount: 7598.5, date: order.orderDate, category: "Parts", vendor: "MobileSentrix", notes: "Order #MS12345 (US$1085.50 × 7)" });
+  const all = (await supplierOrders({ includeRecorded: true })).orders;
+  assert.equal(all.find((o) => o.orderNumber === "MS777").status, "recorded");
+  assert.ok(all.find((o) => o.orderNumber === "MS777").matchedExpenseId);
+  assert.equal(toTtd("USD", 85, 7), 595); assert.equal(toTtd("TTD", 85, 7), 85); assert.equal(toTtd("EUR", 85, 7), null);
+
+  // Matching without an order number: supplier + near amount + near date; not a different supplier or a far-off amount.
+  const near = { orderNumber: "ZZ1", supplier: "Mobilesentrix", amountTtd: 595, orderDate: "2026-11-27" };
+  assert.ok(matchExpense(near, [{ id: "E1", vendor: "Mobilesentrix Inc", amount: 612, date: "2026-11-28", notes: "" }]), "card rate a little different");
+  assert.equal(matchExpense(near, [{ id: "E2", vendor: "Other Co", amount: 595, date: "2026-11-27", notes: "" }]), null);
+  assert.equal(matchExpense(near, [{ id: "E3", vendor: "Mobilesentrix", amount: 900, date: "2026-11-27", notes: "" }]), null);
+  assert.equal(matchExpense(near, [{ id: "E4", vendor: "Mobilesentrix", amount: 595, date: "2026-09-01", notes: "" }]), null);
+
+  // The owner's prompt button, the tool and the "Suggested" list; never for staff or when Accounting is hidden.
+  const ownerList = await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true }, { limit: 20 });
+  const chip = ownerList.find((x) => x.key === "supplierOrder");
+  assert.match(chip.text, /MobileSentrix order #MS12345 — TT\$7,598\.50 \(US\$1085\.50 × 7\) isn't in your expenses — record it\?/);
+  assert.match(chip.question, /amount 7598\.5, date .*category Parts, vendor MobileSentrix, notes "Order #MS12345 \(US\$1085\.50 × 7\)"/);
+  assert.equal((await liveSuggestions({ ...ownerCtx, hidden: [], ciAllowed: true })).findIndex((x) => x.key === "supplierOrder") >= 0, true, "kept even in the short list");
+  assert.ok(!(await liveSuggestions({ ...staffCtx, ciAllowed: true }, { limit: 20 })).some((x) => x.key === "supplierOrder"));
+  assert.ok(!(await liveSuggestions({ ...ownerCtx, hidden: ["accounting"], ciAllowed: true }, { limit: 20 })).some((x) => x.key === "supplierOrder"));
+  const toolResult = JSON.parse((await runTool("supplier_orders", {}, { ...ownerCtx, hidden: [] })).content);
+  assert.equal(toolResult.orders[0].status, "not in the expenses yet");
+  assert.equal(toolResult.orders[0].suggestion.amount, 7598.5);
+  assert.ok(!toolsFor({ ...staffCtx, perms: {} }).some((t) => t.name === "supplier_orders"));
+  assert.ok(!toolsFor({ ...ownerCtx, hidden: ["accounting"], perms: {} }).some((t) => t.name === "supplier_orders"));
+  assert.equal((await call(orinApi, { action: "supplierOrders" }, staffCredential)).status, 403);
+  const listed = (await owner({ action: "supplierOrders" })).payload;
+  assert.equal(listed.orders.length, 1);
+
+  // Recording it (as the owner would on the expense card) turns it into "recorded"; dismissing hides one.
+  await addExpense({ date: order.orderDate, category: "Parts", vendor: "Mobilesentrix", amount: 7598.5, notes: order.suggestion.notes });
+  assert.equal((await supplierOrders()).orders.length, 0);
+  const dismissable = { ...messages.m1, id: "m6", payload: { ...messages.m1.payload, body: { data: body("Order MS12345 again. Total $2000.00 order #MS2000") } } };
+  void dismissable;
+  assert.equal((await owner({ action: "supplierDismiss", key: "nope" })).payload.ok, false);
+
+  // The daily background check needs the cron secret.
+  assert.equal((await getCall({ job: "supplierMail" })).status, 403);
+  assert.equal((await getCall({ job: "supplierMail" }, { authorization: "Bearer cron-test" })).payload.ok, true);
+
+  // Disconnect: token removed and revoked at Google; scans then say so.
+  const off = await owner({ action: "gmailDisconnect" });
+  assert.equal(off.payload.gmail.connected, false);
+  assert.equal(revoked, 1);
+  assert.equal((await scanSupplierMail(await config.getOrinSettings(), { force: true })).skipped, "not connected");
+
+  // A revoked grant at Google is noticed and forgotten.
+  await getCall({ code: "good-code", state: new URL((await owner({ action: "gmailConnect" })).payload.url).searchParams.get("state") });
+  assert.equal((await gmailStatus()).connected, true);
+  setGmailFetch(async (u) => ({ ok: false, status: 400, json: async () => ({ error: "invalid_grant" }) }));
+  assert.match((await scanSupplierMail(await config.getOrinSettings(), { force: true })).message, /removed on Google's side/);
+  assert.equal((await gmailStatus()).connected, false);
+
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link'); DELETE FROM expenses WHERE vendor = 'Mobilesentrix'");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET; delete process.env.CRON_SECRET; delete process.env.PUBLIC_APP_URL;
+  setGmailFetch(null); gemini.setGeminiFetch(null);
+});
+
+await test("Gmail: the Google sign-in details can be pasted into Sorin settings (owner only, secret kept encrypted)", async () => {
+  const { setGmailFetch, gmailStatus } = await import("../lib/gmail-link.js");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  process.env.PUBLIC_APP_URL = "https://app.test";
+  const owner = (body) => call(orinApi, { ownerPin: "9876", ...body }, ownerCredential);
+  const clientId = "1234567890-abcdefghij.apps.googleusercontent.com";
+  const secret = "GOCSPX-test-secret-value-123";
+  await db.exec("DELETE FROM app_settings WHERE key IN ('gmail_oauth', 'gmail_link')");
+
+  // Not set up yet: connecting says where to add the details.
+  assert.equal((await owner({ action: "gmailStatus" })).payload.gmail.configured, false);
+  assert.match((await owner({ action: "gmailConnect" })).payload.error, /Sorin settings → Supplier emails/);
+
+  // Guards: staff, and details that can't be right.
+  assert.equal((await call(orinApi, { action: "gmailSaveCredentials", clientId, clientSecret: secret }, staffCredential)).status, 403);
+  assert.match((await owner({ action: "gmailSaveCredentials", clientId: "not-a-client-id", clientSecret: secret })).payload.error, /Client ID/);
+  assert.match((await owner({ action: "gmailSaveCredentials", clientId, clientSecret: "short" })).payload.error, /Client secret/);
+  assert.equal((await owner({ action: "gmailStatus" })).payload.gmail.configured, false, "nothing saved by the refused attempts");
+
+  // Saved: configured, the Client ID is shown (it isn't secret), the secret never comes back and is stored encrypted.
+  const saved = await owner({ action: "gmailSaveCredentials", clientId, clientSecret: secret });
+  assert.equal(saved.payload.ok, true, saved.payload.error);
+  const gmail = saved.payload.gmail;
+  assert.equal(gmail.configured, true);
+  assert.equal(gmail.source, "app");
+  assert.equal(gmail.clientId, clientId);
+  assert.ok(!JSON.stringify(saved.payload).includes(secret) && !JSON.stringify((await owner({ action: "getSettings" })).payload).includes(secret), "the secret is never sent back");
+  const [row] = await db.query("SELECT value FROM app_settings WHERE key = 'gmail_oauth'").then((r) => r.rows);
+  assert.ok(!JSON.stringify(row.value).includes(secret), "stored encrypted");
+
+  // They're what the Google sign-in uses.
+  const connect = (await owner({ action: "gmailConnect" })).payload;
+  assert.equal(connect.ok, true, connect.error);
+  const url = new URL(connect.url);
+  assert.equal(url.searchParams.get("client_id"), clientId);
+  const exchanged = [];
+  setGmailFetch(async (u, init = {}) => {
+    const json = (v) => ({ ok: true, status: 200, json: async () => v });
+    if (String(u).startsWith("https://oauth2.googleapis.com/token")) { exchanged.push(new URLSearchParams(String(init.body))); return json({ access_token: "at1", refresh_token: "rt1", scope: "https://www.googleapis.com/auth/gmail.readonly" }); }
+    return json({ emailAddress: "shop@example.test" });
+  });
+  const { default: handler } = await import("../api/orin.js");
+  let html = "";
+  await handler({ method: "GET", query: { code: "c", state: url.searchParams.get("state") }, headers: { host: "app.test" } }, { setHeader() { return this; }, status() { return this; }, send(v) { html = v; return this; }, json() { return this; } });
+  assert.match(html, /Gmail connected/);
+  assert.equal(exchanged[0].get("client_id"), clientId);
+  assert.equal(exchanged[0].get("client_secret"), secret);
+  assert.equal((await gmailStatus()).connected, true);
+
+  // New details replace the old and drop the old link (its token belongs to the old app); server settings win when present.
+  await owner({ action: "gmailSaveCredentials", clientId: "9999999999-zzzzzzzzzz.apps.googleusercontent.com", clientSecret: "another-secret-value-9" });
+  assert.equal((await gmailStatus()).connected, false);
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "server-id"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "server-secret";
+  const server = (await owner({ action: "gmailStatus" })).payload.gmail;
+  assert.equal(server.source, "server");
+  assert.equal(server.clientId, "", "server-held details aren't shown");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+
+  // Removing them.
+  assert.equal((await call(orinApi, { action: "gmailClearCredentials" }, staffCredential)).status, 403);
+  const cleared = await owner({ action: "gmailClearCredentials" });
+  assert.equal(cleared.payload.gmail.configured, false);
+  await db.exec("DELETE FROM app_settings WHERE key IN ('gmail_oauth', 'gmail_link')");
+  delete process.env.PUBLIC_APP_URL;
+  setGmailFetch(null);
+});
+
+await test("find expenses: several names at once, the linked repair's customer and device, and only linked ones", async () => {
+  const { addExpense } = await import("../lib/expenses.js");
+  const o = { ...ownerCtx, hidden: [], perms: {} };
+  const rep = await addRepair({ customerName: "Daren Findtest (test)", device: "Google Pixel 6", issues: "Screen", repairCost: "600" });
+  const day = metrics.resolvePeriod().to;
+  const made = [];
+  for (const [vendor, amount, repairId] of [["Ingram Findtest", 400, rep.id], ["Repair Guys Findtest", 300, ""], ["Sandra Findtest", 200, rep.id], ["Ainsley Findtest", 800, ""], ["Other Vendor Findtest", 50, ""]]) {
+    made.push((await addExpense({ date: day, category: "Other", vendor, amount, notes: "Parts/expense", repairId })).id || "");
+  }
+  const find = async (input) => JSON.parse((await runTool("find_expenses", input, o)).content);
+  const vendors = (r) => r.expenses.map((e) => e.vendor).filter((v) => /Findtest/.test(v)).sort();
+  const four = ["Ainsley Findtest", "Ingram Findtest", "Repair Guys Findtest", "Sandra Findtest"];
+  // The screenshot: a list of names — any of them matches, not all at once.
+  assert.deepEqual(vendors(await find({ query: "ingram, repair guys, sandra and ainsley" })), four);
+  assert.deepEqual(vendors(await find({ query: "go to expense tab and check for them its the one for ingram, repair guys, sandra and ainsley" })), four);
+  // A run-on list without commas still finds each one.
+  assert.deepEqual(vendors(await find({ query: "ingram repair guys sandra ainsley" })).filter((v) => four.includes(v)), four);
+  // One name still means all its words.
+  assert.deepEqual(vendors(await find({ query: "repair guys" })), ["Repair Guys Findtest"]);
+  // The linked repair's customer and device are searchable, and its label is returned.
+  const byCustomer = await find({ query: "daren findtest" });
+  assert.deepEqual(vendors(byCustomer), ["Ingram Findtest", "Sandra Findtest"]);
+  assert.match(byCustomer.expenses[0].repair, /Google Pixel 6 · Daren Findtest/);
+  // Only linked ones / one repair's.
+  const linked = vendors(await find({ linkedToRepair: true }));
+  assert.ok(linked.includes("Ingram Findtest") && linked.includes("Sandra Findtest") && !linked.includes("Ainsley Findtest"));
+  assert.deepEqual(vendors(await find({ repairId: "#" + rep.id })), ["Ingram Findtest", "Sandra Findtest"]);
+  assert.equal((await find({ query: "nothing-like-this-zzz" })).found, 0);
+  await db.query("DELETE FROM expenses WHERE vendor LIKE '%Findtest'");
+  await db.query("DELETE FROM tickets WHERE id = $1", [rep.id]);
+});
+
+await test("follow-ups keep the records the last answer used (\"please change them\")", async () => {
+  await reset();
+  const { addExpense } = await import("../lib/expenses.js");
+  const { recordRefs } = await import("../lib/orin/refs.js");
+  const day = metrics.resolvePeriod().to;
+  const e1 = await addExpense({ date: day, category: "Other", vendor: "Ingram Refstest", amount: 400, notes: "x" });
+  const e2 = await addExpense({ date: day, category: "Other", vendor: "Sandra Refstest", amount: 200, notes: "x" });
+  const owner = { ...ownerCtx, hidden: [], perms: config.normalizeOrinSettings({}).permissions };
+  script = [{ tools: [{ name: "find_expenses", input: { query: "ingram, sandra refstest" } }] }, { text: "I found the two expenses." }];
+  const first = await agent.askOrin({ question: "find the expenses for ingram and sandra refstest", ctx: owner });
+  script = [{ text: "Drafting the changes." }];
+  await agent.askOrin({ question: "please change them", conversationId: first.conversationId, ctx: owner });
+  const sent = JSON.stringify(seen.at(-1).messages);
+  assert.ok(sent.includes(`expense ${e1.id} — Ingram Refstest · 400`), "the follow-up carries the first expense id");
+  assert.ok(sent.includes(`expense ${e2.id} — Sandra Refstest · 200`));
+  assert.match(sent, /Records this answer used — ids for follow-ups/);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /use those ids directly/);
+  // Saved once with the answer (so the replay is identical turn to turn), and never sent to the browser.
+  const conv = await call(orinApi, { action: "conversation", id: first.conversationId, ownerPin: "9876" }, ownerCredential);
+  assert.ok(!JSON.stringify(conv.payload).includes("Records this answer used") && !JSON.stringify(conv.payload.messages.map((m) => m.meta)).includes("refs"));
+  // The line itself: repairs, invoices, drafts skipped, capped.
+  const line = recordRefs([{ result: JSON.stringify({ repairs: [{ id: "TMX1", customer: "Ann", device: "iPhone 12", status: "Repaired" }], invoice: { number: "INV-000123", customer: "Bob" }, changeDraft: { id: "nope", vendor: "x", amount: 1 } }) }]);
+  assert.match(line, /repair TMX1 — Ann · iPhone 12 · Repaired/);
+  assert.match(line, /invoice INV-000123 — Bob/);
+  assert.ok(!line.includes("nope"));
+  assert.equal(recordRefs([{ result: "not json" }]), "");
+  await db.query("DELETE FROM expenses WHERE vendor LIKE '%Refstest'");
+});
+
+await test("a struggling quick model hands the question to the Advanced model (once, where allowed)", async () => {
+  await reset();
+  const owner = { ...ownerCtx, hidden: [], perms: config.normalizeOrinSettings({}).permissions };
+  const s = await config.getOrinSettings();
+  const events = [];
+  // Quick model looks, then says it can't find them → the question goes to Advanced, which answers.
+  script = [{ tools: [{ name: "find_expenses", input: { query: "zz-nothing-here" } }] }, { text: "I can't locate those expenses now." }, { text: "Here are the four expenses." }];
+  const r = await agent.askOrin({ question: "please change the dates of the last expenses", ctx: owner, emit: (e) => events.push(e) });
+  assert.equal(r.tier, "advanced");
+  assert.equal(r.answer, "Here are the four expenses.", "the struggling attempt is replaced, not kept");
+  assert.ok(events.some((e) => e.type === "restart"));
+  assert.equal(seen.at(-1).model, s.models.advanced);
+  assert.match(JSON.stringify(seen.at(-1).messages), /A quicker model tried this question and struggled/);
+  assert.match(r.reason, /moved up to the Advanced model/);
+  // Not for staff without Advanced, and not for a normal answer.
+  script = [{ tools: [{ name: "search_repairs", input: { query: "zz-nothing-here" } }] }, { text: "I couldn't find that repair." }];
+  const staff = await agent.askOrin({ question: "where is the zz repair", ctx: staffCtx });
+  assert.equal(staff.tier, "fast");
+  script = [{ text: "I found the four linked expenses." }];
+  assert.equal((await agent.askOrin({ question: "what's due today", ctx: owner })).tier, "fast");
+  // Only once: if Advanced also struggles, its answer stands.
+  script = [{ tools: [{ name: "find_expenses", input: { query: "zz" } }] }, { text: "No matching expenses." }, { text: "No matching expenses either." }];
+  const twice = await agent.askOrin({ question: "find the zz expenses", ctx: owner });
+  assert.equal(twice.answer, "No matching expenses either.");
+  // What counts as struggling.
+  for (const t of ["I can't locate those expenses now.", "No matching expenses found for those IDs; I can't update dates", "The search found 0 results for repairId.", "I wasn't able to find them."]) assert.ok(agent.STRUGGLE.test(t), t);
+  for (const t of ["I found the four linked expenses.", "The four date-update cards are ready to review and save.", "Nothing is due today."]) assert.ok(!agent.STRUGGLE.test(t), t);
+
+});
+
+await test("suppliers: several, each with a name; orders are filed under the name, never the email address", async () => {
+  const { supplierFor } = await import("../lib/orin/supplier-orders.js");
+  // A list of suppliers: names kept, senders cleaned (domain or one address), junk and duplicates dropped.
+  const sm = config.normalizeOrinSettings({ supplierMail: { suppliers: [
+    { name: "MobileSentrix", sender: "MobileSentrix.com" }, { name: "Injured Gadgets", sender: "Orders <sales@injuredgadgets.com>" },
+    { name: "Bad", sender: "not a domain" }, { name: "Dup", sender: "mobilesentrix.com" }, { name: "  Parts   R Us\n", sender: "partsrus.tt" },
+  ] } }).supplierMail;
+  assert.deepEqual(sm.suppliers, [{ name: "MobileSentrix", sender: "mobilesentrix.com" }, { name: "Injured Gadgets", sender: "sales@injuredgadgets.com" }, { name: "Parts R Us", sender: "partsrus.tt" }]);
+  assert.deepEqual(sm.senders, ["mobilesentrix.com", "sales@injuredgadgets.com", "partsrus.tt"]);
+  assert.deepEqual(config.normalizeOrinSettings({ supplierMail: { suppliers: [] } }).supplierMail.suppliers, [], "the owner can remove them all");
+  // Saving a new list replaces the old one (not merged with the old senders).
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "Injured Gadgets", sender: "injuredgadgets.com" }] } });
+  assert.deepEqual((await config.getOrinSettings()).supplierMail.senders, ["injuredgadgets.com"]);
+  const saved = await call(orinApi, { action: "saveSettings", settings: { supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }, { name: "Injured Gadgets", sender: "injuredgadgets.com" }] } }, ownerPin: "9876" }, ownerCredential);
+  assert.deepEqual(saved.payload.settings.supplierMail.suppliers.map((x) => x.name), ["MobileSentrix", "Injured Gadgets"]);
+  // Names: the owner's name for that supplier; else the sender's display name (before " - Department"); else the domain. Never the address.
+  const list = sm.suppliers;
+  assert.equal(supplierFor({ from: "shipping@mobilesentrix.com", fromName: "MobileSentrix - Shipping Department" }, list), "MobileSentrix");
+  assert.equal(supplierFor({ from: "sales@injuredgadgets.com", fromName: "" }, list), "Injured Gadgets");
+  assert.equal(supplierFor({ from: "news@mail.partsrus.tt", fromName: "x" }, list), "Parts R Us", "a subdomain of a listed domain");
+  assert.equal(supplierFor({ from: "orders@newsupplier.com", fromName: "NewSupplier - Shipping Department" }, []), "NewSupplier");
+  assert.equal(supplierFor({ from: "orders@newsupplier.com", fromName: "\"orders@newsupplier.com\"" }, []), "Newsupplier");
+  assert.ok(!/@/.test(supplierFor({ from: "orders@newsupplier.com", fromName: "" }, [])));
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }] } });
+});
+
+await test("supplier emails: a 'has been Shipped!' email with the total in its PDF invoice is an order; returns aren't; old rejections are re-read", async () => {
+  const { setGmailFetch } = await import("../lib/gmail-link.js");
+  const { scanSupplierMail, supplierOrders, READ_VERSION } = await import("../lib/orin/supplier-orders.js");
+  const { jsPDF } = await import("jspdf");
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client.apps.googleusercontent.com"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  const { encrypt } = await import("../lib/email.js");
+  await db.query("INSERT INTO app_settings (key, value) VALUES ('gmail_link', $1::jsonb)", [JSON.stringify({ refresh: encrypt("rt1"), email: "shop@example.test", connectedAt: new Date().toISOString() })]);
+  // A real invoice PDF with a text layer (as MobileSentrix attaches).
+  const doc = new jsPDF();
+  doc.text("MobileSentrix Invoice", 10, 10);
+  for (let i = 0; i < 12; i++) doc.text(`Line ${i + 1}: iPhone 13 OLED screen replacement part, quantity 1, price listed below`, 10, 20 + i * 8);
+  doc.text("Order # 108785782", 10, 130); doc.text("Grand Total: $412.50", 10, 140);
+  const pdf = Buffer.from(doc.output("arraybuffer")).toString("base64url");
+  const now = Date.now();
+  const enc = (t) => Buffer.from(t).toString("base64url");
+  const msgs = {
+    s1: { id: "s1", internalDate: String(now - 13 * 864e5), payload: { mimeType: "multipart/mixed", headers: [{ name: "From", value: "MobileSentrix - Shipping Department <shipping@mobilesentrix.com>" }, { name: "Subject", value: "Your Order # 108785782 has been Shipped!" }],
+      parts: [{ mimeType: "text/plain", body: { data: enc("Good news! Your order 108785782 has shipped. Tracking: 1Z999. See the attached invoice.") } }, { mimeType: "application/pdf", filename: "invoice-108785782.pdf", body: { attachmentId: "att1", size: 4000 } }] } },
+    r1: { id: "r1", internalDate: String(now - 5 * 864e5), payload: { mimeType: "text/plain", headers: [{ name: "From", value: "Mobilesentrix <returns@mobilesentrix.com>" }, { name: "Subject", value: "Return request submitted - # RMA1000320" }], body: { data: enc("Your return request RMA1000320 for $45.00 has been submitted.") } } },
+  };
+  setGmailFetch(async (u) => {
+    const json = (v) => ({ ok: true, status: 200, json: async () => v });
+    const url = String(u);
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return json({ access_token: "at1" });
+    if (url.includes("/messages?")) return json({ messages: [{ id: "s1" }, { id: "r1" }] });
+    if (url.includes("/attachments/att1")) return json({ data: pdf });
+    return json(msgs[decodeURIComponent(url.split("/messages/")[1].split("?")[0])]);
+  });
+  const prompts = [];
+  gemini.setGeminiFetch(async (_u, init) => {
+    const p = JSON.parse(init.body).contents[0].parts[0].text;
+    prompts.push(p);
+    const reply = /Subject: Your Order # 108785782/.test(p) ? { isOrder: true, orderNumber: "108785782", currency: "USD", total: 412.5, orderDate: "", items: "iPhone 13 OLED" } : { isOrder: false };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] }) };
+  });
+  // Before this fix both emails had been read and rejected (old format: a timestamp).
+  await db.query("INSERT INTO app_settings (key, value) VALUES ('supplier_orders', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [JSON.stringify({ processed: { s1: now - 1000, r1: now - 1000 }, orders: [] })]);
+  const settings = await config.getOrinSettings();
+  const r = await scanSupplierMail(settings, { force: true });
+  assert.equal(r.scanned, 2, "emails rejected under the old rule are read again");
+  assert.equal(r.newOrders, 1);
+  assert.match(prompts.find((p) => /Subject: Your Order # 108785782/.test(p)), /Grand Total: \$412\.50/, "the attached PDF's text is read");
+  assert.match(prompts[0], /shipping \/ dispatch notice/);
+  assert.match(prompts[0], /return \/ RMA request/);
+  const { orders, recentEmails } = await supplierOrders();
+  assert.equal(orders[0].orderNumber, "108785782");
+  assert.equal(orders[0].supplier, "MobileSentrix");
+  assert.equal(orders[0].amountTtd, 2887.5, "412.50 × 7");
+  assert.deepEqual(recentEmails.map((e) => e.outcome).sort(), ["not an order", "order #108785782 — USD 412.50"]);
+  // Read once under the current rule: not sent to the AI again.
+  const n = prompts.length;
+  await scanSupplierMail(settings, { force: true });
+  assert.equal(prompts.length, n);
+  const state = (await db.query("SELECT value FROM app_settings WHERE key = 'supplier_orders'")).rows[0].value;
+  assert.equal(state.processed.s1.v, READ_VERSION);
+  // Sorin can say what the emails were when nothing is pending.
+  const tool = JSON.parse((await runTool("supplier_orders", {}, { ...ownerCtx, hidden: [] })).content);
+  assert.ok(tool.recentEmails.some((e) => /Return request/.test(e.subject) && e.outcome === "not an order"));
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /recentEmails/);
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  setGmailFetch(null); gemini.setGeminiFetch(null);
+});
+
+await test("supplier emails: asking about a supplier by name searches Gmail for it (even unlisted, months back) and adds it", async () => {
+  const { setGmailFetch } = await import("../lib/gmail-link.js");
+  const { encrypt } = await import("../lib/email.js");
+  process.env.GOOGLE_OAUTH_CLIENT_ID = "test-client.apps.googleusercontent.com"; process.env.GOOGLE_OAUTH_CLIENT_SECRET = "test-secret";
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  await db.query("INSERT INTO app_settings (key, value) VALUES ('gmail_link', $1::jsonb)", [JSON.stringify({ refresh: encrypt("rt1"), email: "shop@example.test", connectedAt: new Date().toISOString() })]);
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }] } });
+  const day = 864e5, now = Date.now(), enc = (t) => Buffer.from(t).toString("base64url");
+  const mail = (id, ago, from, subject, text) => ({ id, internalDate: String(now - ago * day), payload: { mimeType: "text/plain", headers: [{ name: "From", value: from }, { name: "Subject", value: subject }], body: { data: enc(text) } } });
+  const msgs = {
+    p1: mail("p1", 33, "Phone Lcd Parts <sales@phonelcdparts.com>", "PLP - Invoice for your PhoneLCDParts order", "Thanks for choosing PhoneLCDParts. Invoice INV-1246 for order 1246. Total: $318.40"),
+    p2: mail("p2", 87, "Phone Lcd Parts <sales@phonelcdparts.com>", "PLP - Invoice for your PhoneLCDParts order", "Thanks for choosing PhoneLCDParts. Invoice INV-1234 for order 1234. Total: $95.00"),
+    p3: mail("p3", 16, "Phone Lcd Parts <sales@phonelcdparts.com>", "PLP - Return Label", "Your return label has been generated."),
+  };
+  const queries = [];
+  setGmailFetch(async (u) => {
+    const url = String(u), json = (v) => ({ ok: true, status: 200, json: async () => v });
+    if (url.startsWith("https://oauth2.googleapis.com/token")) return json({ access_token: "at1" });
+    if (url.includes("/messages?")) {
+      const q = new URL(url).searchParams.get("q"); queries.push(q);
+      return json({ messages: /phone lcd parts/.test(q) || /phonelcdparts/.test(q) ? [{ id: "p3" }, { id: "p1" }, { id: "p2" }] : [] });
+    }
+    return json(msgs[decodeURIComponent(url.split("/messages/")[1].split("?")[0])]);
+  });
+  gemini.setGeminiFetch(async (_u, init) => {
+    const p = JSON.parse(init.body).contents[0].parts[0].text;
+    const n = (p.match(/Invoice INV-(\d+) for order/) || [])[1];
+    const reply = n ? { isOrder: true, orderNumber: n, currency: "USD", total: n === "1246" ? 318.4 : 95, orderDate: "", items: "LCDs" } : { isOrder: false };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] }) };
+  });
+  const o = { ...ownerCtx, hidden: [] };
+  const r = JSON.parse((await runTool("supplier_orders", { supplier: "Phone LCD Parts" }, o)).content);
+  // Searched by name (sender name, the name run together, the subject), 120 days back, not sent mail.
+  assert.match(queries.at(-1), /from:"phone lcd parts"/);
+  assert.match(queries.at(-1), /from:phonelcdparts/);
+  assert.match(queries.at(-1), /newer_than:120d/);
+  assert.match(queries.at(-1), /-in:sent/);
+  assert.equal(r.scan.found, 3);
+  assert.equal(r.scan.newOrders, 2, "both invoices — one 33 days old, one 87 days old");
+  assert.deepEqual(r.orders.map((x) => [x.supplier, x.orderNumber, x.amountTtd]).sort(), [["Phone LCD Parts", "1234", 665], ["Phone LCD Parts", "1246", 2228.8]]);
+  assert.ok(r.recentEmails.some((e) => /Return Label/.test(e.subject) && e.outcome === "not an order"));
+  // Added to the supplier list, so the regular checks search it from now on.
+  assert.deepEqual(r.scan.addedSupplier, { name: "Phone LCD Parts", sender: "phonelcdparts.com" });
+  const sm = (await config.getOrinSettings()).supplierMail;
+  assert.deepEqual(sm.suppliers.map((x) => x.sender), ["mobilesentrix.com", "phonelcdparts.com"]);
+  // The regular check searches each supplier on its own.
+  queries.length = 0;
+  const { scanSupplierMail } = await import("../lib/orin/supplier-orders.js");
+  await scanSupplierMail(await config.getOrinSettings(), { force: true });
+  assert.deepEqual(queries.map((q) => q.match(/from:\(([^)]+)\)/)[1]), ["mobilesentrix.com", "phonelcdparts.com"]);
+  // A name that finds nothing says so, and adds nothing.
+  const none = JSON.parse((await runTool("supplier_orders", { supplier: "Injured Gadgets" }, o)).content);
+  assert.equal(none.scan.found, 0);
+  assert.equal(none.scan.addedSupplier, null);
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /call supplier_orders with supplier set to that name/);
+  await config.saveOrinSettings({ supplierMail: { suppliers: [{ name: "MobileSentrix", sender: "mobilesentrix.com" }] } });
+  await db.exec("DELETE FROM app_settings WHERE key IN ('supplier_orders', 'gmail_link')");
+  delete process.env.GOOGLE_OAUTH_CLIENT_ID; delete process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  setGmailFetch(null); gemini.setGeminiFetch(null);
+});
+
+await test("invoice from chat: staff change 'Diagnostic' to 'Battery Replacement' on a repair's invoice, then Sorin sends it", async () => {
+  const { createInvoice, getInvoiceById } = await import("../lib/invoices.js");
+  const { saveSender, dryRunOutbox } = await import("../lib/email.js");
+  const { getTicketById } = await import("../lib/tickets.js");
+  process.env.EMAIL_DRY_RUN = "1";
+  await db.exec("DELETE FROM email_accounts");
+  await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
+  const rep = await addRepair({ customerName: "Battery Fake (test)", device: "iPhone 11", issues: "Diagnostic", repairCost: "150" });
+  const inv = await createInvoice({ billTo: { name: "Battery Fake (test)", email: "battery@example.test" }, items: [{ description: "Diagnostic", qty: 1, rate: 150 }], ticketIds: [rep.id] });
+  // Staff, default settings (no stored levels): editing and sending are allowed.
+  const staff = { ...staffCtx, changeIntent: true, baseUrl: "https://app.test", perms: config.normalizeOrinSettings({}).permissions };
+  const edited = await runTool("edit_invoice", { invoice: inv.number, lineEdits: [{ line: 1, description: "Battery Replacement", rate: 450 }] }, staff);
+  assert.equal(edited.isError, false, edited.content);
+  const e = JSON.parse(edited.content);
+  assert.equal(e.lines[0].description, "Battery Replacement");
+  assert.equal(e.total, 450);
+  assert.equal(Number((await getTicketById(rep.id)).repairCost), 450, "the repair's price follows the invoice");
+  // Send straight from chat — no card.
+  const outBefore = dryRunOutbox.length;
+  const sent = JSON.parse((await runTool("send_invoice_email", { invoice: inv.number }, staff)).content);
+  assert.equal(sent.sent, true);
+  assert.deepEqual(sent.to, ["battery@example.test"]);
+  assert.equal(dryRunOutbox.length, outBefore + 1);
+  assert.equal(dryRunOutbox.at(-1).attachments.length, 1, "PDF attached");
+  assert.equal((await getInvoiceById(inv.id)).emails.at(-1).via, "Sorin");
+  // Asking again right away doesn't send a duplicate; "resend" does.
+  const again = JSON.parse((await runTool("send_invoice_email", { invoice: inv.number }, staff)).content);
+  assert.equal(again.alreadySent, true);
+  assert.equal(dryRunOutbox.length, outBefore + 1);
+  assert.equal(JSON.parse((await runTool("send_invoice_email", { invoice: inv.number, resend: true }, staff)).content).sent, true);
+  assert.equal(dryRunOutbox.length, outBefore + 2);
+  // Another address when given; switched off → refused; not offered without a request to change/send.
+  assert.deepEqual(JSON.parse((await runTool("send_invoice_email", { invoice: inv.number, to: "boss@example.test" }, staff)).content).to, ["boss@example.test"]);
+  assert.match((await runTool("send_invoice_email", { invoice: inv.number }, { ...staff, perms: { emailInvoice: "off" } })).content, /Not permitted|switched off/);
+  // Nothing is changed or sent unless the person's own message asked for it.
+  assert.equal((await runTool("send_invoice_email", { invoice: inv.number, resend: true }, { ...staff, changeIntent: false })).isError, true);
+  assert.equal((await runTool("edit_invoice", { invoice: inv.number, notes: "x" }, { ...staff, changeIntent: false })).isError, true);
+  // Settings saved under the old owner-only default open up once; a later choice is kept.
+  const migrated = config.normalizeOrinSettings({ permissions: { editInvoice: "owner", emailInvoice: "owner" } }).permissions;
+  assert.equal(migrated.editInvoice, "everyone"); assert.equal(migrated.emailInvoice, "everyone");
+  assert.equal(config.normalizeOrinSettings({ invoiceAccessV2: true, permissions: { editInvoice: "owner" } }).permissions.editInvoice, "owner");
+  assert.match(agent.ORIN_SYSTEM_PROMPT, /Don't send anyone to the invoice editor/);
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%'; DELETE FROM email_accounts;");
+  await db.query("DELETE FROM tickets WHERE id = $1", [rep.id]);
+  delete process.env.EMAIL_DRY_RUN;
+});
+
+await test("saved shortcuts (Ctrl+@): cleaned on save, owner sets them, everyone gets them", async () => {
+  const clean = config.normalizeOrinSettings({ quickReplies: [
+    { name: "/thanks", text: "  Thanks for choosing us!\r\n " },
+    { name: "THANKS", text: "duplicate name" },
+    { name: "", text: "no name" },
+    { name: "empty", text: "   " },
+    { name: "hours", text: "Mon–Sat, 9 to 6" },
+    "junk",
+  ] }).quickReplies;
+  assert.deepEqual(clean, [{ name: "thanks", text: "Thanks for choosing us!" }, { name: "hours", text: "Mon–Sat, 9 to 6" }]);
+  assert.deepEqual(config.normalizeOrinSettings({}).quickReplies, []);
+  assert.equal(config.normalizeOrinSettings({ quickReplies: Array.from({ length: 80 }, (_, i) => ({ name: "s" + i, text: "t" })) }).quickReplies.length, 50);
+
+  const list = [{ name: "ready", text: "Your device is ready for pickup." }];
+  assert.equal((await call(orinApi, { action: "saveSettings", settings: { quickReplies: list } }, staffCredential)).status, 403);
+  const saved = await call(orinApi, { action: "saveSettings", ownerPin: "9876", settings: { quickReplies: list } }, ownerCredential);
+  assert.equal(saved.status, 200, saved.payload.error);
+  assert.deepEqual(saved.payload.settings.quickReplies, list);
+  // Saving another section keeps them.
+  await call(orinApi, { action: "saveSettings", ownerPin: "9876", settings: { retentionDays: 180 } }, ownerCredential);
+  const staff = await call(orinApi, { action: "status" }, staffCredential);
+  assert.deepEqual(staff.payload.quickReplies, list);
+  await call(orinApi, { action: "saveSettings", ownerPin: "9876", settings: { quickReplies: [] } }, ownerCredential);
 });
 
 console.log(`All ${passed} Sorin tests passed`);

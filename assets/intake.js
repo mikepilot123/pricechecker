@@ -163,6 +163,10 @@
     try { return Object.assign(fallback, JSON.parse(localStorage.getItem(LS_REPAIRS_DATE) || "{}")); } catch (_) { return fallback; }
   })();
   let editingId = null;
+  // Color the repair being edited already had. Repairs logged before device
+  // color was recorded can still be edited without one; everything else
+  // needs it.
+  let editingDeviceColor = "";
   let formStep = 1;
   // Ticket a new device is being added alongside (the "+" on a client's
   // repair card). Saved as checkinGroup so both stay on the same card.
@@ -795,11 +799,13 @@
         if (localTicketChanges !== changesBefore) return false;
         const next = (res.tickets || []).map(normalizeTicket);
         if (ticketsSignature(next) === ticketsSignature(TICKETS)) return false;
+        const before = currentModalTicket;
         TICKETS = next;
         if (currentModalTicket) currentModalTicket = TICKETS.find((t) => t.id === currentModalTicket.id) || currentModalTicket;
         renderStatusChips();
         render();
         publishTickets();
+        redrawOpenRepair(before);
         return true;
       } catch (_) {
         return false; // offline or a blip — the next round tries again
@@ -810,6 +816,34 @@
     return refreshInFlight;
   }
   window.RPC_REFRESH_TICKETS = refreshTicketsQuietly;
+
+  // The repair window open on screen shows the repair as it now is (e.g. after
+  // Sorin changed its status) — unless someone is typing in it, so nothing
+  // they're in the middle of is lost. The scroll position is kept.
+  function redrawOpenRepair(before) {
+    const modal = $("ticketModal");
+    const ticket = currentModalTicket;
+    if (!ticket || !before || modal.hidden || JSON.stringify(ticket) === JSON.stringify(before)) return;
+    const body = $("ticketModalBody");
+    const active = document.activeElement;
+    if (body.querySelector(".ticket-inline-input, .ticket-inline-edit") || (active && body.contains(active) && active.matches("input, textarea, select, [contenteditable]"))) {
+      // Catch up once they've finished typing and left the box.
+      if (!body.dataset.redrawPending) {
+        body.dataset.redrawPending = "1";
+        const later = () => setTimeout(() => {
+          if (body.contains(document.activeElement) || body.querySelector(".ticket-inline-input")) return;
+          body.removeEventListener("focusout", later);
+          delete body.dataset.redrawPending;
+          if (!$("ticketModal").hidden && currentModalTicket) { const y = body.scrollTop; openTicketModal(currentModalTicket); body.scrollTop = y; }
+        }, 150);
+        body.addEventListener("focusout", later);
+      }
+      return;
+    }
+    const scroll = body.scrollTop;
+    openTicketModal(ticket);
+    body.scrollTop = scroll;
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") refreshTicketsQuietly({ force: true });
   });
@@ -1677,7 +1711,7 @@
     sections.push(`<section class="activity-log-section">
       <p class="field-label">Notes</p>
       <form id="ticketNoteForm" class="ticket-note-form" autocomplete="off">
-        <input id="ticketNoteInput" class="text-input ticket-note-input"
+        <input id="ticketNoteInput" data-rewrite class="text-input ticket-note-input"
           placeholder="Add a note, then press Enter" aria-label="Add a note" />
       </form>
       <p id="ticketNoteError" class="field-error" hidden></p>
@@ -1806,6 +1840,7 @@
     phone: { type: "tel", required: false },
     email: { type: "email", required: false },
     device: { type: "text", required: true },
+    deviceColor: { type: "text", required: true, maxLength: 80 },
     repairDueDate: { type: "date", required: false },
     repairCost: { type: "number", required: false },
     amountPaid: { type: "number", required: false },
@@ -1849,6 +1884,7 @@
       }
       case "email": return ticket.email ? `<a class="ticket-tel" href="mailto:${esc(ticket.email)}">${esc(ticket.email)}</a>` : "—";
       case "device": return esc(ticket.device || "—");
+      case "deviceColor": return esc(ticket.deviceColor || "Not recorded");
       case "repairDueDate": return esc(repairDueDateLabel(ticket.repairDueDate));
       case "repairCost": return formatMoney(ticket.repairCost);
       case "amountPaid": return formatMoney(ticket.amountPaid);
@@ -1881,6 +1917,7 @@
         ${detailRow("i-phone", "Phone", fieldDisplayHtml("phone", ticket), "", "phone")}
         ${detailRow("i-mail", "Email", fieldDisplayHtml("email", ticket), "", "email")}
         ${detailRow("i-device", "Device", fieldDisplayHtml("device", ticket), "", "device")}
+        ${detailRow("i-device", "Device color", fieldDisplayHtml("deviceColor", ticket), "", "deviceColor")}
         ${detailRow("i-user", "Technician", esc(technician))}
         ${detailRow("i-calendar", "Due date", fieldDisplayHtml("repairDueDate", ticket), repairCheckAlertReason(ticket) ? "repair-due-alert-text" : "", "repairDueDate")}
         ${detailRow("i-tools", "Stock used", esc(ticket.inventoryItemLabel || "No stock item used"))}
@@ -1954,6 +1991,8 @@
   // showing stale data next time it's viewed.
   window.RPC_RELOAD_TICKETS = () => loadTickets();
 
+  // The repair open in the window right now (the command bar attaches it).
+  window.RPC_CURRENT_REPAIR_ID = () => (currentModalTicket && !$("ticketModal").hidden ? currentModalTicket.id : "");
   function closeTicketModal() {
     closeMediaViewer();
     $("ticketModal").hidden = true;
@@ -2234,7 +2273,9 @@
         <button type="button" class="icon-btn ghost-btn" data-save-field="${field}" aria-label="Save"><svg class="icon"><use href="#i-check"></use></svg></button>
         <button type="button" class="icon-btn ghost-btn" data-cancel-field="${field}" aria-label="Cancel"><svg class="icon"><use href="#i-xmark"></use></svg></button>
       </span>`;
-    rowEl.querySelector(".ticket-inline-input")?.focus();
+    const input = rowEl.querySelector(".ticket-inline-input");
+    if (cfg.maxLength) input.maxLength = cfg.maxLength;
+    input.focus();
     rowEl.querySelector("[data-edit-field]")?.remove();
   }
 
@@ -2279,6 +2320,7 @@
     phone: "Phone",
     email: "Email",
     device: "Device",
+    deviceColor: "Device color",
     repairDueDate: "Due date",
     repairCost: "Repair cost",
     amountPaid: "Amount paid",
@@ -3877,6 +3919,9 @@
     $("intakeFormModal").classList.toggle("quick-log", on);
     $("repairCostField").hidden = on;
     $("quotedPriceSummary").hidden = !on;
+    const colorField = $("fDeviceColorField");
+    if (on) $("repairCostField").before(colorField);
+    else $("fDeviceCombobox").parentElement.after(colorField);
     refreshPriceSuggestion();
   }
 
@@ -3900,7 +3945,7 @@
     list.innerHTML = formDevices.map((d, i) => `
       <div class="added-device-item">
         <div class="added-device-main">
-          <div class="added-device-name">${esc(d.device || "Device")}</div>
+          <div class="added-device-name">${esc(deviceLabel(d.device, d.deviceColor))}</div>
           <div class="added-device-issues">${esc(issueSummaryText(d.issues) || "No issues selected")}</div>
         </div>
         <button type="button" class="icon-btn ghost-btn added-device-remove" data-remove-device="${i}" aria-label="Remove ${esc(d.device || "device")}">
@@ -3931,6 +3976,11 @@
       err.hidden = false;
       return;
     }
+    if (deviceColorError()) {
+      err.textContent = deviceColorError();
+      err.hidden = false;
+      return;
+    }
     const issuesStr = buildIssuesString();
     if (!issuesStr) {
       err.textContent = "Select at least one issue.";
@@ -3947,6 +3997,7 @@
     formDevices.push({
       requestId: currentDeviceRequestId || newRequestId(),
       device: $("fDevice").value.trim(),
+      deviceColor: $("fDeviceColor").value.trim(),
       issues: issuesStr,
       status: $("fStatus").value,
       inventoryItemKey: formInventoryItemKey(),
@@ -3968,6 +4019,7 @@
     // Clear the current entry (but don't revoke its media — ownership just
     // moved to the device entry above) so staff can fill in the next device.
     $("fDevice").value = "";
+    $("fDeviceColor").value = "";
     $("fStatus").value = "Received";
     $("fRepairDueDate").value = "";
     $("fNotes").value = "";
@@ -3982,13 +4034,13 @@
     focusUnlessTouch($("fDevice"));
   });
 
-  // True when the on-screen device entry has neither a model nor an issue —
+  // True when the on-screen device entry has no model, color, or issue —
   // i.e. nothing that could be saved as a device. Adding a second device is
   // optional: once one is confirmed, leaving this blank and pressing
   // Continue just proceeds with what's already been added instead of
   // demanding a second device be filled in.
   function pendingDeviceIsBlank() {
-    return !$("fDevice").value.trim() && !buildIssuesString();
+    return !$("fDevice").value.trim() && !$("fDeviceColor").value.trim() && !buildIssuesString();
   }
 
   // Anything typed into the on-screen (in-progress) device entry. Used to
@@ -3996,6 +4048,7 @@
   function currentDeviceEntryTouched() {
     return Boolean(
       $("fDevice").value.trim() ||
+      $("fDeviceColor").value.trim() ||
       buildIssuesString() ||
       readAccessoryPicker($("fAccessories")) ||
       $("fNotes").value.trim() ||
@@ -4033,6 +4086,7 @@
     // The in-progress entry is going away, so its queued media goes with it.
     resetPendingFormMedia();
     $("fDevice").value = previous.device || "";
+    $("fDeviceColor").value = previous.deviceColor || "";
     $("fStatus").value = previous.status || "Received";
     $("fRepairDueDate").value = previous.repairDueDate || "";
     $("fNotes").value = previous.notes || "";
@@ -4052,9 +4106,14 @@
     focusUnlessTouch($("fDevice"));
   });
 
-  function paymentDeviceLabelHtml(device, issuesStr) {
+  function deviceLabel(device, color) {
+    const model = device || "Device";
+    return color ? `${model} · ${color}` : model;
+  }
+
+  function paymentDeviceLabelHtml(device, color, issuesStr) {
     const issueSummary = issueSummaryText(issuesStr);
-    return `${esc(device || "Device")}${issueSummary ? `<span>${esc(issueSummary)}</span>` : ""}`;
+    return `${esc(deviceLabel(device, color))}${issueSummary ? `<span>${esc(issueSummary)}</span>` : ""}`;
   }
 
   // Rebuilds the Payment step's per-device cards from formDevices. The last
@@ -4069,7 +4128,7 @@
     const pendingBlank = formDevices.length > 0 && pendingDeviceIsBlank();
     container.innerHTML = formDevices.map((d, i) => `
       <div class="payment-device-card">
-        <p class="payment-device-label">${paymentDeviceLabelHtml(d.device, d.issues)}</p>
+        <p class="payment-device-label">${paymentDeviceLabelHtml(d.device, d.deviceColor, d.issues)}</p>
         <div class="form-grid">
           <div class="form-field">
             <label class="field-label" for="devRepairCost_${i}">Repair cost (TTD)</label>
@@ -4085,7 +4144,7 @@
     currentCard.hidden = pendingBlank;
     const multi = formDevices.length > 0 && !pendingBlank;
     currentLabel.hidden = !multi;
-    if (multi) currentLabel.innerHTML = paymentDeviceLabelHtml($("fDevice").value.trim(), buildIssuesString());
+    if (multi) currentLabel.innerHTML = paymentDeviceLabelHtml($("fDevice").value.trim(), $("fDeviceColor").value.trim(), buildIssuesString());
   }
 
   // ---- How the client paid, on the Payment step ----------------------------
@@ -4152,6 +4211,7 @@
 
   function openForm(ticket) {
     editingId = ticket ? ticket.id : null;
+    editingDeviceColor = ticket ? ticket.deviceColor || "" : "";
     currentDeviceRequestId = "";
     addToCheckinGroup = "";
     priceChoices = {};
@@ -4171,6 +4231,7 @@
     $("fPhone").value = ticket ? ticket.phone || "" : "";
     $("fEmail").value = ticket ? ticket.email || "" : "";
     $("fDevice").value = ticket ? ticket.device || "" : "";
+    $("fDeviceColor").value = ticket ? ticket.deviceColor || "" : "";
     populateStatusSelect(ticket ? ticket.status : "");
     $("fStatus").value = ticket ? ticket.status || "Received" : "Received";
     $("fRepairDueDate").value = ticket ? ticket.repairDueDate || "" : "";
@@ -4219,6 +4280,7 @@
   function closeForm() {
     $("intakeFormModal").hidden = true;
     editingId = null;
+    editingDeviceColor = "";
     setQuickLogMode(false);
     clearFormDevices();
     resetPendingFormMedia();
@@ -4306,6 +4368,12 @@
 
   // A new check-in has to say what the client left with the device (even if
   // it's "Nothing"); an edit only has to be complete if Other is ticked.
+  function deviceColorError() {
+    if ($("fDeviceColor").value.trim()) return "";
+    if (editingId && !editingDeviceColor) return "";
+    return "Enter the device color.";
+  }
+
   function formAccessoriesError() {
     const picker = $("fAccessories");
     if (accessoryOtherMissing(picker)) return "Describe what else the client left, or untick Other.";
@@ -4327,6 +4395,8 @@
       return true;
     } else if (step === 2 && !$("fDevice").value.trim()) {
       err.textContent = "Enter the device model.";
+    } else if (step === 2 && deviceColorError()) {
+      err.textContent = deviceColorError();
     } else if (step === 2 && !buildIssuesString()) {
       err.textContent = "Select at least one issue.";
     } else if (step === 2 && formAccessoriesError()) {
@@ -4402,8 +4472,7 @@
 
   // Prefills and opens the Log device wizard for a repair picked on the
   // Prices tab: device, matched issue, and the quoted repair cost are all
-  // filled in, so staff only enter the client's name, phone, email, and how much
-  // they actually paid.
+  // filled in. Staff enter the client details, device color, and amount paid.
   function applyLogDevicePrefill(detail) {
     const { device, repairType, price, priceValue } = detail || {};
     openForm(null);
@@ -4707,11 +4776,18 @@
     // A second device is optional: once one's already been added, leaving
     // the fields for the next one untouched isn't an error — it just won't
     // be saved as a device below.
-    const pendingDeviceBlank = !editingId && formDevices.length > 0 && !currentDeviceValue && !currentIssuesStr;
+    const pendingDeviceBlank = !editingId && formDevices.length > 0 && pendingDeviceIsBlank();
     if (!pendingDeviceBlank) {
       if (!currentDeviceValue) {
         err.textContent = "Enter the device model.";
         err.hidden = false;
+        return;
+      }
+      const colorError = deviceColorError();
+      if (colorError) {
+        err.textContent = colorError;
+        err.hidden = false;
+        if (!quickLogMode) setFormStep(2);
         return;
       }
       if (!currentIssuesStr) {
@@ -4782,6 +4858,7 @@
         phone,
         email,
         device: currentDeviceValue,
+        deviceColor: $("fDeviceColor").value.trim(),
         issues: resolvedIssuesStr,
         issue: resolvedIssuesStr,
         status: $("fStatus").value,
@@ -4833,6 +4910,7 @@
     const devices = formDevices.map((d, i) => ({
       requestId: d.requestId,
       device: d.device,
+      deviceColor: d.deviceColor,
       issues: d.issues,
       status: d.status,
       inventoryItemKey: d.inventoryItemKey,
@@ -4848,6 +4926,7 @@
       devices.push({
         requestId: currentDeviceRequestId,
         device: currentDeviceValue,
+        deviceColor: $("fDeviceColor").value.trim(),
         issues: currentIssuesStr,
         status: $("fStatus").value,
         repairDueDate: $("fRepairDueDate").value,
@@ -4884,6 +4963,7 @@
           phone,
           email,
           device: dev.device,
+          deviceColor: dev.deviceColor,
           issues: dev.issues,
           issue: dev.issues,
           status: dev.status,

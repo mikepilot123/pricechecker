@@ -11,9 +11,11 @@ import { ensureSchema, sql } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden, listDevices } from "../lib/devices.js";
+import { runScheduledReports } from "../lib/orin/briefing.js";
 import {
   getCiSettings, saveCiSettings, ciAllowed, audit, getChannel, upsertChannel, channelError, ingestMessages, getContact,
   siblingContacts, messagesForContacts, ticketsForContact, findContacts, listContacts, linkContact, unlinkTicket,
+  listSavedFollowups, addSavedFollowup, editSavedFollowup, removeSavedFollowup,
   deleteContactData, purgeExpired, removeDemoData, dataStatus, CHANNELS,
 } from "../lib/ci/store.js";
 import {
@@ -146,6 +148,9 @@ async function dailyJob(req, res) {
   if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(403).json({ ok: false });
   if (isReadOnlyDeployment()) return res.status(200).json({ ok: true, skipped: "preview" });
   await ensureSchema();
+  // Sorin's scheduled report emails go first, so a problem elsewhere can't hold them up.
+  let reports;
+  try { reports = await runScheduledReports(); } catch (err) { reports = { error: String(err?.message || err).slice(0, 200) }; }
   // The later Customer Intelligence schedule also retries a missed strategic run.
   const [report] = await Promise.all([
     runDaily(),
@@ -153,7 +158,7 @@ async function dailyJob(req, res) {
       console.error("Sorin intelligence fallback failed:", err?.message || err);
     }),
   ]);
-  return res.status(200).json({ ok: true, ...report });
+  return res.status(200).json({ ok: true, ...report, reports });
 }
 
 export async function runDaily({ now = new Date() } = {}) {
@@ -239,6 +244,27 @@ async function appAction(req, res) {
         const row = await updateItem(Number(body.id), { action: body.do, until: body.until, assignee: body.assignee }, ctx);
         await audit(ctx, "item_" + body.do, String(body.id));
         return out({ item: row });
+      }
+      case "savedFollowups": return out({ followups: await listSavedFollowups() });
+      case "updateSavedFollowup": {
+        const { contactId, do: operation } = body;
+        if (typeof contactId !== "string" || !contactId || !["add", "edit", "remove"].includes(operation)) {
+          return res.status(400).json({ ok: false, error: "A conversation and follow-up action are required." });
+        }
+        if (operation === "add" && !await addSavedFollowup(contactId)) {
+          return res.status(404).json({ ok: false, error: "Conversation not found." });
+        }
+        if (operation === "edit") {
+          if (typeof body.note !== "string" || body.note.length > 1000) {
+            return res.status(400).json({ ok: false, error: "Follow-up notes must be 1,000 characters or fewer." });
+          }
+          if (!await editSavedFollowup(contactId, body.note.trim())) {
+            return res.status(404).json({ ok: false, error: "This customer is no longer on the follow-up list." });
+          }
+        }
+        if (operation === "remove") await removeSavedFollowup(contactId);
+        await audit(ctx, "saved_followup_" + operation, contactId);
+        return out({ followups: await listSavedFollowups() });
       }
       case "conversation": {
         const contact = await getContact(String(body.contactId || ""));

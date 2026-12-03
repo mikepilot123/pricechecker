@@ -1,6 +1,6 @@
 // Devices Under Warranty, claiming a warranty, the per-device "hide the parts
-// notice" display option, and an invoice update moving its repair from
-// Received to Part to be Ordered. All on fake repairs, against Postgres
+// notice" display option, and that saving an invoice never changes its
+// repairs' status. All on fake repairs, against Postgres
 // (PGlite) through the real api/intake.js and api/invoice.js handlers.
 import { registerHooks } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
@@ -163,38 +163,32 @@ async function repairWithInvoice(name, phone) {
   return { ticket, invoice };
 }
 
-await test("updating the invoice in the editor moves its Received repair to Part to be Ordered", async () => {
-  const { ticket, invoice } = await repairWithInvoice("Confirmed Client (fake)", "8680000020");
-  const res = await ok(invoiceApi, {
-    action: "update", id: invoice.id, fromEditor: true,
-    invoice: { items: [{ description: "iPhone 12 screen — confirmed (OLED)", detail: "", qty: 1, rate: 700 }] },
-  });
-  assert.deepEqual(res.repairsMoved.map((m) => [m.id, m.from, m.to]), [[ticket.id, "Received", "Part to be Ordered"]]);
+// A repair checked in a while ago (not the one being logged right now).
+const checkedInEarlier = (id) => db.query("UPDATE tickets SET created_at = now() - interval '2 days' WHERE id = $1", [id]);
+
+await test("saving an invoice in the editor never changes its repair's status", async () => {
+  // Just checked in, and a day later (the reported case: a payment recorded on the invoice).
+  const { ticket: fresh, invoice: freshInv } = await repairWithInvoice("New Check-in Client (fake)", "8680000024");
+  const r1 = await ok(invoiceApi, { action: "update", id: freshInv.id, fromEditor: true, invoice: { items: [{ description: "iPhone 12 screen", detail: "", qty: 1, rate: 650 }], notes: "Logged today" } });
+  assert.deepEqual(r1.repairsMoved, []);
+  assert.equal((await ticketById(fresh.id)).status, "Received");
+
+  const { ticket, invoice } = await repairWithInvoice("Paid Next Day Client (fake)", "8680000020");
+  await checkedInEarlier(ticket.id);
+  const r2 = await ok(invoiceApi, { action: "update", id: invoice.id, fromEditor: true, invoice: { paymentMade: 150 } });
+  assert.deepEqual(r2.repairsMoved, []);
+  const r3 = await ok(invoiceApi, { action: "update", id: invoice.id, fromEditor: true, invoice: { items: [{ description: "iPhone 12 screen — confirmed (OLED)", detail: "", qty: 1, rate: 700 }] } });
+  assert.deepEqual(r3.repairsMoved, []);
   const after = await ticketById(ticket.id);
-  assert.equal(after.status, "Part to be Ordered");
-  assert.match(after.history, /Status: Received → Part to be Ordered/);
+  assert.equal(after.status, "Received", "still where staff left it");
+  assert.doesNotMatch(after.history, /Part to be Ordered/);
 });
 
-await test("saving the editor without changing anything leaves the repair alone", async () => {
-  const { ticket, invoice } = await repairWithInvoice("Unchanged Client (fake)", "8680000021");
-  const res = await ok(invoiceApi, { action: "update", id: invoice.id, fromEditor: true, invoice: { items: invoice.items, notes: invoice.notes } });
-  assert.deepEqual(res.repairsMoved, []);
-  assert.equal((await ticketById(ticket.id)).status, "Received");
-});
-
-await test("repair → invoice syncs (not the editor) never move the status", async () => {
+await test("repair → invoice syncs never move the status either", async () => {
   const { ticket, invoice } = await repairWithInvoice("Sync Client (fake)", "8680000022");
   const res = await ok(invoiceApi, { action: "update", id: invoice.id, invoice: { paymentMade: 100 } });
   assert.deepEqual(res.repairsMoved, []);
   assert.equal((await ticketById(ticket.id)).status, "Received");
-});
-
-await test("only repairs at Received move — later statuses are left as they are", async () => {
-  const { ticket, invoice } = await repairWithInvoice("Diagnosing Client (fake)", "8680000023");
-  await repairs({ action: "update", id: ticket.id, status: "Diagnosing" });
-  const res = await ok(invoiceApi, { action: "update", id: invoice.id, fromEditor: true, invoice: { notes: "Client confirmed by phone" } });
-  assert.deepEqual(res.repairsMoved, []);
-  assert.equal((await ticketById(ticket.id)).status, "Diagnosing");
 });
 
 console.log(`All ${passed} warranty / device display / invoice status tests passed`);

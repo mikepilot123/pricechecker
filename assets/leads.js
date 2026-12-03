@@ -574,9 +574,9 @@
             <span>Notes</span>
             <span class="lead-notes-count">${notesCount}</span>
           </button>
-          <button type="button" class="lead-notes-btn" data-lead-convert="${esc(lead.id)}" aria-label="Convert to appointment">
-            <svg class="icon"><use href="#i-calendar"></use></svg>
-            <span>Book</span>
+          <button type="button" class="lead-notes-btn" data-lead-remind="${esc(lead.id)}" aria-label="Create a reminder for this lead">
+            <svg class="icon"><use href="#i-clock"></use></svg>
+            <span>Remind</span>
           </button>
         </div>
       </div>
@@ -616,13 +616,13 @@
     `;
     $("leadDetailModalFooter").innerHTML = `
       ${lead.phone ? `<a class="primary-btn" href="tel:${esc(lead.phone)}"><svg class="icon"><use href="#i-phone"></use></svg>Call client</a>` : ""}
-      <button type="button" class="ghost-btn" id="leadDetailConvert"><svg class="icon"><use href="#i-calendar"></use></svg>Book appointment</button>
+      <button type="button" class="ghost-btn" id="leadDetailRemind"><svg class="icon"><use href="#i-clock"></use></svg>Create reminder</button>
       <button type="button" class="ghost-btn" id="leadDetailEdit"><svg class="icon"><use href="#i-pencil"></use></svg>Edit</button>
       <button type="button" class="ghost-btn danger-btn" id="leadDetailDelete"><svg class="icon"><use href="#i-trash"></use></svg><span class="visually-hidden">Delete</span></button>`;
     $("leadDetailEdit").onclick = () => { closeLeadDetailModal(); editLead(lead); };
     $("leadDetailDelete").onclick = () => { deleteLeadById(lead.id); closeLeadDetailModal(); };
     $("leadDetailNotesBtn").onclick = () => { closeLeadDetailModal(); openLeadNotesModal(lead); };
-    $("leadDetailConvert").onclick = () => { closeLeadDetailModal(); convertLeadToAppointment(lead); };
+    $("leadDetailRemind").onclick = () => { closeLeadDetailModal(); createReminderForLead(lead); };
     $("leadDetailModal").hidden = false;
     $("closeLeadDetailModal").focus();
   }
@@ -739,7 +739,7 @@
     const editBtn = event.target.closest("[data-lead-edit]");
     const deleteBtn = event.target.closest("[data-lead-delete]");
     const notesBtn = event.target.closest("[data-lead-notes]");
-    const convertBtn = event.target.closest("[data-lead-convert]");
+    const remindBtn = event.target.closest("[data-lead-remind]");
     if (editBtn) {
       editLead(leads.find((lead) => lead.id === editBtn.dataset.leadEdit));
       return;
@@ -752,8 +752,8 @@
       openLeadNotesModal(leads.find((lead) => lead.id === notesBtn.dataset.leadNotes));
       return;
     }
-    if (convertBtn) {
-      convertLeadToAppointment(leads.find((lead) => lead.id === convertBtn.dataset.leadConvert));
+    if (remindBtn) {
+      createReminderForLead(leads.find((lead) => lead.id === remindBtn.dataset.leadRemind));
       return;
     }
     const followupInput = event.target.closest("[data-lead-followup]");
@@ -768,23 +768,21 @@
     if (card) openLeadDetailModal(leads.find((lead) => lead.id === card.dataset.leadId));
   }
 
-  // Hands a lead's contact/device info to Appointments via a custom event,
-  // then switches views. Date/time still has to be picked by staff — there's
-  // no "lead's preferred time" to carry over — so this only pre-fills what's
-  // already known (client, phone, device, source), leaving the wizard on
-  // Step 1 instead of jumping ahead.
-  function convertLeadToAppointment(lead) {
+  // "Remind" opens the ordinary reminder form (assets/dashboard.js) pre-filled
+  // from the lead: who to follow up with, what about, and the lead's follow-up
+  // date as the due day when it has one (else tomorrow, so it actually pops up).
+  function createReminderForLead(lead) {
     if (!lead) return;
-    window.dispatchEvent(new CustomEvent("rpc-prefill-appointment", {
-      detail: {
-        client: lead.customerName || "",
-        phone: lead.phone || "",
-        device: lead.device || "",
-        issue: lead.issue || "",
-        source: lead.source || "",
-      },
-    }));
-    if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("appointments");
+    if (typeof window.RPC_NEW_REMINDER !== "function") { setStatus("error", "Reminders aren't available right now — reload the page and try again."); return; }
+    const who = lead.customerName || lead.phone || "lead";
+    const title = `Follow up with ${who}${lead.device ? " — " + lead.device : ""}`;
+    const notes = [
+      lead.issue ? `Issue: ${lead.issue}.` : "",
+      lead.phone && lead.customerName ? `Phone: ${lead.phone}.` : "",
+      lead.quotedAmount ? `Quoted ${money(lead.quotedAmount)}.` : "",
+      `Lead status: ${lead.status || "New"}.`,
+    ].filter(Boolean).join(" ");
+    window.RPC_NEW_REMINDER({ title, notes, date: lead.followUpDate || "" });
   }
 
   async function handleListChange(event) {
@@ -818,4 +816,6 @@
   }
 
   window.addEventListener("rpc-enter-leads", () => loadLeads());
+  // Sorin added or changed a lead (assets/orin.js): show it straight away.
+  window.RPC_LEADS_RELOAD = () => loadLeads({ force: true });
 })();

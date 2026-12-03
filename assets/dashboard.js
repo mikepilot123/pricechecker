@@ -440,6 +440,12 @@
 
   const EXPENSE_CATEGORIES = ["Parts", "Tools", "Rent", "Utilities", "Marketing", "Other"];
   let expenseSearchQuery = "";
+  // Which period the Expenses list, total and breakdown show: a day, a month
+  // or a quarter (key "YYYY-MM-DD" / "YYYY-MM" / "YYYY-Qn"), or all time.
+  // Remembered on this device; it opens on the current period of that kind.
+  const EXPENSE_PERIOD_KEY = "rpc_expense_period_type";
+  let expensePeriodType = (() => { try { return ["day", "month", "quarter", "all"].includes(localStorage.getItem(EXPENSE_PERIOD_KEY)) ? localStorage.getItem(EXPENSE_PERIOD_KEY) : "month"; } catch (_) { return "month"; } })();
+  let expensePeriodKey = "";
   let expenseCategoryFilter = "all";
   let editingExpenseId = null;
   let collectionExpenseId = null;
@@ -623,6 +629,75 @@
     else console.warn(message);
   }
 
+  // ---- Suggested expenses: supplier orders Sorin found in the owner's email ----------
+  // Owner mode only (the same 12-hour owner PIN as Sorin and Pending expenses).
+  // Nothing is saved from here: "Review & add" opens the normal expense form,
+  // filled in, and the owner taps Save as usual.
+  const SORIN_URL = INTAKE_URL.replace("/api/intake", "/api/orin");
+  const LS_OWNER_PIN = "rpc_parts_owner_pin";
+  const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
+  let supplierSuggestions = [];
+  function ownerPinValue() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LS_OWNER_PIN) || "null");
+      if (saved && saved.pin && Date.now() - Number(saved.at) < OWNER_PIN_TTL_MS) return String(saved.pin);
+    } catch (_) { /* ignore */ }
+    return "";
+  }
+  async function sorinCall(payload) {
+    const res = await fetch(SORIN_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ pin: pin(), ownerPin: ownerPinValue(), ...payload }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) throw new Error(data.error || "HTTP " + res.status);
+    return data;
+  }
+  function renderSupplierSuggestions() {
+    const box = $("expenseSuggested");
+    if (!box) return;
+    if (!supplierSuggestions.length) { box.hidden = true; box.innerHTML = ""; return; }
+    box.innerHTML = `<p class="field-label">Suggested <span class="expense-suggested-tag">from your supplier emails · needs your OK</span></p>` +
+      supplierSuggestions.map((o) => `
+        <article class="ops-row expense-row expense-suggested-row">
+          <div>
+            <strong>${esc(o.suggestion.category)} · ${expenseMoney(o.suggestion.amount)}</strong>
+            <p>${esc(o.suggestion.vendor)} · ${esc(o.suggestion.notes)}</p>
+            <small>${esc(formatDate(o.suggestion.date))} · not in your expenses yet</small>
+          </div>
+          <div class="ops-row-actions">
+            <button type="button" class="primary-btn" data-suggest-add="${esc(o.key)}">Review &amp; add</button>
+            <button type="button" class="danger-text" data-suggest-dismiss="${esc(o.key)}">Dismiss</button>
+          </div>
+        </article>`).join("");
+    box.hidden = false;
+  }
+  async function loadSupplierSuggestions() {
+    if (!$("expenseSuggested")) return;
+    if (!ownerPinValue() || window.RPC_DEVICE_ACCESS?.isHidden("accounting")) { supplierSuggestions = []; renderSupplierSuggestions(); return; }
+    try {
+      await sorinCall({ action: "supplierScan" }).catch(() => null); // the server checks at most every 10 minutes
+      supplierSuggestions = (await sorinCall({ action: "supplierOrders" })).orders || [];
+    } catch (_) { supplierSuggestions = []; }
+    renderSupplierSuggestions();
+  }
+  async function handleSuggestedClick(event) {
+    const add = event.target.closest("[data-suggest-add]");
+    const dismiss = event.target.closest("[data-suggest-dismiss]");
+    if (add) {
+      const order = supplierSuggestions.find((o) => o.key === add.dataset.suggestAdd);
+      if (!order) return;
+      openNewExpenseForm();
+      const s = order.suggestion;
+      $("expenseDate").value = s.date;
+      $("expenseCategory").value = s.category;
+      $("expenseVendor").value = s.vendor;
+      $("expenseAmount").value = s.amount;
+      $("expenseNotes").value = s.notes;
+    } else if (dismiss) {
+      if (!confirm("Dismiss this suggestion? It won't be suggested again.")) return;
+      try { supplierSuggestions = (await sorinCall({ action: "supplierDismiss", key: dismiss.dataset.suggestDismiss })).orders || []; } catch (_) { /* keep the list */ }
+      renderSupplierSuggestions();
+    }
+  }
+
   let expensesLoadInFlight = null;
   function loadExpenses() {
     if (expensesLoadInFlight) return expensesLoadInFlight;
@@ -633,6 +708,7 @@
         setRepairSpend(data.repairs, true);
         await migrateLegacyExpenses();
         renderExpenses();
+        loadSupplierSuggestions();
       } catch (err) {
         console.warn("Couldn't sync expenses:", err);
         notifyExpenseError("Couldn't sync expenses — showing this device's last saved copy.");
@@ -719,8 +795,17 @@
     });
 
     $("expenseList")?.addEventListener("click", handleExpenseListClick);
+    $("expenseSuggested")?.addEventListener("click", handleSuggestedClick);
+    window.addEventListener("rpc-owner-mode-change", loadSupplierSuggestions);
     $("expenseReclaimList")?.addEventListener("click", handleExpenseListClick);
-    $("expenseCategoryChips")?.addEventListener("click", handleExpenseChipClick);
+    $("expenseCategorySelect")?.addEventListener("change", (event) => {
+      expenseCategoryFilter = event.target.value;
+      renderExpenses();
+    });
+    $("expensePeriodType")?.addEventListener("change", (event) => setExpensePeriod(event.target.value));
+    $("expensePeriodSelect")?.addEventListener("change", (e) => setExpensePeriod(expensePeriodType, e.target.value));
+    $("expensePeriodPrev")?.addEventListener("click", () => setExpensePeriod(expensePeriodType, stepPeriod(expensePeriodType, expensePeriodKey, -1)));
+    $("expensePeriodNext")?.addEventListener("click", () => setExpensePeriod(expensePeriodType, stepPeriod(expensePeriodType, expensePeriodKey, 1)));
 
     $("expenseCashReclaim")?.addEventListener("change", syncReclaimFieldsVisibility);
     $("expenseRepair")?.addEventListener("input", renderRepairHint);
@@ -801,6 +886,8 @@
   function closeExpenseForm() {
     $("expenseFormModal").hidden = true;
     editingExpenseId = null;
+    // A suggestion that was just saved as an expense drops off the list.
+    if (supplierSuggestions.length) setTimeout(loadSupplierSuggestions, 600);
   }
 
   async function saveExpenseForm() {
@@ -962,12 +1049,21 @@
     $("reminderDueDisplay")?.focus();
   }
 
-  function handleExpenseChipClick(event) {
-    const chip = event.target.closest("[data-expense-category]");
-    if (!chip) return;
-    expenseCategoryFilter = chip.dataset.expenseCategory;
-    renderExpenses();
-  }
+  // Other tabs (e.g. Leads → "Remind") open the same reminder form pre-filled.
+  // `date` (YYYY-MM-DD) sets the due time to 9 AM that day when it's still ahead;
+  // otherwise it defaults to tomorrow 9 AM so the reminder actually pops up.
+  window.RPC_NEW_REMINDER = ({ title = "", notes = "", date = "" } = {}) => {
+    openNewReminderForm();
+    $("reminderTitleInput").value = title;
+    $("reminderNotes").value = notes;
+    const due = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + "T09:00") : null;
+    if (due && !isNaN(due) && due > new Date()) {
+      $("reminderDue").value = toDatetimeLocal(due);
+      syncReminderDueDisplay();
+    } else applyReminderPreset("tomorrow");
+    checkReminderDuplicate();
+    $("reminderDueDisplay")?.focus();
+  };
 
   function readExpenses() {
     return EXPENSES;
@@ -984,6 +1080,68 @@
     });
   }
 
+  // ---- Expense periods (dates are the expense's own YYYY-MM-DD, so no time-zone shifts) ----
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function localToday() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  function periodKeyOf(date, type) {
+    const ymd = String(date || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return "";
+    if (type === "day") return ymd;
+    if (type === "month") return ymd.slice(0, 7);
+    if (type === "quarter") return `${ymd.slice(0, 4)}-Q${Math.ceil(Number(ymd.slice(5, 7)) / 3)}`;
+    return "all";
+  }
+  function stepPeriod(type, key, by) {
+    if (type === "day") {
+      const d = new Date(key + "T12:00:00");
+      d.setDate(d.getDate() + by);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+    if (type === "month") {
+      let y = Number(key.slice(0, 4)), m = Number(key.slice(5, 7)) + by;
+      while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; }
+      return `${y}-${String(m).padStart(2, "0")}`;
+    }
+    let y = Number(key.slice(0, 4)), q = Number(key.slice(6)) + by;
+    while (q < 1) { q += 4; y--; } while (q > 4) { q -= 4; y++; }
+    return `${y}-Q${q}`;
+  }
+  function periodLabel(type, key) {
+    if (type === "all") return "All time";
+    const current = periodKeyOf(localToday(), type) === key;
+    if (type === "day") return current ? "Today" : formatDate(key);
+    if (type === "month") return current ? "This month" : `${MONTHS[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}`;
+    const q = Number(key.slice(6));
+    const span = `${MONTHS[(q - 1) * 3].slice(0, 3)}–${MONTHS[(q - 1) * 3 + 2].slice(0, 3)}`;
+    return current ? `This quarter (${span})` : `Q${q} ${key.slice(0, 4)} (${span})`;
+  }
+  // The choices in the picker: every period that has expenses, plus the current one, newest first.
+  function renderExpensePeriodControls(expenses) {
+    const periodType = $("expensePeriodType");
+    if (periodType) periodType.value = expensePeriodType;
+    const nav = $("expensePeriodNav");
+    const select = $("expensePeriodSelect");
+    if (!nav || !select) return;
+    nav.hidden = expensePeriodType === "all";
+    if (expensePeriodType === "all") return;
+    const totals = {};
+    for (const e of expenses) { const k = periodKeyOf(e.date, expensePeriodType); if (k) totals[k] = (totals[k] || 0) + Number(e.amount || 0); }
+    const keys = new Set([...Object.keys(totals), periodKeyOf(localToday(), expensePeriodType), expensePeriodKey]);
+    const sorted = [...keys].filter(Boolean).sort().reverse().slice(0, expensePeriodType === "day" ? 120 : 60);
+    if (!sorted.includes(expensePeriodKey)) sorted.unshift(expensePeriodKey);
+    select.innerHTML = sorted.map((k) => `<option value="${esc(k)}" ${k === expensePeriodKey ? "selected" : ""}>${esc(periodLabel(expensePeriodType, k))}${totals[k] ? " · " + esc(expenseMoney(totals[k])) : ""}</option>`).join("");
+    $("expensePeriodNext").disabled = expensePeriodKey >= periodKeyOf(localToday(), expensePeriodType);
+  }
+  function setExpensePeriod(type, key) {
+    expensePeriodType = type;
+    try { localStorage.setItem(EXPENSE_PERIOD_KEY, type); } catch (_) { /* private mode */ }
+    expensePeriodKey = type === "all" ? "" : (key || periodKeyOf(localToday(), type));
+    renderExpenses();
+  }
+
   function categoryTotals(expenses) {
     const totals = {};
     expenses.forEach((item) => {
@@ -992,14 +1150,13 @@
     return totals;
   }
 
-  function renderExpenseChips(totals) {
-    const box = $("expenseCategoryChips");
-    if (!box) return;
-    const used = EXPENSE_CATEGORIES.filter((c) => totals[c]);
-    const chips = [{ key: "all", label: "All" }].concat(used.map((c) => ({ key: c, label: c })));
-    box.innerHTML = chips.map((c) =>
-      `<button type="button" class="chip${expenseCategoryFilter === c.key ? " active" : ""}" role="tab" aria-selected="${expenseCategoryFilter === c.key ? "true" : "false"}" data-expense-category="${esc(c.key)}">${esc(c.label)}</button>`
-    ).join("");
+  function renderExpenseCategories(totals) {
+    const select = $("expenseCategorySelect");
+    if (!select) return;
+    const used = EXPENSE_CATEGORIES.filter((category) => totals[category] || category === expenseCategoryFilter);
+    select.innerHTML = '<option value="all">All categories</option>' +
+      used.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("");
+    select.value = expenseCategoryFilter;
   }
 
   function renderExpenseBreakdown(totals) {
@@ -1075,22 +1232,27 @@
     const count = $("expenseCount");
     if (!list && !total) return;
     const expenses = readExpenses().sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    const currentMonth = monthKey(new Date());
-    const monthExpenses = expenses.filter((item) => monthKey(new Date(item.date || Date.now())) === currentMonth);
+    if (expensePeriodType !== "all" && !expensePeriodKey) expensePeriodKey = periodKeyOf(localToday(), expensePeriodType);
+    // The chosen day / month / quarter (or everything): total, breakdown, chips and list all follow it.
+    const monthExpenses = expensePeriodType === "all" ? expenses : expenses.filter((item) => periodKeyOf(item.date, expensePeriodType) === expensePeriodKey);
     const monthTotal = monthExpenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
     if (total) total.textContent = expenseMoney(monthTotal);
+    const title = $("expensesTitle");
+    if (title) title.textContent = periodLabel(expensePeriodType, expensePeriodKey);
+    renderExpensePeriodControls(expenses);
 
     const totals = categoryTotals(monthExpenses);
-    renderExpenseChips(totals);
+    renderExpenseCategories(totals);
     renderExpenseBreakdown(totals);
     renderReclaimStrip(expenses);
     renderReclaimFromOptions();
 
-    const visible = filteredExpenses(expenses);
+    const visible = filteredExpenses(monthExpenses);
     if (count) {
-      count.textContent = expenses.length
-        ? `${visible.length} of ${expenses.length} expense${expenses.length === 1 ? "" : "s"}`
-        : "No expenses yet";
+      const where = expensePeriodType === "all" ? "" : ` · ${periodLabel(expensePeriodType, expensePeriodKey)}`;
+      count.textContent = !expenses.length ? "No expenses yet"
+        : !monthExpenses.length ? `No expenses${where ? " for " + periodLabel(expensePeriodType, expensePeriodKey).replace(/^This/, "this").replace(/^Today$/, "today") : ""} — try another period or All time`
+        : `${visible.length} of ${monthExpenses.length} expense${monthExpenses.length === 1 ? "" : "s"}${where}`;
     }
     if (list) {
       list.innerHTML = visible.length ? visible.map((item) => `
@@ -3281,6 +3443,8 @@
     loadDashboard().then(() => renderTargetProgress());
   });
   window.addEventListener("rpc-enter-expenses", initExpenses);
+  // Sorin logged or changed expenses (assets/orin.js): show them straight away.
+  window.RPC_EXPENSES_RELOAD = () => loadExpenses();
   window.addEventListener("rpc-tickets", (event) => {
     tickets = (event.detail?.tickets || []).map(normalizeTicket);
     render({});

@@ -1,10 +1,4 @@
-import crypto from "node:crypto";
-
-function safeEqual(left, right) {
-  const a = Buffer.from(String(left ?? ""));
-  const b = Buffer.from(String(right ?? ""));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+import { safeEqual, verifyAccessToken } from "./oauth.js";
 
 function headerValue(req, name) {
   const headers = req.headers || {};
@@ -25,8 +19,11 @@ export function mcpAuthConfigured() {
 }
 
 /**
- * Server-to-server gate for ChatGPT/MCP. Separate from the shop PIN so a
- * short numeric PIN is never the connector secret.
+ * Gate for the read-only MCP connector. Accepts either:
+ *   * an OAuth access token issued by mcp/oauth.js (how ChatGPT connects), or
+ *   * the connector key itself (MCP_AUTH_TOKEN) as a bearer token, for clients
+ *     that can send a fixed header (Claude, scripts, the MCP inspector).
+ * Separate from the shop PIN so a short numeric PIN is never the secret.
  */
 export function authorizeMcpRequest(req) {
   const expected = String(process.env.MCP_AUTH_TOKEN || "").trim();
@@ -37,8 +34,8 @@ export function authorizeMcpRequest(req) {
     return { ok: false, status: 401, error: "unauthorized", message: "MCP_AUTH_TOKEN is not configured" };
   }
   const provided = extractBearerToken(req);
-  if (!provided || !safeEqual(provided, expected)) {
-    return { ok: false, status: 401, error: "unauthorized", message: "Invalid or missing MCP bearer token" };
-  }
-  return { ok: true, actor: "mcp-connector" };
+  if (provided && safeEqual(provided, expected)) return { ok: true, actor: "mcp-connector-key" };
+  const token = provided ? verifyAccessToken(provided) : null;
+  if (token) return { ok: true, actor: "oauth:" + token.c };
+  return { ok: false, status: 401, error: "unauthorized", message: "Invalid or missing MCP bearer token" };
 }
