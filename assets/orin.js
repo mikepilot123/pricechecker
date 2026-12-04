@@ -11,8 +11,8 @@
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
   const LS_SPEAK = "rpc_orin_speak";
   const $ = (id) => document.getElementById(id);
-  // Saved shortcuts open with "#": typed in Sorin's chat box (like "@" for references),
-  // or pressed (Shift+3) anywhere you aren't typing.
+  // Saved shortcuts open with "/": typed in Sorin's chat box (like "@" for references),
+  // or pressed anywhere you aren't typing.
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch (_) { return null; } },
@@ -224,14 +224,14 @@
               <div id="orinMentionList" role="listbox" aria-label="Sorin references"></div>
             </div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ for a page, customer or record, # for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ for a page, customer or record, / for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <div class="orin-composer-tools">
-              <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (or type #)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
+              <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (or type /)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
               <button type="button" class="ghost-btn orin-model-switch" id="orinModelSwitch" aria-haspopup="dialog" hidden>Switch model</button>
               <label class="orin-think" id="orinThinkControl" hidden>
                 <input type="checkbox" role="switch" id="orinThinkHarder" />
@@ -257,14 +257,6 @@
     });
     $("orinInput").addEventListener("input", () => { autosize(); if (!statusPicker) updateMentionMenu(); });
     $("orinInput").addEventListener("click", () => { if (!statusPicker) updateMentionMenu(); });
-    $("orinInput").addEventListener("beforeinput", (e) => {
-      if (e.inputType !== "insertText" || e.data !== "/" || e.isComposing || !e.cancelable) return;
-      const { value, selectionStart, selectionEnd } = e.currentTarget;
-      // A slash at the start of a word opens the picker. Keep slashes in URLs and text such as "and/or".
-      if (selectionStart !== selectionEnd || (selectionStart > 0 && !/\s/.test(value[selectionStart - 1]))) return;
-      e.preventDefault();
-      openStatusPicker();
-    });
     const closeOnBlur = () => setTimeout(() => {
       const active = document.activeElement;
       if (active !== mentionInput() && !$("orinMentionMenu")?.contains(active)) closeMentionMenu();
@@ -280,7 +272,7 @@
         if (pickerKind === "quick" && !mentionResults.length && canCreateQuickReply()) openQuickReplyCreate();
       }
     });
-    // The "Shortcuts" chip under the chat box opens the saved-shortcut list (as Shift+3 does).
+    // The "Shortcuts" chip under the chat box opens the saved-shortcut list (as "/" does).
     $("orinShortcutsBtn").addEventListener("mousedown", (e) => e.preventDefault()); // keep the caret where it is in the chat box
     $("orinShortcutsBtn").addEventListener("click", () => { if (pickerKind === "quick") closeMentionMenu(); else openQuickPicker(); });
     $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
@@ -560,14 +552,14 @@
   let mentionSeq = 0;
   let mentionTimer = null;
   // statusPicker: a picker with its own search box is open — the "/" repair-status
-  // picker (pickerKind "status") or the saved-shortcut picker ("quick"). Typing "#" lists
+  // picker (pickerKind "status") or the saved-shortcut picker ("quick"). Typing "/" lists
   // shortcuts inline, like "@" (pickerKind "hash").
   let statusPicker = false;
   let pickerKind = "";
   let quickCaret = null; // where in the chat box the chosen shortcut goes
   let repairStatuses = null;
-  // Outside a text box: "#" (Shift+3, on the 3 key itself, whatever the layout types there).
-  const isQuickReplyKey = (e) => e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "Digit3";
+  // Outside a text box: "/" (repair statuses are found by typing them after "@").
+  const isQuickReplyKey = (e) => e.key === "/" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing;
   // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
   let askedHistory = [];
   let recallIndex = 0;
@@ -638,7 +630,7 @@
     q.setAttribute("aria-label", label.replace(/…$/, ""));
   }
   function filterPicker() { if (pickerKind === "quick") filterQuickReplies(); else filterRepairStatuses(); }
-  // ---- Saved shortcuts (Shift+3, or Option+@ in the chat box) — like WhatsApp quick replies ------------------------
+  // ---- Saved shortcuts ("/") — like WhatsApp quick replies ------------------------
   // The owner keeps them in Sorin settings → Shortcuts; the list comes with status.
   const quickReplies = () => (Array.isArray(status?.quickReplies) ? status.quickReplies : []);
   function openQuickPicker() {
@@ -739,14 +731,14 @@
     return [...all.filter((r) => hit(r, "name")), ...all.filter((r) => !hit(r, "name") && hit(r, "text"))]
       .map((r) => ({ type: "quickReply", name: r.name, text: r.text }));
   }
-  // "#" at the start of a word in the chat box lists saved shortcuts, like "@" lists references.
+  // "/" at the start of a word in the chat box lists saved shortcuts, like "@" lists references.
   // "#…" is replaced by the shortcut picked. Nothing matching (a repair number like "#123")
-  // keeps the list closed, so "#" still types normally.
+  // keeps the list closed, so "/" still types normally (URLs and "and/or" are mid-word anyway).
   function hashQuery() {
     const el = $("orinInput");
     if (!el || el.selectionStart !== el.selectionEnd) return null;
     const before = el.value.slice(0, el.selectionStart);
-    const m = before.match(/(?:^|\s)#((?:[^#\s][^#\n]{0,39})?)$/);
+    const m = before.match(/(?:^|\s)\/((?:[^\/\s][^\/\n]{0,39})?)$/);
     if (!m || m[1].split(/\s+/).length > 4) return null;
     return { query: m[1], start: el.selectionStart - m[1].length - 1, end: el.selectionStart };
   }
@@ -2608,7 +2600,7 @@
           </section>
           <section class="orin-settings-form orin-qr-settings" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
             <h4 id="orinQrTitle">Saved shortcuts</h4>
-            <p class="orin-fine">Like WhatsApp quick replies: type <kbd>#</kbd> in the Sorin chat box and start typing a shortcut's name (or press <kbd>#</kbd> anywhere you aren't typing, or tap <strong>Shortcuts</strong> under the chat box), pick one, and its text goes in where you're typing. A repair number like #123 is left alone when no shortcut matches it. Everyone using Sorin can use them; only the owner can change them here.</p>
+            <p class="orin-fine">Like WhatsApp quick replies: type <kbd>/</kbd> in the Sorin chat box and start typing a shortcut's name (or press <kbd>/</kbd> anywhere you aren't typing, or tap <strong>Shortcuts</strong> under the chat box), pick one, and its text goes in where you're typing. If nothing matches, the list closes and "/" stays as typed. Everyone using Sorin can use them; only the owner can change them here.</p>
             <div class="orin-qr-list" id="orinQrList">
               ${(s.quickReplies || []).map(quickReplyRow).join("")}
             </div>
