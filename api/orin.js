@@ -210,7 +210,7 @@ export default async function handler(req, res) {
     }
     if (action === "saveSettings") {
       if (ownerOnly()) return;
-      const allowed = ["enabled", "provider", "openaiModels", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays", "supplierMail", "quickReplies"];
+      const allowed = ["enabled", "provider", "openaiModels", "monthlyBudgetUsd", "defaultMode", "employeeAdvanced", "models", "geminiModels", "voice", "allowNotes", "allowExpenses", "permissions", "pricing", "limits", "disabledDevices", "retentionDays", "supplierMail", "quickReplies", "openrouterModels", "openrouterPricing"];
       const patch = Object.fromEntries(Object.entries(body.settings || {}).filter(([k]) => allowed.includes(k)));
       return res.status(200).json({ ok: true, settings: await saveOrinSettings(patch) });
     }

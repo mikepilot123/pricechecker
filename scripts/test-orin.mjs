@@ -1041,6 +1041,76 @@ await test("@ references pages and every kind of record, within what the device 
   await db.query("DELETE FROM parts_orders WHERE id = $1", [part.id]);
 });
 
+await test("OpenRouter: picked models answer through it, tools work, and its reported cost is what's counted", async () => {
+  const openrouter = await import("../lib/orin/providers/openrouter.js");
+  const { costOf } = await import("../lib/orin/budget.js");
+  const before = await config.getOrinSettings();
+  const calls = [];
+  // A stand-in for OpenRouter's streaming Chat Completions endpoint.
+  const sse = (events) => new Response(new ReadableStream({ start(c) { for (const e of events) c.enqueue(new TextEncoder().encode(typeof e === "string" ? e : `data: ${JSON.stringify(e)}\n\n`)); c.enqueue(new TextEncoder().encode("data: [DONE]\n\n")); c.close(); } }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  const turns = [
+    // 1st: the model calls a tool (finish_reason "stop", as some OpenRouter models report).
+    [": OPENROUTER PROCESSING\n\n", { model: "meta-llama/test-model:free", choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "open_reminders", arguments: "" } }] } }] },
+     { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "{}" } }] }, finish_reason: "stop" }] },
+     { choices: [], usage: { prompt_tokens: 3000, completion_tokens: 20, cost: 0 } }],
+    // 2nd: the answer.
+    [{ model: "meta-llama/test-model:free", choices: [{ delta: { content: "No reminders are due." } }] },
+     { choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 3200, completion_tokens: 12, cost: 0 } }],
+  ];
+  openrouter.setOpenRouterFetch(async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return sse(turns.shift() || []); });
+  process.env.OPENROUTER_API_KEY = "test-key";
+  try {
+    // No model picked yet: a clear message, not a crash.
+    await config.saveOrinSettings({ provider: "openrouter", openrouterModels: { fast: "", advanced: "" } });
+    await assert.rejects(agent.askOrin({ question: "Any reminders due?", ctx: ownerCtx }), /Pick an OpenRouter model/);
+
+    // Saved through the settings API like the page does; bad ids are dropped.
+    const saved = await call(orinApi, { action: "saveSettings", ownerPin: "9876", settings: {
+      provider: "openrouter", openrouterModels: { fast: "meta-llama/test-model:free", advanced: "not a model id" },
+      openrouterPricing: { "google/gemini-test-flash": { input: 0.1, output: 0.4 } } } }, ownerCredential);
+    assert.equal(saved.status, 200, saved.payload.error);
+    assert.deepEqual(saved.payload.settings.openrouterModels, { fast: "meta-llama/test-model:free", advanced: "" });
+    assert.equal(saved.payload.settings.openrouterPricing["google/gemini-test-flash"].output, 0.4);
+
+    const result = await agent.askOrin({ question: "Any reminders due?", ctx: ownerCtx });
+    assert.equal(result.answer, "No reminders are due.");
+    assert.ok(result.toolsUsed.includes("open_reminders"), "the tool call went through");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, "https://openrouter.ai/api/v1/chat/completions");
+    const h = calls[0].init.headers;
+    assert.equal(h.Authorization, "Bearer test-key");
+    assert.ok(h["HTTP-Referer"] && h["X-Title"], "site headers, as OpenRouter asks");
+    assert.equal(calls[0].body.model, "meta-llama/test-model:free");
+    assert.equal(calls[0].body.messages[0].role, "system");
+    assert.ok(calls[0].body.tools.some((t) => t.function.name === "open_reminders"));
+    assert.deepEqual(calls[0].body.usage, { include: true });
+    assert.equal(calls[1].body.messages.at(-1).role, "tool", "the tool result goes back");
+    assert.equal(result.costUsd, 0, "a free model costs nothing");
+
+    // Advanced falls back to the Fast model when none is picked for it.
+    assert.deepEqual(config.modelChain(await config.getOrinSettings(), "advanced"), ["meta-llama/test-model:free"]);
+    // The cost OpenRouter reports is what's counted; without it, the saved price is used.
+    const s = await config.getOrinSettings();
+    assert.equal(costOf(s, "google/gemini-test-flash", { input_tokens: 1000, output_tokens: 1000, cost_usd: 0.0123 }), 0.0123);
+    assert.equal(costOf(s, "google/gemini-test-flash", { input_tokens: 1_000_000, output_tokens: 1_000_000 }), 0.5);
+
+    // A rejected key or an unknown model gives the usual plain messages.
+    openrouter.setOpenRouterFetch(async () => new Response("{}", { status: 401 }));
+    await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /OPENROUTER_API_KEY/);
+    openrouter.setOpenRouterFetch(async () => new Response("{}", { status: 404 }));
+    await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /model/i);
+
+    // The settings page says whether the key is set.
+    const status = await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential);
+    assert.equal(status.payload.keyName, "OPENROUTER_API_KEY");
+    assert.equal(status.payload.connected, true);
+  } finally {
+    openrouter.setOpenRouterFetch(null);
+    delete process.env.OPENROUTER_API_KEY;
+    await config.saveOrinSettings({ provider: before.provider, openrouterModels: { fast: "", advanced: "" } });
+  }
+});
+
 await test("reminders always have a date; Sorin sets an undated one for later today", async () => {
   const { addReminder, updateReminder, listReminders } = await import("../lib/reminders.js");
   const { laterToday } = await import("../lib/orin/when.js");
