@@ -11,11 +11,8 @@
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
   const LS_SPEAK = "rpc_orin_speak";
   const $ = (id) => document.getElementById(id);
-  // Saved shortcuts: Shift+3 when you're not typing in a box (Shift+3 types "#" in one),
-  // and Option+@ (⌥⇧2; Alt+Shift+2 on Windows) inside Sorin's chat box.
-  const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
-  const QUICK_KEY = "Shift+3";
-  const QUICK_KEY_IN_BOX = IS_MAC ? "⌥@" : "Alt+@";
+  // Saved shortcuts open with "#": typed in Sorin's chat box (like "@" for references),
+  // or pressed (Shift+3) anywhere you aren't typing.
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch (_) { return null; } },
@@ -227,14 +224,14 @@
               <div id="orinMentionList" role="listbox" aria-label="Sorin references"></div>
             </div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to add a reference, ${QUICK_KEY_IN_BOX} for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to add a reference, # for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <div class="orin-composer-tools">
-              <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (${QUICK_KEY}, or ${QUICK_KEY_IN_BOX} while typing)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
+              <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (or type #)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
               <button type="button" class="ghost-btn orin-model-switch" id="orinModelSwitch" aria-haspopup="dialog" hidden>Switch model</button>
               <label class="orin-think" id="orinThinkControl" hidden>
                 <input type="checkbox" role="switch" id="orinThinkHarder" />
@@ -248,7 +245,6 @@
     // Predictive autocomplete (assets/orin-predict.js): on this device, no AI calls.
     predict = window.RPC_PREDICT?.attach($("orinInput"), { blocked: () => !$("orinMentionMenu").hidden || !!statusPicker }) || null;
     $("orinInput").addEventListener("keydown", (e) => {
-      if (handleQuickReplyKey(e)) return;
       if (mentionKeydown(e)) return;
       if (predict?.keydown(e)) return;
       if (recallKeydown(e)) return;
@@ -277,7 +273,6 @@
     $("orinStatusQuery").addEventListener("blur", closeOnBlur);
     $("orinStatusQuery").addEventListener("input", filterPicker);
     $("orinStatusQuery").addEventListener("keydown", (e) => {
-      if (handleQuickReplyKey(e)) return;
       if (mentionKeydown(e)) return;
       if (e.key === "Enter") {
         e.preventDefault();
@@ -565,22 +560,14 @@
   let mentionSeq = 0;
   let mentionTimer = null;
   // statusPicker: a picker with its own search box is open — the "/" repair-status
-  // picker (pickerKind "status") or the saved-shortcut picker ("quick").
+  // picker (pickerKind "status") or the saved-shortcut picker ("quick"). Typing "#" lists
+  // shortcuts inline, like "@" (pickerKind "hash").
   let statusPicker = false;
   let pickerKind = "";
   let quickCaret = null; // where in the chat box the chosen shortcut goes
   let repairStatuses = null;
-  // Outside a text box: Shift+3 (on the 3 key itself, whatever the keyboard layout types there).
+  // Outside a text box: "#" (Shift+3, on the 3 key itself, whatever the layout types there).
   const isQuickReplyKey = (e) => e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "Digit3";
-  // Inside the chat box Shift+3 types "#" (repair numbers) and Shift+2 types "@" (mentions), so there it's Option+@,
-  // matched on the 2 key because with Option held a Mac types "€" there.
-  const isQuickReplyKeyInBox = (e) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "Digit2";
-  function handleQuickReplyKey(e) {
-    if (e.defaultPrevented || !isQuickReplyKeyInBox(e)) return false;
-    e.preventDefault();
-    if (!e.repeat && pickerKind !== "quick") openQuickPicker();
-    return true;
-  }
   // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
   let askedHistory = [];
   let recallIndex = 0;
@@ -669,12 +656,8 @@
       renderMentionMenu(query, statusLoading ? "Loading saved shortcuts…" : "Couldn't load saved shortcuts. Reopen to try again.");
       return;
     }
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const all = quickReplies();
-    // Name matches first, then ones that only match in the text.
-    const hit = (r, field) => words.every((w) => r[field].toLowerCase().includes(w));
-    mentionResults = [...all.filter((r) => hit(r, "name")), ...all.filter((r) => !hit(r, "name") && hit(r, "text"))]
-      .map((r) => ({ type: "quickReply", name: r.name, text: r.text }));
+    mentionResults = matchQuickReplies(query);
     const none = canCreateQuickReply() ? "No saved shortcuts yet." : "No saved shortcuts yet — the owner can add them in Sorin settings → Shortcuts.";
     renderMentionMenu(query, all.length ? "" : none);
     // Nothing found: offer to create it, like the Prices tab's "Add device" when a search finds no model.
@@ -740,6 +723,38 @@
       fail("Couldn't save the shortcut: " + err.message);
     }
   }
+  // Saved shortcuts matching what was typed: name matches first, then ones that only match in the text.
+  function matchQuickReplies(query) {
+    const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const all = quickReplies();
+    const hit = (r, field) => words.every((w) => r[field].toLowerCase().includes(w));
+    return [...all.filter((r) => hit(r, "name")), ...all.filter((r) => !hit(r, "name") && hit(r, "text"))]
+      .map((r) => ({ type: "quickReply", name: r.name, text: r.text }));
+  }
+  // "#" at the start of a word in the chat box lists saved shortcuts, like "@" lists references.
+  // "#…" is replaced by the shortcut picked. Nothing matching (a repair number like "#123")
+  // keeps the list closed, so "#" still types normally.
+  function hashQuery() {
+    const el = $("orinInput");
+    if (!el || el.selectionStart !== el.selectionEnd) return null;
+    const before = el.value.slice(0, el.selectionStart);
+    const m = before.match(/(?:^|\s)#((?:[^#\s][^#\n]{0,39})?)$/);
+    if (!m || m[1].split(/\s+/).length > 4) return null;
+    return { query: m[1], start: el.selectionStart - m[1].length - 1, end: el.selectionStart };
+  }
+  function showHashShortcuts(h) {
+    const results = status ? matchQuickReplies(h.query.trim()) : [];
+    if (!results.length) { closeMentionMenu(); return; }
+    clearTimeout(mentionTimer);
+    mentionSeq++;
+    statusPicker = false;
+    pickerKind = "hash";
+    $("orinStatusFilter").hidden = true;
+    quickCaret = { start: h.start, end: h.end };
+    mentionResults = results;
+    mentionActive = 0;
+    renderMentionMenu(h.query);
+  }
   function pickQuickReply(m) {
     const el = $("orinInput");
     const at = quickCaret || { start: el.value.length, end: el.value.length };
@@ -764,7 +779,12 @@
   }
   function updateMentionMenu() {
     const q = mentionQuery()?.query.trim();
-    if (q == null) { closeMentionMenu(); return; }
+    if (q == null) {
+      const h = hashQuery();
+      if (h) { showHashShortcuts(h); return; }
+      closeMentionMenu();
+      return;
+    }
     clearTimeout(mentionTimer);
     const seq = ++mentionSeq;
     mentionTimer = setTimeout(async () => {
@@ -2564,7 +2584,7 @@
           </section>
           <section class="orin-settings-form orin-qr-settings" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
             <h4 id="orinQrTitle">Saved shortcuts</h4>
-            <p class="orin-fine">Like WhatsApp quick replies: tap <strong>Shortcuts</strong> under the Sorin chat box or press <kbd>Shift</kbd>+<kbd>3</kbd> anywhere you aren't typing (or <kbd>${IS_MAC ? "Option" : "Alt"}</kbd>+<kbd>@</kbd> in the Sorin chat box), pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
+            <p class="orin-fine">Like WhatsApp quick replies: type <kbd>#</kbd> in the Sorin chat box and start typing a shortcut's name (or press <kbd>#</kbd> anywhere you aren't typing, or tap <strong>Shortcuts</strong> under the chat box), pick one, and its text goes in where you're typing. A repair number like #123 is left alone when no shortcut matches it. Everyone using Sorin can use them; only the owner can change them here.</p>
             <div class="orin-qr-list" id="orinQrList">
               ${(s.quickReplies || []).map(quickReplyRow).join("")}
             </div>
