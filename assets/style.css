@@ -10463,12 +10463,9 @@ select.ag-prop-value:hover, .ag-date-label:hover { background: var(--ag-hover); 
 .ag-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .ag-text { outline: none; color: var(--ag-ink); font-size: 0.98rem; line-height: 1.5; border-radius: 3px; cursor: text; overflow-wrap: anywhere; min-width: 3em; }
 .ag-text:empty::before { content: attr(data-placeholder); color: rgba(55, 53, 47, 0.3); }
-/* Automatic numbering of the open to-dos (1., 2., 3. …), like a Notion numbered list. */
-.ag-list:not(.ag-list-done) { counter-reset: ag-n; }
-.ag-list:not(.ag-list-done) > .ag-row { counter-increment: ag-n; }
+/* Each to-do's number (1., 2., 3. …) is set by agenda.js from its place in the day, so it stays put when one is ticked off. */
 .ag-num { color: rgba(55, 53, 47, 0.5); font-size: 0.98rem; line-height: 1.5; font-variant-numeric: tabular-nums; min-width: 1.4em; }
-.ag-list:not(.ag-list-done) .ag-num::before { content: counter(ag-n) "."; }
-.ag-list-done .ag-num { display: none; }
+.ag-row.is-done .ag-num { color: rgba(55, 53, 47, 0.3); }
 .ag-line { flex-wrap: nowrap; }
 .ag-line .ag-text { flex: 0 1 auto; }
 .ag-text:focus { background: rgba(35, 131, 226, 0.08); }

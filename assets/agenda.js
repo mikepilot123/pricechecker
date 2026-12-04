@@ -1,5 +1,6 @@
 // Agenda — a Notion-style page, one shared agenda for the shop per day (server: lib/agenda.js via api/intake.js).
-// Rows behave like a Notion to-do list: numbered automatically, the title edited in
+// Rows behave like a Notion to-do list: numbered by their place in the day (ticking one
+// off keeps every number as it was), the title edited in
 // place, Enter starts the next to-do right below (splitting the text at the cursor),
 // Backspace on an empty to-do removes it, ↑/↓ move between them, and a drag handle
 // shows on hover. Changes show at once and save in the background without redrawing
@@ -93,6 +94,9 @@
     const label = i.kind === "repair" && i.refId ? `Repair #${i.refId}` : KIND[i.kind] || i.kind;
     return `<span class="ag-tag ag-tag-${esc(i.kind)}">${esc(label)}</span>`;
   }
+  // A to-do's number is its place in the whole day, done ones included, so ticking one
+  // off leaves the others' numbers as they were.
+  const numberOf = (i) => items.indexOf(i) + 1;
   function rowHtml(i) {
     return `<li class="ag-row${i.done ? " is-done" : ""}${i.stale ? " is-stale" : ""}${i.draft ? " is-draft" : ""}" data-key="${esc(keyOf(i))}"${i.id != null ? ` data-id="${esc(i.id)}"` : ""}>
         <span class="ag-handle" draggable="true" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
@@ -101,7 +105,7 @@
         </button>
         <div class="ag-body">
           <div class="ag-line">
-            <span class="ag-num" aria-hidden="true"></span><span class="ag-text" contenteditable="${i.stale ? "false" : "plaintext-only"}" spellcheck="true" data-edit="title" role="textbox" aria-label="To-do title" data-placeholder="To-do">${esc(i.draft ? i.title : cleanTitle(i.title) || i.title)}</span>
+            <span class="ag-num" aria-hidden="true">${numberOf(i)}.</span><span class="ag-text" contenteditable="${i.stale ? "false" : "plaintext-only"}" spellcheck="true" data-edit="title" role="textbox" aria-label="To-do title" data-placeholder="To-do">${esc(i.draft ? i.title : cleanTitle(i.title) || i.title)}</span>
             ${tagHtml(i)}
           </div>
           ${metaLine(i) ? `<div class="ag-meta">${metaLine(i)}</div>` : ""}
@@ -206,8 +210,14 @@
     todo.splice(to, 0, todo.splice(from, 1)[0]);
     applyOrder(todo);
   }
+  // Puts the open to-dos in the given order, each into the next open slot: done ones keep
+  // their places (and numbers); any extra open ones go on the end.
+  function withOpen(todo) {
+    const queue = [...todo];
+    return [...items.map((i) => (i.done ? i : queue.shift())).filter(Boolean), ...queue];
+  }
   function applyOrder(todo) {
-    items = [...todo, ...items.filter((i) => i.done)];
+    items = withOpen(todo);
     render();
     // Wait for any to-do still saving, so every one has an id; empty new ones aren't stored.
     Promise.all(items.map((i) => i.saving).filter(Boolean)).then(() => {
@@ -226,8 +236,7 @@
   // A new to-do is saved right after the one above it (once that one has an id), so the
   // order on screen is the order stored. Edits made while it's saving follow once it has.
   function previousSaved(item) {
-    const todo = items.filter((i) => !i.done);
-    for (let n = todo.indexOf(item) - 1; n >= 0; n--) if (!todo[n].draft) return todo[n];
+    for (let n = items.indexOf(item) - 1; n >= 0; n--) if (!items[n].draft) return items[n];
     return null;
   }
   function commitDraft(item) {
@@ -259,10 +268,8 @@
   // A new, empty to-do right after `item` (or at the end), with the cursor in it.
   function openDraftAfter(item, text = "") {
     const draft = { draft: true, kind: "custom", title: text, note: "", done: false };
-    const todo = items.filter((i) => !i.done);
-    const at = item ? todo.indexOf(item) + 1 : todo.length;
-    todo.splice(at, 0, draft);
-    items = [...todo, ...items.filter((i) => i.done)];
+    const at = item ? items.indexOf(item) + 1 : items.length;
+    items.splice(at, 0, draft);
     render();
     const el = fieldOf(keyOf(draft));
     if (el) placeCaret(el, 0);
@@ -429,7 +436,7 @@
     if (!title) return;
     $("new").value = "";
     const item = { draft: true, kind: "custom", title, note: "", done: false };
-    items = [...todo, item, ...items.filter((i) => i.done)];
+    items = [...items, item]; // the server adds it at the end of the day too
     commitDraft(item);
     render();
     $("new").focus();
