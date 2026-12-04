@@ -9697,6 +9697,34 @@ body.orin-vm-open { overflow: hidden; }
   body.orin-page-open #view-orin .orin-page-close { display: inline-flex; }
 }
 
+/* Sorin header on phones: brand + every action button on ONE line. The controls
+   never wrap; the brand shrinks/ellipsises first, buttons compact, and the
+   Owner mode label collapses to its icon on very narrow screens. */
+@media (max-width: 767.98px) {
+  body.orin-page-open #view-orin .orin-head,
+  .orin-dock .orin-head { flex-wrap: nowrap; gap: 8px; }
+  body.orin-page-open #view-orin .orin-brand,
+  .orin-dock .orin-brand { flex: 1 1 auto; min-width: 0; gap: 8px; }
+  body.orin-page-open #view-orin .orin-brand > div,
+  .orin-dock .orin-brand > div { min-width: 0; }
+  body.orin-page-open #view-orin .orin-brand h2,
+  .orin-dock .orin-brand h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body.orin-page-open #view-orin .orin-controls,
+  .orin-dock .orin-controls { flex: 0 0 auto; flex-wrap: nowrap; gap: 6px; }
+  body.orin-page-open #view-orin .orin-controls .ghost-btn,
+  .orin-dock .orin-controls .ghost-btn { flex: none; white-space: nowrap; }
+  body.orin-page-open #view-orin .orin-controls .orin-owner,
+  .orin-dock .orin-controls .orin-owner { padding: 4px 10px; gap: 5px; font-size: 0.82rem; }
+}
+@media (max-width: 479.98px) {
+  body.orin-page-open #view-orin .orin-owner-label,
+  .orin-dock .orin-owner-label { display: none; }
+  body.orin-page-open #view-orin .orin-controls .orin-owner,
+  .orin-dock .orin-controls .orin-owner { width: 34px; padding: 0; justify-content: center; }
+  body.orin-page-open #view-orin .orin-controls #orinIntelligenceBtn,
+  .orin-dock .orin-controls #orinIntelligenceBtn { padding: 4px 9px; font-size: 0.82rem; }
+}
+
 /* Sorin: save an answer as a repair note */
 .orin-note-editor { display: grid; gap: 6px; margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md, 12px); background: var(--card); }
 .orin-note-editor textarea { resize: vertical; min-height: 90px; line-height: 1.4; }

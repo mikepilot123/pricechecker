@@ -334,9 +334,10 @@
   function renderOwnerButton() {
     const isOwner = status?.role === "owner";
     $("orinOwner").innerHTML = isOwner
-      ? `<svg class="icon"><use href="#i-check"></use></svg>Owner mode`
-      : `<svg class="icon"><use href="#i-lock"></use></svg>Owner mode`;
+      ? `<svg class="icon"><use href="#i-check"></use></svg><span class="orin-owner-label">Owner mode</span>`
+      : `<svg class="icon"><use href="#i-lock"></use></svg><span class="orin-owner-label">Owner mode</span>`;
     $("orinOwner").classList.toggle("is-on", isOwner);
+    $("orinOwner").setAttribute("aria-label", isOwner ? "Owner mode on" : "Owner mode off — unlock");
     $("orinOwner").title = isOwner ? "Owner mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
     $("orinSettingsBtn").hidden = !isOwner;
     const intelBtn = $("orinIntelligenceBtn");
