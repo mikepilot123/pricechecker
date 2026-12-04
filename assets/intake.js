@@ -33,6 +33,7 @@
     "application/pdf",
   ]);
   const MEDIA_PDF_MAX_BYTES = 25 * 1024 * 1024; // mirror api/media-upload.js
+  const MEDIA_DIRECT_MAX_BYTES = 3 * 1024 * 1024; // api/media-upload.js MAX_DIRECT_BYTES
   // A file's kind on a repair: PDFs (receipts, quotes, reports) sit beside photos and videos.
   const mediaKind = (file) => (file.type === "application/pdf" || /\.pdf$/i.test(file.name || "") ? "pdf" : file.type.startsWith("video/") ? "video" : "photo");
   const mediaKindLabel = (type) => (type === "pdf" ? "PDF" : type === "video" ? "video" : "photo");
@@ -2657,35 +2658,54 @@
     // Phase 1: ask the API for a presigned R2 upload URL (also re-validates
     // type/size and the PIN server-side — the client checks above are just
     // for a fast, friendly error before spending the round trip).
-    const presignRes = await fetch(MEDIA_UPLOAD_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        pin: getCfg().pin,
-        ticketId: ticket.id,
-        filename: file.name,
-        contentType,
-        size: file.size,
-      }),
-    });
-    const presign = await presignRes.json().catch(() => ({}));
-    if (!presignRes.ok || !presign.ok) {
-      throw new Error(presign.error || "Couldn't prepare upload");
-    }
+    const ask = async (extra) => {
+      let r;
+      try {
+        r = await fetch(MEDIA_UPLOAD_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin: getCfg().pin, ticketId: ticket.id, filename: file.name, contentType, size: file.size, ...extra }),
+        });
+      } catch (_) {
+        throw new Error("Couldn't reach the app to upload — check the internet connection and try again.");
+      }
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok || !out.ok) throw new Error(out.error || "Couldn't prepare upload");
+      return out;
+    };
+    let presign = await ask({});
 
-    // Phase 2: PUT the file bytes straight to R2 using that URL.
-    const putRes = await fetch(presign.uploadUrl, {
-      method: "PUT",
-      headers: { "Content-Type": contentType },
-      body: file,
-    });
-    if (!putRes.ok) {
-      throw new Error("Upload to storage failed — try again");
+    // Phase 2: PUT the file bytes straight to R2 using that URL. If the browser
+    // can't reach storage at all ("Failed to fetch": a network or cross-site
+    // rule on the bucket), a file up to 3MB goes through the app's own server instead.
+    let stored = false;
+    try {
+      const putRes = await fetch(presign.uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: file });
+      if (!putRes.ok) throw new Error("Upload to storage failed — try again");
+      stored = true;
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err; // storage answered with an error: say so
+      if (file.size > MEDIA_DIRECT_MAX_BYTES) {
+        throw new Error(`Couldn't reach file storage from this browser, and this file is too big (over ${Math.round(MEDIA_DIRECT_MAX_BYTES / 1048576)}MB) to send through the app instead. Try a smaller file or another network.`);
+      }
+      presign = await ask({ direct: true, data: await fileToBase64(file) });
+      stored = true;
     }
+    if (!stored) throw new Error("Upload to storage failed — try again");
 
     const res = await api({ action: "addMedia", ticketId: ticket.id, url: presign.url, type, key: presign.key, name: type === "pdf" ? file.name : "" });
     if (!res.ok) throw new Error(res.error || "Upload saved to storage but not recorded — try again");
     return res.media;
+  }
+
+  // A file's bytes as base64, for the app-server upload route.
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
+      reader.onerror = () => reject(new Error("Couldn't read that file — try picking it again."));
+      reader.readAsDataURL(file);
+    });
   }
 
   function bindTicketMediaControls(ticket) {

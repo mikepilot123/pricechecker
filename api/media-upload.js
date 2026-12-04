@@ -1,7 +1,7 @@
 import { blockWritesOnReadOnlyDeployment } from "../lib/deployment.js";
 import crypto from "node:crypto";
 import { applyCors, checkPin } from "../lib/security.js";
-import { getUploadUrl, r2PublicUrl } from "../lib/r2.js";
+import { getUploadUrl, putObject, r2PublicUrl } from "../lib/r2.js";
 
 // Issues a short-lived presigned R2 PUT URL for the browser to upload a
 // ticket photo/video directly to — same reason the old Vercel Blob version
@@ -26,6 +26,10 @@ const ALLOWED_TYPES = new Set([
 ]);
 const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
+// "Direct" uploads: when the browser can't reach R2 itself (a network or
+// cross-site rule on the bucket blocks it), a small file comes here as
+// base64 and this server stores it. Kept under Vercel's ~4.5MB request cap.
+export const MAX_DIRECT_BYTES = 3 * 1024 * 1024;
 
 export default async function handler(req, res) {
   applyCors(req, res);
@@ -65,6 +69,17 @@ export default async function handler(req, res) {
     const extMatch = String(body.filename || "").match(/\.[a-zA-Z0-9]+$/);
     const ext = extMatch ? extMatch[0].toLowerCase() : "";
     const key = `tickets/${ticketId}/${Date.now()}-${crypto.randomUUID()}${ext}`;
+
+    if (body.direct === true) {
+      const bytes = Buffer.from(String(body.data || ""), "base64");
+      if (!bytes.length || bytes.length !== size) return res.status(400).json({ error: "The file didn't arrive complete — try again." });
+      if (bytes.length > MAX_DIRECT_BYTES) return res.status(400).json({ error: "That file is too big to send this way (over 3MB)." });
+      if (contentType === "application/pdf" && bytes.subarray(0, 5).toString("latin1") !== "%PDF-") {
+        return res.status(400).json({ error: "That file isn't a PDF." });
+      }
+      await putObject(key, bytes, contentType);
+      return res.status(200).json({ ok: true, key, url: r2PublicUrl(key), direct: true });
+    }
 
     const uploadUrl = await getUploadUrl(key, contentType);
     return res.status(200).json({ ok: true, uploadUrl, key, url: r2PublicUrl(key) });

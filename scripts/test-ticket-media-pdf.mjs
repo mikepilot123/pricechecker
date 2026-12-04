@@ -33,6 +33,16 @@ async function api(body) {
   assert.equal(result.ok, true, result.error);
   return result;
 }
+// A local stand-in for R2 records anything stored (set before the storage client is first made).
+const { createServer } = await import("node:http");
+const received = [];
+const fakeR2 = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => { received.push({ method: req.method, url: req.url, type: req.headers["content-type"], body: Buffer.concat(chunks) }); res.writeHead(200, { ETag: '"x"' }); res.end(); });
+});
+await new Promise((r) => fakeR2.listen(0, "127.0.0.1", r));
+process.env.R2_ENDPOINT = `http://127.0.0.1:${fakeR2.address().port}`;
 const { default: upload } = await import("../api/media-upload.js");
 async function presign(body) {
   let status = 200, out;
@@ -63,5 +73,26 @@ assert.deepEqual(media.map((m) => [m.type, m.name]), [["pdf", "Supplier invoice.
 // Unknown kinds still fall back to photo, as before.
 const odd = await api({ action: "addMedia", ticketId: ticket.id, url: "https://media.example.test/o", key: "tickets/o", type: "spreadsheet" });
 assert.equal(odd.media.type, "photo");
+
+// The fallback when the browser can't reach storage: a small file comes through the app
+// server, which stores it.
+
+const pdfBytes = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+const direct = await presign({ ticketId: ticket.id, filename: "Quote.pdf", contentType: "application/pdf", size: pdfBytes.length, direct: true, data: pdfBytes.toString("base64") });
+assert.equal(direct.status, 200, direct.error);
+assert.equal(direct.direct, true);
+assert.equal(received.length, 1);
+assert.equal(received[0].method, "PUT");
+assert.ok(received[0].url.startsWith(`/test-bucket/${direct.key}`), received[0].url);
+assert.equal(received[0].type, "application/pdf");
+assert.ok(received[0].body.equals(pdfBytes), "the stored bytes are the file's");
+assert.ok(direct.url.endsWith(direct.key));
+// Refused: not really a PDF, a size that doesn't match, too big for this route.
+assert.match((await presign({ ticketId: ticket.id, filename: "x.pdf", contentType: "application/pdf", size: 5, direct: true, data: Buffer.from("hello").toString("base64") })).error, /isn't a PDF/);
+assert.match((await presign({ ticketId: ticket.id, filename: "x.pdf", contentType: "application/pdf", size: 999, direct: true, data: pdfBytes.toString("base64") })).error, /complete/);
+const four = Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(4 * 1024 * 1024)]);
+assert.match((await presign({ ticketId: ticket.id, filename: "big.pdf", contentType: "application/pdf", size: four.length, direct: true, data: four.toString("base64") })).error, /over 3MB/);
+assert.equal(received.length, 1, "nothing else was stored");
+fakeR2.close();
 
 console.log("ticket media PDF tests passed");
