@@ -2764,6 +2764,42 @@ await test("Sorin edits an existing invoice directly (owner or staff) without ch
 
 });
 
+await test("Sorin never puts a repair's notes on an invoice it drafts or edits", async () => {
+  const { addTicket, addTicketNote } = await import("../lib/tickets.js");
+  const { saveTicketDiagnostic } = await import("../lib/diagnostics.js");
+  const { createInvoice, getInvoiceById } = await import("../lib/invoices.js");
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { createInvoice: "owner", editInvoice: "owner" } };
+  const ticket = await addTicket({ customerName: "Notes Fake (test)", phone: "8680004477", device: "iPad 11th Gen", issues: "Screen Cracked / Broken", repairCost: 800,
+    notes: "Customer was rude at the counter.\nPasscode 4321" });
+  await addTicketNote({ ticketId: ticket.id, note: "Tyrone dropped it during the repair, do not mention" });
+  await saveTicketDiagnostic({ ticketId: ticket.id, deviceType: "tablet", notes: "Water damage near the charging port" });
+
+  // Sorin copies notes into the line's detail and description: they're taken out, the issue stays.
+  const r = await runTool("draft_invoice", { repairIds: [ticket.id], items: [{ description: "iPad 11th Gen Repair — Tyrone dropped it during the repair, do not mention", detail: "Screen Cracked / Broken — Customer was rude at the counter. Water damage near the charging port", rate: 800 }] }, ctx);
+  assert.equal(r.isError, false, r.content);
+  const out = JSON.parse(r.content);
+  const card = out.changeDraft.lines.join("\n");
+  assert.doesNotMatch(card, /rude|Tyrone|Water damage|4321/);
+  assert.match(card, /iPad 11th Gen Repair — Screen Cracked \/ Broken · TT\$800\.00/);
+  assert.equal(out.repairNotesRemoved, true);
+  // A line for the same customer without repairIds is checked against their repairs too.
+  const loose = JSON.parse((await runTool("draft_invoice", { billTo: { name: "Notes Fake (test)", phone: "868-000-4477" }, items: [{ description: "Screen", detail: "Water damage near the charging port.", rate: 100 }] }, ctx)).content);
+  assert.doesNotMatch(loose.changeDraft.lines.join("\n"), /Water damage/);
+  // Nothing removed from an invoice with no notes in it.
+  const plain = JSON.parse((await runTool("draft_invoice", { repairIds: [ticket.id] }, ctx)).content);
+  assert.equal(plain.repairNotesRemoved, undefined);
+
+  // Editing: notes and lines are cleaned too.
+  const inv = await createInvoice({ billTo: { name: "Notes Fake (test)", phone: "8680004477" }, items: [{ description: "Repair", rate: 800 }], ticketIds: [ticket.id] });
+  const edited = await runTool("edit_invoice", { invoice: inv.number, notes: "Thanks! Tyrone dropped it during the repair, do not mention", lineEdits: [{ line: 1, detail: "Screen replaced. Customer was rude at the counter." }] }, ctx);
+  assert.equal(edited.isError, false, edited.content);
+  const saved = await getInvoiceById(inv.id);
+  assert.equal(saved.notes, "Thanks!");
+  assert.equal(saved.items[0].detail, "Screen replaced.");
+  assert.equal(JSON.parse(edited.content).repairNotesRemoved, true);
+  await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%Fake (test)%';");
+});
+
 await test("supplier emails: Gmail linked read-only, Gemini finds orders, checked and converted to TTD, matched to expenses", async () => {
   const { setGmailFetch, gmailStatus } = await import("../lib/gmail-link.js");
   const { matchExpense, redactForAi, toTtd, scanSupplierMail, supplierOrders } = await import("../lib/orin/supplier-orders.js");
