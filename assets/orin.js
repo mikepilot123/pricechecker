@@ -276,7 +276,10 @@
     $("orinShortcutsBtn").addEventListener("mousedown", (e) => e.preventDefault()); // keep the caret where it is in the chat box
     $("orinShortcutsBtn").addEventListener("click", () => { if (pickerKind === "quick") closeMentionMenu(); else openQuickPicker(); });
     $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
-    $("orinReplyPreview").addEventListener("click", (e) => { if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); } });
+    $("orinReplyPreview").addEventListener("click", (e) => {
+      if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); return; }
+      if (e.target.closest(".orin-reply-quote")) showQuoteSource(null, replyQuote);
+    });
     // Buttons in the menu keep focus where it is (a click on Safari would otherwise drop it and close the menu).
     $("orinMentionMenu").addEventListener("mousedown", (e) => { if (e.target.closest("[data-mention], [data-qr-create-open], [data-qr-new-cancel], [data-qr-new-save]")) e.preventDefault(); });
     $("orinMentionMenu").addEventListener("click", (e) => {
@@ -307,6 +310,10 @@
     $("orinConversations").addEventListener("click", onConversationClick);
     $("orinThread").addEventListener("click", onThreadClick);
     $("orinThread").addEventListener("contextmenu", openReplyMenu);
+    $("orinThread").addEventListener("keydown", (e) => {
+      const q = e.target.closest?.(".orin-msg-user .orin-reply-quote");
+      if (q && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); showQuoteSource(q.closest(".orin-msg-user")); }
+    });
     $("orinThread").addEventListener("scroll", closeReplyMenu, { passive: true });
   }
 
@@ -462,8 +469,55 @@
     return el;
   }
 
+  // A quoted excerpt. Clicking it scrolls back to the Sorin answer it came from.
   function replyQuoteHtml(text) {
-    return `<blockquote class="orin-reply-quote">${esc(text)}</blockquote>`;
+    return `<blockquote class="orin-reply-quote" role="button" tabindex="0" title="Show where this came from">${esc(text)}</blockquote>`;
+  }
+
+  // Finds `quote` in a Sorin answer: the nearest one above `fromEl` (the message that
+  // quoted it), else the latest in the chat. Whitespace is ignored when matching, since
+  // a selection's line breaks don't always match the page's. Returns { msg, range }.
+  function findQuoteSource(fromEl, quote) {
+    const want = String(quote || "").replace(/…$/, "").replace(/\s+/g, "");
+    if (!want) return null;
+    const answers = [...$("orinThread").querySelectorAll(".orin-msg-assistant")];
+    const above = fromEl ? answers.filter((a) => a.compareDocumentPosition(fromEl) & Node.DOCUMENT_POSITION_FOLLOWING) : answers;
+    const order = [...above.reverse(), ...answers.filter((a) => !above.includes(a)).reverse()];
+    for (const msg of order) {
+      const body = msg.querySelector(".orin-body") || msg;
+      const chars = [];
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode())
+        for (let i = 0; i < node.data.length; i++) if (!/\s/.test(node.data[i])) chars.push([node, i]);
+      const at = chars.map((c) => c[0].data[c[1]]).join("").indexOf(want);
+      if (at < 0) continue;
+      const range = document.createRange();
+      const [startNode, startOffset] = chars[at];
+      const [endNode, endOffset] = chars[at + want.length - 1];
+      range.setStart(startNode, startOffset);
+      range.setEnd(endNode, endOffset + 1);
+      return { msg, range };
+    }
+    return null;
+  }
+
+  let quoteFlashTimer;
+  function showQuoteSource(fromEl, quote = fromEl?.dataset.quote) {
+    const found = findQuoteSource(fromEl, quote);
+    if (!found) { window.RPC_TOAST?.("That part of Sorin's answer isn't in this chat any more."); return; }
+    const thread = $("orinThread");
+    const t = thread.getBoundingClientRect();
+    const r = found.range.getBoundingClientRect();
+    thread.scrollTo({ top: Math.max(0, thread.scrollTop + (r.top - t.top) - (t.height - Math.min(r.height, t.height)) / 3), behavior: "smooth" });
+    clearTimeout(quoteFlashTimer);
+    if (window.CSS?.highlights && window.Highlight) CSS.highlights.set("orin-quote-source", new Highlight(found.range));
+    found.msg.classList.remove("orin-attention");
+    void found.msg.offsetWidth; // restart the pulse if it's already showing
+    found.msg.classList.add("orin-attention");
+    quoteFlashTimer = setTimeout(() => {
+      CSS.highlights?.delete("orin-quote-source");
+      found.msg.classList.remove("orin-attention");
+    }, 2600);
   }
 
   function setReplyQuote(text) {
@@ -473,16 +527,47 @@
     preview.innerHTML = text ? `<div><strong>Replying to Sorin</strong>${replyQuoteHtml(text)}</div><button type="button" class="modal-close" data-orin-clear-reply aria-label="Remove reply selection">×</button>` : "";
   }
 
-  function closeReplyMenu() { $("orinReplyMenu")?.remove(); }
+  function closeReplyMenu() { $("orinReplyMenu")?.remove(); menuText = ""; }
 
-  function openReplyMenu(e) {
-    closeReplyMenu();
-    const answer = e.target.closest(".orin-msg-assistant .orin-body");
+  // The selected Sorin text, if the selection sits inside one answer.
+  function selectedAnswerText() {
     const selection = window.getSelection();
     const text = selection?.toString().trim();
-    if (!answer || !text || !answer.contains(selection.anchorNode) || !answer.contains(selection.focusNode)) return;
-    e.preventDefault();
+    if (!text || !selection.rangeCount) return null;
+    const node = selection.anchorNode;
+    const answer = (node?.nodeType === 1 ? node : node?.parentElement)?.closest?.(".orin-msg-assistant .orin-body");
+    if (!answer || !$("orinThread")?.contains(answer) || !answer.contains(selection.focusNode)) return null;
+    return { selection, text };
+  }
+
+  // Copy / Reply show up on their own once some of Sorin's answer is selected (after the
+  // mouse is let go or the selection handles stop moving), just under the selection.
+  let pointerHeld = false;
+  let selectionTimer;
+  let menuText = "";
+  function checkSelection() {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(() => {
+      if (pointerHeld) return;
+      const picked = selectedAnswerText();
+      if (!picked) { if ($("orinReplyMenu")) closeReplyMenu(); return; }
+      if ($("orinReplyMenu") && menuText === picked.text) return;
+      openReplyMenu(null, picked);
+    }, 220);
+  }
+  document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
+  document.addEventListener("pointerup", () => { pointerHeld = false; checkSelection(); }, true);
+  document.addEventListener("pointercancel", () => { pointerHeld = false; checkSelection(); }, true);
+  document.addEventListener("selectionchange", checkSelection);
+
+  function openReplyMenu(e, picked = selectedAnswerText()) {
+    closeReplyMenu();
+    if (!picked) return;
+    if (e && !e.target.closest(".orin-msg-assistant .orin-body")) return;
+    const { selection, text } = picked;
+    if (e) e.preventDefault();
     const rect = selection.getRangeAt(0).getBoundingClientRect();
+    menuText = text;
     const menu = document.createElement("div");
     menu.id = "orinReplyMenu";
     menu.className = "orin-reply-menu";
@@ -490,8 +575,19 @@
     menu.setAttribute("aria-label", "Selected Sorin text");
     menu.innerHTML = `<button type="button">Copy</button><button type="button">Reply</button>`;
     document.body.appendChild(menu);
-    menu.style.left = Math.max(8, Math.min(e.clientX || rect.left, innerWidth - menu.offsetWidth - 8)) + "px";
-    menu.style.top = Math.max(8, Math.min(e.clientY || rect.bottom, innerHeight - menu.offsetHeight - 8)) + "px";
+    // Keep the selection when a menu button is pressed.
+    menu.addEventListener("mousedown", (event) => event.preventDefault());
+    if (e && e.clientX) {
+      menu.style.left = Math.max(8, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + "px";
+      menu.style.top = Math.max(8, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + "px";
+    } else {
+      // Centred under the selection (a phone's own Copy bubble sits above it), or above
+      // it when there's no room below.
+      const below = rect.bottom + 8;
+      const top = below + menu.offsetHeight + 8 <= innerHeight ? below : rect.top - menu.offsetHeight - 8;
+      menu.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - menu.offsetWidth / 2, innerWidth - menu.offsetWidth - 8)) + "px";
+      menu.style.top = Math.max(8, Math.min(top, innerHeight - menu.offsetHeight - 8)) + "px";
+    }
     const [copy, reply] = menu.querySelectorAll("button");
     copy.onclick = async () => {
       closeReplyMenu();
@@ -506,11 +602,14 @@
     };
     menu.onkeydown = (event) => {
       if (event.key === "Escape") { event.preventDefault(); closeReplyMenu(); $("orinInput").focus(); }
-      else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); (document.activeElement === copy ? reply : copy).focus(); }
+      else if (["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)) { event.preventDefault(); (document.activeElement === copy ? reply : copy).focus(); }
     };
     menu.onfocusout = (event) => { if (!menu.contains(event.relatedTarget)) closeReplyMenu(); };
-    copy.focus({ preventScroll: true });
+    // Right-click or the menu key moves focus into it; when it opens on its own the
+    // selection keeps focus, and Esc still closes it.
+    if (e) copy.focus({ preventScroll: true });
   }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("orinReplyMenu") && !$("orinReplyMenu").contains(e.target)) closeReplyMenu(); });
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#orinReplyMenu")) closeReplyMenu(); });
 
   function footerHtml({ model, tier, reason, costUsd, busyFallback }) {
@@ -1198,6 +1297,8 @@
       else if (e.target.closest("[data-edit-send]")) resendEdit(editMsg);
       return;
     }
+    const quoted = e.target.closest(".orin-msg-user .orin-reply-quote");
+    if (quoted && !window.getSelection()?.toString()) { showQuoteSource(quoted.closest(".orin-msg-user")); return; }
     const undo = e.target.closest("[data-undo]");
     if (undo) { onUndoClick(undo); return; }
     const chip = e.target.closest("[data-suggest]");
