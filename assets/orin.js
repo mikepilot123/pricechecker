@@ -224,7 +224,7 @@
               <div id="orinMentionList" role="listbox" aria-label="Sorin references"></div>
             </div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to add a reference, # for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ for a page, customer or record, # for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
@@ -573,9 +573,17 @@
   let recallIndex = 0;
   // A repair is shown by its customer's name (what people say), with the repair
 // number only as a fallback; the pick itself still carries the exact repair id.
-  const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id : m.type === "invoice" ? m.number : m.type === "repairStatus" ? m.status : m.name || m.phone);
-  const MENTION_ICONS = { customer: "i-user", repair: "i-device", invoice: "i-invoice", repairStatus: "i-filter", quickReply: "i-chat" };
-  const MENTION_HEADS = { customer: "Customers", repair: "Repairs", invoice: "Invoices", repairStatus: "Repair statuses", quickReply: "Saved shortcuts" };
+  // What a picked reference shows as ("@Reminders", "@Anita Singh", "@INV-000256" …).
+  const mentionLabel = (m) => (m.type === "repair" ? m.label || "#" + m.id
+    : m.type === "invoice" ? m.number
+    : m.type === "repairStatus" ? m.status
+    : m.type === "page" || m.type === "lead" ? m.name
+    : m.type === "reminder" || m.type === "partsOrder" ? m.label || m.title || m.part
+    : m.type === "appointment" ? m.label || m.client
+    : m.name || m.phone);
+  const MENTION_ICONS = { page: "i-dashboard", customer: "i-user", repair: "i-device", invoice: "i-invoice", lead: "i-user-plus", reminder: "i-clock", appointment: "i-calendar", partsOrder: "i-receipt", repairStatus: "i-filter", quickReply: "i-chat" };
+  const MENTION_HEADS = { page: "Pages", customer: "Customers", repair: "Repairs", invoice: "Invoices", lead: "Leads", reminder: "Reminders", appointment: "Appointments", partsOrder: "Parts orders", repairStatus: "Repair statuses", quickReply: "Saved shortcuts" };
+  const shortDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString([], { day: "numeric", month: "short", ...(String(iso).length > 10 ? { hour: "numeric", minute: "2-digit" } : {}) }); };
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const tt = (n) => "TT$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const mentionInput = () => $(statusPicker ? "orinStatusQuery" : "orinInput");
@@ -791,7 +799,8 @@
       let data;
       try { data = await post({ action: "mentionSearch", query: q }); } catch (_) { return; }
       if (seq !== mentionSeq) return; // something newer was typed
-      mentionResults = [...(data.customers || []), ...(data.repairs || []), ...(data.invoices || []), ...(data.statuses || [])];
+      mentionResults = [...(data.pages || []), ...(data.customers || []), ...(data.repairs || []), ...(data.invoices || []),
+        ...(data.leads || []), ...(data.reminders || []), ...(data.appointments || []), ...(data.partsOrders || []), ...(data.statuses || [])];
       mentionActive = 0;
       renderMentionMenu(q);
     }, q ? 150 : 0);
@@ -814,13 +823,23 @@
         : m.type === "invoice" ? `${esc(m.number)} · ${esc(m.customer || "No name")}`
         : m.type === "repairStatus" ? esc(m.status)
         : m.type === "quickReply" ? esc(m.name)
+        : m.type === "page" ? esc(m.name)
+        : m.type === "lead" ? esc(m.name || "No name")
+        : m.type === "reminder" ? esc(m.title)
+        : m.type === "appointment" ? esc(m.client || "No name")
+        : m.type === "partsOrder" ? `${esc(m.quantity)} × ${esc(m.part)}`
         : `#${esc(m.id)} · ${esc(m.customer || "No name")}`;
       const sub = m.type === "customer"
         ? [m.phone, m.repairs ? plural(m.repairs, "repair") : "", m.invoices ? plural(m.invoices, "invoice") : "", m.lastDevice].filter(Boolean).map(esc).join(" · ")
         : m.type === "invoice"
           ? [m.date, tt(m.total), m.balanceDue > 0.004 ? `${tt(m.balanceDue)} due` : "Paid"].filter(Boolean).map(esc).join(" · ")
           : m.type === "repair" ? [m.device, m.status].filter(Boolean).map(esc).join(" · ")
-          : m.type === "quickReply" ? esc(m.text.length > 90 ? m.text.slice(0, 90).trimEnd() + "…" : m.text) : "";
+          : m.type === "quickReply" ? esc(m.text.length > 90 ? m.text.slice(0, 90).trimEnd() + "…" : m.text)
+          : m.type === "page" ? esc(m.about ? "Page · " + m.about : "Page")
+          : m.type === "lead" ? [m.device, m.status, m.followUp ? "follow up " + shortDate(m.followUp) : ""].filter(Boolean).map(esc).join(" · ")
+          : m.type === "reminder" ? [m.done ? "Done" : m.due ? "Due " + shortDate(m.due) : "", m.assignee].filter(Boolean).map(esc).join(" · ")
+          : m.type === "appointment" ? [shortDate(m.date), m.time, m.device, m.status].filter(Boolean).map(esc).join(" · ")
+          : m.type === "partsOrder" ? [m.vendor, m.status, m.customer ? "for " + m.customer : ""].filter(Boolean).map(esc).join(" · ") : "";
       return `${head}<button type="button" class="orin-mention-opt" role="option" tabindex="-1" id="orinMentionOpt${i}" data-mention="${i}" aria-selected="${i === mentionActive}">
         <svg class="icon" aria-hidden="true"><use href="#${MENTION_ICONS[m.type] || "i-user"}"></use></svg>
         <span><strong>${title}</strong>${sub ? `<small>${sub}</small>` : ""}</span></button>`;
@@ -877,9 +896,14 @@
     const pick = m.type === "repair" ? { type: "repair", id: m.id, label: String(m.customer || "").trim(), hint: [m.device, "#" + m.id].filter(Boolean).join(" · ") }
       : m.type === "invoice" ? { type: "invoice", number: m.number, hint: [m.customer, m.date].filter(Boolean).join(" · ") }
       : m.type === "repairStatus" ? { type: "repairStatus", status: m.status, hint: "Repair status" }
+      : m.type === "page" ? { type: "page", key: m.key, name: m.name, hint: "Page" }
+      : m.type === "lead" ? { type: "lead", id: m.id, name: m.name, hint: ["Lead", m.device].filter(Boolean).join(" · ") }
+      : m.type === "reminder" ? { type: "reminder", id: m.id, label: m.title, hint: "Reminder" }
+      : m.type === "appointment" ? { type: "appointment", id: m.id, label: m.client, hint: ["Appointment", m.date, m.time].filter(Boolean).join(" · ") }
+      : m.type === "partsOrder" ? { type: "partsOrder", id: m.id, label: m.part, hint: ["Parts order", m.vendor].filter(Boolean).join(" · ") }
       : { type: "customer", name: m.name, phone: m.phone, hint: m.phone || "" };
     const el = $("orinInput");
-    const same = (x) => x.type === pick.type && (pick.type === "repair" ? x.id === pick.id : mentionLabel(x) === mentionLabel(pick));
+    const same = (x) => x.type === pick.type && (pick.id != null ? x.id === pick.id : pick.key != null ? x.key === pick.key : mentionLabel(x) === mentionLabel(pick));
     const alreadyPicked = mentions.some(same);
     if (alreadyPicked || mentions.length < 6) {
       if (!statusPicker) el.setRangeText("@" + mentionLabel(pick) + " ", q.start, el.selectionStart, "end");

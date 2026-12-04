@@ -314,7 +314,7 @@ export default async function handler(req, res) {
     }
     // "@" and the dedicated repair status picker (no AI call).
     if (action === "mentionSearch") {
-      return res.status(200).json({ ok: true, ...(await searchMentions(body.query, { statusesOnly: body.scope === "repairStatus" })) });
+      return res.status(200).json({ ok: true, ...(await searchMentions(body.query, { statusesOnly: body.scope === "repairStatus", ctx })) });
     }
     if (action === "status") {
       const allowIntelligence = intelligenceAllowed(ctx) && !settings.disabledDevices.includes(deviceId);

@@ -978,6 +978,69 @@ await test("an edited request updates what the earlier answer created instead of
   await db.exec("DELETE FROM reminders WHERE title LIKE '%(edit test)%'");
 });
 
+await test("@ references pages and every kind of record, within what the device may see", async () => {
+  const { searchMentions, cleanMentions, mentionContext } = await import("../lib/orin/mentions.js");
+  const { addReminder } = await import("../lib/reminders.js");
+  const { addLead } = await import("../lib/leads.js");
+  const { addAppointment } = await import("../lib/appointments.js");
+  const { addPartsOrder } = await import("../lib/parts-orders.js");
+  const { shopToday } = await import("../lib/cash-counts.js");
+
+  // Pages: found by name or by what they're about; hidden or owner-only ones aren't offered.
+  const pageNames = async (q, ctx) => (await searchMentions(q, { ctx })).pages.map((p) => p.name);
+  assert.deepEqual(await pageNames("remind", ownerCtx), ["Reminders"]);
+  assert.deepEqual(await pageNames("agenda", ownerCtx), ["Agenda"]);
+  assert.ok((await pageNames("stock", ownerCtx)).includes("Inventory"), "found by what the page is about");
+  assert.deepEqual(await pageNames("parts orders", ownerCtx), ["Parts orders"]);
+  assert.deepEqual(await pageNames("parts orders", staffCtx), [], "hidden on this staff device");
+  assert.deepEqual(await pageNames("accounting", staffCtx), [], "owner only");
+  assert.deepEqual(await pageNames("accounting", ownerCtx), ["Accounting"]);
+
+  // Records: leads, reminders, appointments and parts orders come up by what's typed.
+  const due = new Date(Date.now() + 2 * 3600000).toISOString();
+  const rem = await addReminder({ title: "Call Zephyrine about her screen (mention test)", dueAt: due, assignee: "Liana", notes: "Asked for a quote" });
+  const lead = await addLead({ customerName: "Zephyrine Mention", phone: "8685550199", device: "Galaxy S23", issue: "Screen", quotedAmount: 900, status: "Quoted" });
+  const appt = await addAppointment({ client: "Zephyrine Mention", phone: "8685550199", device: "Galaxy S23", date: shopToday(), time: "15:00" });
+  const part = await addPartsOrder({ part: "Zephyrine S23 screen", vendor: "MobileSentrix", quantity: 1, unitCost: 120 });
+  const found = await searchMentions("zephyrine", { ctx: ownerCtx });
+  assert.equal(found.leads[0]?.id, lead.id);
+  assert.equal(found.reminders[0]?.id, rem.id);
+  assert.equal(found.appointments[0]?.id, appt.id);
+  assert.equal(found.partsOrders[0]?.id, part.id);
+  assert.deepEqual((await searchMentions("zephyrine", { ctx: staffCtx })).partsOrders, [], "parts orders hidden on this device");
+  const blank = await searchMentions("", { ctx: ownerCtx });
+  assert.deepEqual([blank.leads, blank.reminders, blank.appointments, blank.partsOrders, blank.pages], [[], [], [], [], []], "a bare @ doesn't list everything");
+
+  // Only known shapes get through.
+  assert.deepEqual(cleanMentions([{ type: "page", key: "reminders" }, { type: "page", key: "nope" }, { type: "lead", id: lead.id }, { type: "weird", id: "x" }]),
+    [{ type: "page", key: "reminders" }, { type: "lead", id: lead.id }]);
+
+  // What Sorin is told: the page, its tools and a live snapshot; each record in full.
+  const ctx = await mentionContext(cleanMentions([{ type: "page", key: "reminders" }, { type: "reminder", id: rem.id }, { type: "lead", id: lead.id }, { type: "appointment", id: appt.id }, { type: "partsOrder", id: part.id }]), ownerCtx);
+  assert.match(ctx, /pages of the app/);
+  assert.match(ctx, /page "Reminders".*open_reminders.*right now: \d+ open reminder/);
+  assert.match(ctx, /reminder .*Call Zephyrine about her screen.*for Liana.*notes: Asked for a quote/);
+  assert.match(ctx, /lead .*Zephyrine Mention.*Galaxy S23.*status Quoted.*quoted TT\$900/);
+  assert.match(ctx, /appointment .*Zephyrine Mention.*15:00/);
+  assert.match(ctx, /parts order .*1 × Zephyrine S23 screen.*MobileSentrix.*TT\$120/);
+  const noMoney = await mentionContext(cleanMentions([{ type: "lead", id: lead.id }]), { ...ownerCtx, canSeeMoney: false });
+  assert.doesNotMatch(noMoney, /TT\$/, "no figures where money is hidden");
+  const staffView = await mentionContext(cleanMentions([{ type: "page", key: "account" }, { type: "partsOrder", id: part.id }]), staffCtx);
+  assert.match(staffView, /page "Accounting": not available/);
+  assert.match(staffView, /parts orders are hidden on this device/);
+  assert.doesNotMatch(staffView, /MobileSentrix/);
+
+  // The agenda page shows today's list.
+  const { addAgendaItem } = await import("../lib/agenda.js");
+  await addAgendaItem({ person: "shop", day: shopToday(), kind: "custom", title: "Post to stories (mention test)" });
+  assert.match(await mentionContext([{ type: "page", key: "agenda" }], ownerCtx), /still to do: .*Post to stories \(mention test\)/);
+
+  await db.exec("DELETE FROM reminders WHERE title LIKE '%(mention test)%'; DELETE FROM agenda_items WHERE title LIKE '%(mention test)%'");
+  await db.query("DELETE FROM leads WHERE id = $1", [lead.id]);
+  await db.query("DELETE FROM appointments WHERE id = $1", [appt.id]);
+  await db.query("DELETE FROM parts_orders WHERE id = $1", [part.id]);
+});
+
 await test("reminders always have a date; Sorin sets an undated one for later today", async () => {
   const { addReminder, updateReminder, listReminders } = await import("../lib/reminders.js");
   const { laterToday } = await import("../lib/orin/when.js");
