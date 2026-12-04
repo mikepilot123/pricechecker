@@ -108,4 +108,12 @@ assert.equal(copied.length, 1);
 assert.equal(copied[0].note, "Call supplier");
 await db.exec("UPDATE tickets SET status='Picked Up' WHERE id='ready'");
 assert.equal((await agenda("listAgenda")).items.find((i) => i.kind === "repair").stale, true);
+// Enter on a to-do adds the next one right below it; a typed "1." is dropped.
+const notion = { person: "shop", day: "2026-12-05" };
+const first = (await api({ action: "addAgendaItem", ...notion, kind: "custom", title: "1. Post to stories" })).item;
+const third = (await api({ action: "addAgendaItem", ...notion, kind: "custom", title: "Check the portal" })).item;
+assert.equal(first.title, "Post to stories");
+const second = (await api({ action: "addAgendaItem", ...notion, kind: "custom", title: "2) Confirm payment", after: first.id })).item;
+assert.deepEqual((await api({ action: "listAgenda", ...notion })).items.map((i) => i.title), ["Post to stories", "Confirm payment", "Check the portal"]);
+assert.ok(third.id && second.id);
 console.log("agenda tests passed");

@@ -413,8 +413,8 @@ export default async function handler(req, res) {
     }
     const agendaWrites = { addAgendaItem, updateAgendaItem, reorderAgenda, removeAgendaItem, fillAgenda: fillAgendaFromSuggestions, moveUnfinishedAgenda: moveUnfinished };
     if (Object.hasOwn(agendaWrites, action)) {
-      await agendaWrites[action](body);
-      return res.status(200).json({ ok: true });
+      const result = await agendaWrites[action](body);
+      return res.status(200).json({ ok: true, ...(result && typeof result === "object" && !Array.isArray(result) ? { item: result } : {}) });
     }
     if (action === "listReminders") {
       return res.status(200).json({ ok: true, reminders: await listReminders() });
