@@ -224,7 +224,7 @@
               <div id="orinMentionList" role="listbox" aria-label="Sorin references"></div>
             </div>
             <div class="orin-input-row">
-              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ for a page, customer or record, / for saved shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
+              <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to mention, / for shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
