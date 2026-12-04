@@ -1100,6 +1100,38 @@ await test("OpenRouter: picked models answer through it, tools work, and its rep
     openrouter.setOpenRouterFetch(async () => new Response("{}", { status: 404 }));
     await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /model/i);
 
+    // Gemma refuses system instructions: they go in the first message instead.
+    const seenBodies = [];
+    const okTurn = () => sse([{ choices: [{ delta: { content: "Hello." }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0 } }]);
+    openrouter.setOpenRouterFetch(async (_u, init) => { seenBodies.push(JSON.parse(init.body)); return okTurn(); });
+    await config.saveOrinSettings({ provider: "openrouter", openrouterModels: { fast: "google/gemma-4-26b-a4b-it:free", advanced: "" } });
+    assert.equal((await agent.askOrin({ question: "hi", ctx: ownerCtx })).answer, "Hello.");
+    assert.ok(!seenBodies[0].messages.some((m) => m.role === "system"), "no system message for Gemma");
+    assert.match(seenBodies[0].messages[0].content, /\[Instructions for you, Sorin\][\s\S]*You are Sorin[\s\S]*\[Message\]/);
+
+    // Another model refusing system instructions mid-stream: retried once without, and answered.
+    seenBodies.length = 0;
+    let first = true;
+    openrouter.setOpenRouterFetch(async (_u, init) => {
+      seenBodies.push(JSON.parse(init.body));
+      if (first) { first = false; return sse([{ error: { code: 400, message: "Provider returned error", metadata: { provider_name: "Google AI Studio", raw: JSON.stringify({ error: { message: "Developer instruction is not enabled for this model" } }) } } }]); }
+      return okTurn();
+    });
+    await config.saveOrinSettings({ openrouterModels: { fast: "acme/some-model:free", advanced: "" } });
+    assert.equal((await agent.askOrin({ question: "hi", ctx: ownerCtx })).answer, "Hello.");
+    assert.equal(seenBodies.length, 2);
+    assert.equal(seenBodies[0].messages[0].role, "system");
+    assert.ok(!seenBodies[1].messages.some((m) => m.role === "system"), "the retry has no system message");
+
+    // Any other error says what OpenRouter (or the model's provider) reported.
+    openrouter.setOpenRouterFetch(async () => sse([{ error: { code: 400, message: "Provider returned error", metadata: { provider_name: "Chutes", raw: "tool calling is not supported for this model" } } }]));
+    await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /returned an error \(400\): Chutes: tool calling is not supported for this model\. Nothing was changed\. Try another model/);
+    openrouter.setOpenRouterFetch(async () => new Response(JSON.stringify({ error: { code: 404, message: "No endpoints found that support tool use" } }), { status: 404 }));
+    await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /No endpoints found that support tool use/);
+    // A rate limit reported mid-stream is a "busy" message, not an error.
+    openrouter.setOpenRouterFetch(async () => sse([{ error: { code: 429, message: "Rate limit exceeded: free-models-per-day" } }]));
+    await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /busy/);
+
     // The settings page says whether the key is set.
     const status = await call(orinApi, { action: "getSettings", ownerPin: "9876" }, ownerCredential);
     assert.equal(status.payload.keyName, "OPENROUTER_API_KEY");

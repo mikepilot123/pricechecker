@@ -10348,29 +10348,6 @@ body:has(#view-account:not([hidden]) [data-account-panel-section="forecast"]:not
 .orin-input-row textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 
-/* ---------- Sorin predictive autocomplete (assets/orin-predict.js) ---------- */
-.orin-predict-host { position: relative; }
-.orin-ghost { position: absolute; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; border-style: solid; border-color: transparent; background: transparent; z-index: 1; }
-.orin-ghost[hidden] { display: none; }
-.orin-ghost-typed { color: transparent; }
-.orin-ghost-text { color: var(--text-dim); opacity: 0.7; }
-.orin-predict-hint { margin: 4px 2px 0; font-size: 0.78rem; color: var(--text-dim); display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
-.orin-predict-hint[hidden] { display: none; }
-.orin-predict-hint kbd { font: inherit; font-size: 0.72rem; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-soft); }
-.orin-predict-full { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70ch; }
-.orin-predict-count { margin-left: auto; }
-.orin-predict-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; align-items: center; }
-.orin-predict-chips[hidden] { display: none; }
-.orin-predict-chips .orin-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orin-predict-manage { border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 0.78rem; text-decoration: underline; cursor: pointer; }
-.orin-predict-panel { max-width: 720px; }
-.orin-tpl-list { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; margin-bottom: 6px; }
-.orin-tpl-row { display: grid; grid-template-columns: 36px 1fr auto auto; gap: 8px; align-items: center; }
-.orin-tpl-row small { color: var(--text-dim); }
-.orin-tpl-pin { border: 1px solid var(--border); border-radius: 8px; background: none; height: 36px; cursor: pointer; filter: grayscale(1); opacity: 0.45; }
-.orin-tpl-pin.is-on { filter: none; opacity: 1; border-color: var(--orin); }
-.orin-file-btn { cursor: pointer; }
-
 /* Predictive intelligence uses the existing forecast cards and table styles. */
 .pi-overview, .pi-restock { margin-top: 16px; }
 .pi-overview[hidden], .pi-restock[hidden], #predictiveRestockButton[hidden] { display: none; }

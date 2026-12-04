@@ -41,6 +41,6 @@ Larger supervised repair models remain deferred until there is adequate, consist
 ## Verification
 
 - Run `node scripts/test-forecast.mjs` for rolling validation, missing data, owner permissions, simulation, model outputs, inventory demand, stored vintages and daily risk checks.
-- Run `node scripts/test-orin.mjs`, `node scripts/test-orin-briefing.mjs`, `node scripts/test-orin-predict.mjs` and `node scripts/test-preview-read-only.mjs` to check Sorin, the briefing, autocomplete and migration safeguards.
+- Run `node scripts/test-orin.mjs`, `node scripts/test-orin-briefing.mjs`, and `node scripts/test-preview-read-only.mjs` to check Sorin, the briefing and migration safeguards.
 - In a local test environment, unlock Forecast & profit, open **Predictive intelligence**, save settings, and run a parts-purchase simulation. Open **Forecast vs actual** and then review the **Demand forecast** in Smart Restock. Test staff access with the owner PIN cleared.
 - A local benchmark of 100 one-year statistical fits took about 206 ms total. This measures CPU fitting without database or network latency.
