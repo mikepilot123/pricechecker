@@ -2625,19 +2625,25 @@
         // Suggested paid Gemini: the same model Sorin uses on Google's free tier, so the two compare like for like.
         const sameAsFree = gemini.find((m) => /gemini-3\.5-flash-lite$/.test(m.id));
         if (sameAsFree) gemini.unshift(...gemini.splice(gemini.indexOf(sameAsFree), 1));
-        openRouterCatalog = { free, gemini, byId: new Map(list.map((m) => [m.id, m])) };
+        // Paid DeepSeek: strong and cheap; cheapest first.
+        const deepseek = list.filter((m) => /^deepseek\//.test(m.id) && !String(m.id).endsWith(":free") && !/batch/i.test(`${m.id} ${m.name}`)
+            && tools(m) && Number(m.pricing?.prompt) > 0)
+          .sort((a, b) => Number(a.pricing.prompt) - Number(b.pricing.prompt)).slice(0, 8);
+        openRouterCatalog = { free, gemini, deepseek, byId: new Map(list.map((m) => [m.id, m])) };
       }
-      const { free, gemini } = openRouterCatalog;
+      const { free, gemini, deepseek } = openRouterCatalog;
       const saved = s.openrouterModels || {};
       for (const sel of selects) {
         const tier = sel.dataset.orTier;
         // Suggested picks: a free model for everyday questions, the cheapest paid Gemini for Think harder.
         const pick = saved[tier] || (tier === "fast" ? free[0]?.id : gemini[0]?.id) || "";
         const opt = (m, label) => `<option value="${esc(m.id)}" ${m.id === pick ? "selected" : ""}>${esc(label)}</option>`;
+        const paid = (m) => opt(m, `${m.name || m.id} — US$${OR_PER_MILLION(m.pricing.prompt)} in / US$${OR_PER_MILLION(m.pricing.completion)} out per million tokens`);
         sel.innerHTML = `<option value="">Choose a model…</option>`
           + (free.length ? `<optgroup label="Free">${free.map((m) => opt(m, `${m.name || m.id} — Free`)).join("")}</optgroup>` : "")
-          + (gemini.length ? `<optgroup label="Google Gemini (paid)">${gemini.map((m) => opt(m, `${m.name || m.id} — US$${OR_PER_MILLION(m.pricing.prompt)} in / US$${OR_PER_MILLION(m.pricing.completion)} out per million tokens`)).join("")}</optgroup>` : "")
-          + (pick && ![...free, ...gemini].some((m) => m.id === pick) ? `<optgroup label="Typed model"><option value="${esc(pick)}" selected>${esc(pick)}</option></optgroup>` : "");
+          + (gemini.length ? `<optgroup label="Google Gemini (paid)">${gemini.map(paid).join("")}</optgroup>` : "")
+          + (deepseek.length ? `<optgroup label="DeepSeek (paid)">${deepseek.map(paid).join("")}</optgroup>` : "")
+          + (pick && ![...free, ...gemini, ...deepseek].some((m) => m.id === pick) ?`<optgroup label="Typed model"><option value="${esc(pick)}" selected>${esc(pick)}</option></optgroup>` : "");
         const box = $("orinSetOrId_" + tier);
         if (box && !box.value) box.value = pick;
         sel.onchange = () => { if (box) box.value = sel.value; };
