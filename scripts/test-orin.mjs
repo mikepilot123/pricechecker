@@ -1670,6 +1670,37 @@ await test("Gemini: when every model is over the free limit, a clear message", a
   await assert.rejects(agent.askOrin({ question: "hello", ctx: staffCtx }), /free AI service is busy or its limit/);
 });
 
+await test("Gemini busy on every model: OpenAI's cheapest model answers, and the answer says Gemini was busy", async () => {
+  process.env.OPENAI_API_KEY = "openai-test-key";
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    const usage = { prompt_tokens: 1000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 0 } };
+    return new Response([{ choices: [{ delta: { content: "Covered by OpenAI." }, finish_reason: "stop" }] }, { choices: [], usage }]
+      .map((chunk) => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join("") + "data: [DONE]\r\n\r\n");
+  };
+  try {
+    geminiScript = [{ status: 429 }, { status: 429 }];
+    const events = [];
+    const result = await agent.askOrin({ question: "hello", ctx: staffCtx, emit: (e) => events.push(e) });
+    assert.equal(result.model, "gpt-5-nano");
+    assert.equal(result.provider, "openai");
+    assert.equal(result.busyFallback, "Gemini");
+    assert.equal(bodies.length, 1);
+    assert.match(result.answer, /Covered by OpenAI/);
+    const metas = events.filter((e) => e.type === "meta");
+    assert.equal(metas.at(-1).busyFallback, "Gemini");
+    assert.equal(metas.at(-1).model, "gpt-5-nano");
+    assert.equal(metas[0].busyFallback, undefined, "the first announcement is still Gemini");
+    const saved = (await db.query("SELECT meta FROM orin_messages WHERE conversation_id = $1 AND role = 'assistant'", [result.conversationId])).rows[0].meta;
+    assert.equal(saved.busyFallback, "Gemini", "the note is saved so it shows when the chat is reopened");
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete process.env.OPENAI_API_KEY;
+  }
+});
+
 await test("Gemini: a repair's details reach the model, contact number included", async () => {
   geminiCalls.length = 0;
   geminiScript = [

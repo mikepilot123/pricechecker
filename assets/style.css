@@ -9430,6 +9430,8 @@ html.hide-partsOrders #view-partsOrders {
 .orin-msg-foot { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .orin-model { font-size: 0.75rem; color: var(--text-dim); padding: 2px 8px; border-radius: 999px; background: var(--bg-soft); }
 .orin-model-advanced { background: var(--orin-soft); color: var(--orin-ink); }
+/* "Gemini busy" next to the model name when OpenAI's cheapest model stepped in. */
+.orin-model-busy { color: #b45309; font-weight: 600; }
 .orin-copy { border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 0.78rem; cursor: pointer; padding: 2px 4px; }
 .orin-copy:hover { color: var(--orin-ink); }
 .orin-error { color: var(--danger); font-size: 0.9rem; }

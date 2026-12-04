@@ -513,12 +513,12 @@
   }
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#orinReplyMenu")) closeReplyMenu(); });
 
-  function footerHtml({ model, tier, reason, costUsd }) {
+  function footerHtml({ model, tier, reason, costUsd, busyFallback }) {
     const name = modelName(model);
     const cost = status?.role !== "owner" || !Number.isFinite(costUsd) ? ""
       : costUsd === 0 ? " · free" : ` · US$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(3)}`;
     return `<div class="orin-msg-foot">
-      <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}</span>
+      <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}${busyFallback ? ` · <span class="orin-model-busy">${esc(busyFallback)} busy</span>` : ""}</span>
       <button type="button" class="orin-copy" data-copy>Copy</button>
       ${synth ? `<button type="button" class="orin-copy" data-speak>Listen</button>` : ""}
       ${(status?.canSaveNote ?? status?.allowNotes) !== false ? `<button type="button" class="orin-copy" data-save-note>Save as note</button>` : ""}
@@ -2365,7 +2365,7 @@
         if (m.role === "user") addUserMessage(m.content, { quote: m.meta?.page?.replyQuote || "", mentions: m.meta?.page?.mentions, id: m.meta?.live ? "" : m.id });
         else {
           const { body: past, next } = splitNext(m.content);
-          const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(past)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, costUsd: m.costUsd })}`);
+          const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(past)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, busyFallback: m.meta?.busyFallback, costUsd: m.costUsd })}`);
           el.dataset.raw = past;
           el.dataset.next = JSON.stringify(next);
           el.dataset.tools = JSON.stringify(m.meta?.tools || []);
