@@ -21,8 +21,11 @@ const ALLOWED_TYPES = new Set([
   "video/mp4",
   "video/quicktime",
   "video/webm",
+  // PDFs on a repair: supplier invoices, quotes, diagnostic reports.
+  "application/pdf",
 ]);
 const MAX_BYTES = 50 * 1024 * 1024;
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
 
 export default async function handler(req, res) {
   applyCors(req, res);
@@ -53,6 +56,9 @@ export default async function handler(req, res) {
   const size = Number(body.size || 0);
   if (!size || !Number.isFinite(size) || size > MAX_BYTES) {
     return res.status(400).json({ error: "That file is over 50MB — trim the video or pick a smaller one." });
+  }
+  if (contentType === "application/pdf" && size > MAX_PDF_BYTES) {
+    return res.status(400).json({ error: "That PDF is over 25MB — pick a smaller one." });
   }
 
   try {

@@ -5176,6 +5176,14 @@ select.rem-assignee-filter { flex: none; width: auto; min-width: 140px; }
 .ticket-media-delete .icon { width: 12px; height: 12px; }
 .ticket-media-add-btn { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .ticket-media-add-btn.is-uploading { opacity: 0.6; pointer-events: none; }
+.ticket-media-add-row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* A PDF on a repair: a document tile with its name; it opens in its own tab. */
+.ticket-media-item.is-pdf { background: var(--card); }
+.ticket-media-item.is-pdf .ticket-media-link { display: flex; text-decoration: none; }
+.ticket-media-pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%; padding: 8px 6px; text-align: center; color: var(--text); }
+.ticket-media-pdf .icon { width: 24px; height: 24px; color: #c2410c; }
+.ticket-media-pdf-tag { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; color: #c2410c; }
+.ticket-media-pdf-name { font-size: 0.68rem; line-height: 1.2; color: var(--text-dim); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
 .form-media-pending { margin-bottom: 8px; }
 .media-viewer-backdrop {
   z-index: 5200;

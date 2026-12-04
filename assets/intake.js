@@ -30,7 +30,17 @@
     "video/mp4",
     "video/quicktime",
     "video/webm",
+    "application/pdf",
   ]);
+  const MEDIA_PDF_MAX_BYTES = 25 * 1024 * 1024; // mirror api/media-upload.js
+  // A file's kind on a repair: PDFs (receipts, quotes, reports) sit beside photos and videos.
+  const mediaKind = (file) => (file.type === "application/pdf" || /\.pdf$/i.test(file.name || "") ? "pdf" : file.type.startsWith("video/") ? "video" : "photo");
+  const mediaKindLabel = (type) => (type === "pdf" ? "PDF" : type === "video" ? "video" : "photo");
+  // Photos and videos open in the viewer; PDFs open in their own tab.
+  const viewableMedia = (items) => (items || []).filter((m) => m && m.type !== "pdf");
+  function pdfTileHtml(name) {
+    return `<span class="ticket-media-pdf"><svg class="icon" aria-hidden="true"><use href="#i-invoice"></use></svg><span class="ticket-media-pdf-tag">PDF</span><span class="ticket-media-pdf-name">${esc(name || "Document.pdf")}</span></span>`;
+  }
 
   // Status pipeline — keep in sync with apps-script/Code.gs STATUSES.
   // No fix: the device either still waits for the client, or they've
@@ -2003,12 +2013,19 @@
         <div id="ticketDiagnostics" data-ticket-id="${esc(ticket.id || "")}"><p class="ops-empty">Loading…</p></div>
       </section>
       <section class="ticket-detail-section" id="ticketIntelSection" hidden></section>
-      <section class="ticket-detail-section"><p class="field-label">Photos & videos</p>
+      <section class="ticket-detail-section"><p class="field-label">Photos, videos &amp; PDFs</p>
         <div class="ticket-media-gallery" id="ticketMediaGallery"><p class="ops-empty ticket-media-loading">Loading…</p></div>
-        <label class="ghost-btn ticket-media-add-btn" id="ticketMediaAddBtn">
-          <svg class="icon"><use href="#i-camera"></use></svg><span>Add photo/video</span>
-          <input type="file" accept="image/*,video/*" capture="environment" hidden id="ticketMediaInput" />
-        </label>
+        <div class="ticket-media-add-row">
+          <label class="ghost-btn ticket-media-add-btn" id="ticketMediaAddBtn">
+            <svg class="icon"><use href="#i-camera"></use></svg><span>Add photo/video</span>
+            <input type="file" accept="image/*,video/*" capture="environment" hidden id="ticketMediaInput" />
+          </label>
+          <!-- No capture attribute here: on a phone that would open the camera instead of the files. -->
+          <label class="ghost-btn ticket-media-add-btn" id="ticketPdfAddBtn">
+            <svg class="icon"><use href="#i-invoice"></use></svg><span>Add PDF</span>
+            <input type="file" accept="application/pdf,.pdf" hidden id="ticketPdfInput" />
+          </label>
+        </div>
         <p class="field-error" id="ticketMediaError" hidden></p>
       </section>`;
 
@@ -2578,6 +2595,12 @@
   // ~4.5MB request-size ceiling.
 
   function ticketMediaItemHtml(item, index) {
+    if (item.type === "pdf") {
+      return `<div class="ticket-media-item is-pdf" data-media-id="${esc(item.id)}">
+        <a class="ticket-media-link" href="${esc(item.url)}" target="_blank" rel="noopener" title="${esc(item.name || "PDF")}" aria-label="Open PDF ${esc(item.name || "")}">${pdfTileHtml(item.name)}</a>
+        <button type="button" class="ticket-media-delete" data-delete-media="${esc(item.id)}" aria-label="Delete PDF"><svg class="icon"><use href="#i-xmark"></use></svg></button>
+      </div>`;
+    }
     const inner = item.type === "video"
       ? `<video src="${esc(item.url)}" muted playsinline preload="metadata"></video><span class="ticket-media-play"><svg class="icon"><use href="#i-play"></use></svg></span>`
       : `<img src="${esc(item.url)}" alt="Device photo" loading="lazy" />`;
@@ -2593,7 +2616,7 @@
     activeTicketMedia = Array.isArray(items) ? items : [];
     gallery.innerHTML = items.length
       ? items.map(ticketMediaItemHtml).join("")
-      : `<p class="ops-empty">No photos or videos yet.</p>`;
+      : `<p class="ops-empty">No photos, videos or PDFs yet.</p>`;
   }
 
   async function loadTicketMedia(ticket) {
@@ -2618,9 +2641,14 @@
   }
 
   async function uploadTicketMedia(ticket, file) {
-    const type = file.type.startsWith("video/") ? "video" : "photo";
-    if (!MEDIA_ALLOWED_TYPES.has(file.type)) {
-      throw new Error("That file type isn't supported — use a photo (JPEG/PNG/WEBP/HEIC) or video (MP4/MOV/WEBM).");
+    const type = mediaKind(file);
+    // Some phones hand over a PDF without a type; the .pdf name is enough to know it.
+    const contentType = type === "pdf" ? "application/pdf" : file.type;
+    if (!MEDIA_ALLOWED_TYPES.has(contentType)) {
+      throw new Error("That file type isn't supported — use a photo (JPEG/PNG/WEBP/HEIC), a video (MP4/MOV/WEBM) or a PDF.");
+    }
+    if (type === "pdf" && file.size > MEDIA_PDF_MAX_BYTES) {
+      throw new Error("That PDF is over 25MB — pick a smaller one.");
     }
     if (file.size > MEDIA_MAX_BYTES) {
       throw new Error("That file is over 50MB — trim the video or pick a smaller one.");
@@ -2636,7 +2664,7 @@
         pin: getCfg().pin,
         ticketId: ticket.id,
         filename: file.name,
-        contentType: file.type,
+        contentType,
         size: file.size,
       }),
     });
@@ -2648,54 +2676,62 @@
     // Phase 2: PUT the file bytes straight to R2 using that URL.
     const putRes = await fetch(presign.uploadUrl, {
       method: "PUT",
-      headers: { "Content-Type": file.type },
+      headers: { "Content-Type": contentType },
       body: file,
     });
     if (!putRes.ok) {
       throw new Error("Upload to storage failed — try again");
     }
 
-    const res = await api({ action: "addMedia", ticketId: ticket.id, url: presign.url, type, key: presign.key });
+    const res = await api({ action: "addMedia", ticketId: ticket.id, url: presign.url, type, key: presign.key, name: type === "pdf" ? file.name : "" });
     if (!res.ok) throw new Error(res.error || "Upload saved to storage but not recorded — try again");
     return res.media;
   }
 
   function bindTicketMediaControls(ticket) {
-    const input = $("ticketMediaInput");
-    const addBtn = $("ticketMediaAddBtn");
     const gallery = $("ticketMediaGallery");
-    if (!input || !gallery) return;
+    if (!gallery) return;
 
-    input.addEventListener("change", async () => {
-      const file = input.files && input.files[0];
-      input.value = "";
-      if (!file) return;
-      setTicketMediaError("");
-      addBtn.classList.add("is-uploading");
-      const label = addBtn.querySelector("span");
-      const originalText = label.textContent;
-      label.textContent = "Uploading…";
-      try {
-        await uploadTicketMedia(ticket, file);
-        await loadTicketMedia(ticket);
-      } catch (err) {
-        setTicketMediaError(err.message);
-      } finally {
-        addBtn.classList.remove("is-uploading");
-        label.textContent = originalText;
-      }
-    });
+    // Photo/video (camera on phones) and PDF (files) buttons upload the same way.
+    for (const [inputId, btnId] of [["ticketMediaInput", "ticketMediaAddBtn"], ["ticketPdfInput", "ticketPdfAddBtn"]]) {
+      const input = $(inputId);
+      const addBtn = $(btnId);
+      if (!input || !addBtn) continue;
+      input.addEventListener("change", async () => {
+        const file = input.files && input.files[0];
+        input.value = "";
+        if (!file) return;
+        setTicketMediaError("");
+        addBtn.classList.add("is-uploading");
+        const label = addBtn.querySelector("span");
+        const originalText = label.textContent;
+        label.textContent = "Uploading…";
+        try {
+          await uploadTicketMedia(ticket, file);
+          await loadTicketMedia(ticket);
+        } catch (err) {
+          setTicketMediaError(err.message);
+        } finally {
+          addBtn.classList.remove("is-uploading");
+          label.textContent = originalText;
+        }
+      });
+    }
 
     gallery.addEventListener("click", async (e) => {
       const openBtn = e.target.closest("[data-open-media]");
       if (openBtn) {
-        openMediaViewer(activeTicketMedia, Number(openBtn.dataset.openMedia));
+        // The viewer steps through photos and videos only; PDFs open in their own tab.
+        const item = activeTicketMedia[Number(openBtn.dataset.openMedia)];
+        const viewable = viewableMedia(activeTicketMedia);
+        openMediaViewer(viewable, Math.max(0, viewable.indexOf(item)));
         return;
       }
       const btn = e.target.closest("[data-delete-media]");
       if (!btn) return;
       e.preventDefault();
-      if (!window.confirm("Delete this photo/video?")) return;
+      const kind = activeTicketMedia.find((m) => String(m.id) === btn.dataset.deleteMedia)?.type;
+      if (!window.confirm(`Delete this ${mediaKindLabel(kind)}?`)) return;
       btn.disabled = true;
       try {
         const res = await api({ action: "deleteMedia", id: btn.dataset.deleteMedia });
@@ -2726,9 +2762,10 @@
     if (!strip) return;
     strip.hidden = !pendingFormMedia.length;
     strip.innerHTML = pendingFormMedia.map((item, i) => `
-      <div class="ticket-media-item">
-        <button type="button" class="ticket-media-link" data-pending-open="${i}" aria-label="Preview ${item.type}">
-        ${item.type === "video"
+      <div class="ticket-media-item${item.type === "pdf" ? " is-pdf" : ""}">
+        <button type="button" class="ticket-media-link" data-pending-open="${i}" aria-label="Preview ${mediaKindLabel(item.type)}">
+        ${item.type === "pdf" ? pdfTileHtml(item.file?.name)
+          : item.type === "video"
           ? `<video src="${item.url}" muted playsinline preload="metadata"></video><span class="ticket-media-play"><svg class="icon"><use href="#i-play"></use></svg></span>`
           : `<img src="${item.url}" alt="Pending photo" />`}
         </button>
@@ -2736,29 +2773,32 @@
       </div>`).join("");
   }
 
-  $("fMediaInput")?.addEventListener("change", () => {
-    const input = $("fMediaInput");
+  // Photos/videos (camera on phones) and PDFs (files) queue the same way.
+  function queueFormMedia(input) {
     const err = $("fMediaError");
     const file = input.files && input.files[0];
     input.value = "";
     if (!file) return;
     if (err) { err.hidden = true; err.textContent = ""; }
-    if (file.size > MEDIA_MAX_BYTES) {
-      if (err) { err.textContent = "That file is over 50MB — trim the video or pick a smaller one."; err.hidden = false; }
+    const type = mediaKind(file);
+    const tooBig = type === "pdf" ? file.size > MEDIA_PDF_MAX_BYTES : file.size > MEDIA_MAX_BYTES;
+    if (tooBig) {
+      if (err) { err.textContent = type === "pdf" ? "That PDF is over 25MB — pick a smaller one." : "That file is over 50MB — trim the video or pick a smaller one."; err.hidden = false; }
       return;
     }
-    pendingFormMedia.push({
-      file,
-      url: URL.createObjectURL(file),
-      type: file.type.startsWith("video/") ? "video" : "photo",
-    });
+    pendingFormMedia.push({ file, url: URL.createObjectURL(file), type });
     renderPendingFormMedia();
-  });
+  }
+  $("fMediaInput")?.addEventListener("change", (e) => queueFormMedia(e.currentTarget));
+  $("fPdfInput")?.addEventListener("change", (e) => queueFormMedia(e.currentTarget));
 
   $("fMediaPending")?.addEventListener("click", (e) => {
     const openBtn = e.target.closest("[data-pending-open]");
     if (openBtn) {
-      openMediaViewer(pendingFormMedia, Number(openBtn.dataset.pendingOpen));
+      const item = pendingFormMedia[Number(openBtn.dataset.pendingOpen)];
+      if (item?.type === "pdf") { window.open(item.url, "_blank", "noopener"); return; }
+      const viewable = viewableMedia(pendingFormMedia);
+      openMediaViewer(viewable, Math.max(0, viewable.indexOf(item)));
       return;
     }
     const btn = e.target.closest("[data-pending-remove]");
@@ -2779,7 +2819,7 @@
     const baseText = narrate ? msg.textContent : "";
     let failed = 0;
     for (let i = 0; i < queue.length; i++) {
-      if (narrate) msg.textContent = `${baseText} Uploading ${queue[i].type} ${i + 1} of ${queue.length}…`;
+      if (narrate) msg.textContent = `${baseText} Uploading ${mediaKindLabel(queue[i].type)} ${i + 1} of ${queue.length}…`;
       try {
         await uploadTicketMedia(ticket, queue[i].file);
       } catch (_) {
@@ -2789,10 +2829,10 @@
     }
     if (narrate) {
       msg.textContent = failed
-        ? `${baseText} ${queue.length - failed} of ${queue.length} files uploaded — ${failed} failed. You can retry from the ticket's Photos & videos section.`
+        ? `${baseText} ${queue.length - failed} of ${queue.length} files uploaded — ${failed} failed. You can retry from the ticket's Photos, videos & PDFs section.`
         : `${baseText} ${queue.length} ${queue.length === 1 ? "file" : "files"} uploaded.`;
     } else if (failed) {
-      toast(`${failed} of ${queue.length} file(s) for ${ticket.device || "a device"} failed to upload — retry from the ticket's Photos & videos section.`);
+      toast(`${failed} of ${queue.length} file(s) for ${ticket.device || "a device"} failed to upload — retry from the ticket's Photos, videos & PDFs section.`);
     }
   }
 
