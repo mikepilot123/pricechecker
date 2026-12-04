@@ -11,10 +11,10 @@
   const OWNER_PIN_TTL_MS = 12 * 60 * 60 * 1000;
   const LS_SPEAK = "rpc_orin_speak";
   const $ = (id) => document.getElementById(id);
-  // Saved shortcuts: Shift+C when you're not typing in a box (Shift+C types a capital C
-  // in one), and Option+@ (⌥⇧2; Alt+Shift+2 on Windows) inside Sorin's chat box.
+  // Saved shortcuts: Shift+3 when you're not typing in a box (Shift+3 types "#" in one),
+  // and Option+@ (⌥⇧2; Alt+Shift+2 on Windows) inside Sorin's chat box.
   const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
-  const QUICK_KEY = "Shift+C";
+  const QUICK_KEY = "Shift+3";
   const QUICK_KEY_IN_BOX = IS_MAC ? "⌥@" : "Alt+@";
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const store = {
@@ -234,6 +234,7 @@
             </div>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <div class="orin-composer-tools">
+              <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (${QUICK_KEY}, or ${QUICK_KEY_IN_BOX} while typing)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
               <button type="button" class="ghost-btn orin-model-switch" id="orinModelSwitch" aria-haspopup="dialog" hidden>Switch model</button>
               <label class="orin-think" id="orinThinkControl" hidden>
                 <input type="checkbox" role="switch" id="orinThinkHarder" />
@@ -284,6 +285,9 @@
         if (pickerKind === "quick" && !mentionResults.length && canCreateQuickReply()) openQuickReplyCreate();
       }
     });
+    // The "Shortcuts" chip under the chat box opens the saved-shortcut list (as Shift+3 does).
+    $("orinShortcutsBtn").addEventListener("mousedown", (e) => e.preventDefault()); // keep the caret where it is in the chat box
+    $("orinShortcutsBtn").addEventListener("click", () => { if (pickerKind === "quick") closeMentionMenu(); else openQuickPicker(); });
     $("orinModelSwitch").addEventListener("click", (e) => openModelSwitch(e.currentTarget));
     $("orinReplyPreview").addEventListener("click", (e) => { if (e.target.closest("[data-orin-clear-reply]")) { setReplyQuote(""); $("orinInput").focus(); } });
     // Buttons in the menu keep focus where it is (a click on Safari would otherwise drop it and close the menu).
@@ -566,9 +570,9 @@
   let pickerKind = "";
   let quickCaret = null; // where in the chat box the chosen shortcut goes
   let repairStatuses = null;
-  // Outside a text box: Shift+C (layout-independent, on the C key itself).
-  const isQuickReplyKey = (e) => e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "KeyC";
-  // Inside the chat box Shift+C types "C" and Shift+2 types "@" (mentions), so there it's Option+@,
+  // Outside a text box: Shift+3 (on the 3 key itself, whatever the keyboard layout types there).
+  const isQuickReplyKey = (e) => e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "Digit3";
+  // Inside the chat box Shift+3 types "#" (repair numbers) and Shift+2 types "@" (mentions), so there it's Option+@,
   // matched on the 2 key because with Option held a Mac types "€" there.
   const isQuickReplyKeyInBox = (e) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing && e.code === "Digit2";
   function handleQuickReplyKey(e) {
@@ -639,7 +643,7 @@
     q.setAttribute("aria-label", label.replace(/…$/, ""));
   }
   function filterPicker() { if (pickerKind === "quick") filterQuickReplies(); else filterRepairStatuses(); }
-  // ---- Saved shortcuts (Shift+C, or Option+@ in the chat box) — like WhatsApp quick replies ------------------------
+  // ---- Saved shortcuts (Shift+3, or Option+@ in the chat box) — like WhatsApp quick replies ------------------------
   // The owner keeps them in Sorin settings → Shortcuts; the list comes with status.
   const quickReplies = () => (Array.isArray(status?.quickReplies) ? status.quickReplies : []);
   function openQuickPicker() {
@@ -2560,7 +2564,7 @@
           </section>
           <section class="orin-settings-form orin-qr-settings" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
             <h4 id="orinQrTitle">Saved shortcuts</h4>
-            <p class="orin-fine">Like WhatsApp quick replies: press <kbd>Shift</kbd>+<kbd>C</kbd> anywhere you aren't typing (or <kbd>${IS_MAC ? "Option" : "Alt"}</kbd>+<kbd>@</kbd> in the Sorin chat box), pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
+            <p class="orin-fine">Like WhatsApp quick replies: tap <strong>Shortcuts</strong> under the Sorin chat box or press <kbd>Shift</kbd>+<kbd>3</kbd> anywhere you aren't typing (or <kbd>${IS_MAC ? "Option" : "Alt"}</kbd>+<kbd>@</kbd> in the Sorin chat box), pick a shortcut — type to search — and its text goes in where you're typing. Everyone using Sorin can use them; only the owner can change them here.</p>
             <div class="orin-qr-list" id="orinQrList">
               ${(s.quickReplies || []).map(quickReplyRow).join("")}
             </div>

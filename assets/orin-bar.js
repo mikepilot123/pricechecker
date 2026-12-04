@@ -7,7 +7,7 @@
 //   Ctrl/Cmd+Shift+N      new chat (browsers keep this one for a private window, so
 //   Ctrl/Cmd+Alt+N        …this works everywhere too)
 //   /                     attach a repair status (outside text fields or in Sorin's composer)
-//   Shift+C               saved shortcuts (outside text fields; in Sorin’s chat box it’s Option+@)
+//   Shift+3               saved shortcuts (outside text fields; in Sorin’s chat box it’s Option+@)
 //   Esc                   closes the bar
 (() => {
   "use strict";
@@ -393,7 +393,7 @@
       API().openChat({ pickStatus: true });
       return;
     }
-    // Shift+C: saved shortcuts, only when not typing in a box (there it types a capital C).
+    // Shift+3: saved shortcuts, only when not typing in a box (there it types "#").
     // In the Sorin chat box, Option+@ opens them instead (assets/orin.js);
     // anywhere else it opens the chat with the shortcut list.
     if (available() && API().isQuickReplyKey?.(e)) {

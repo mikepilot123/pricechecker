@@ -9433,6 +9433,10 @@ html.hide-accounting .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1f
 .orin-think[hidden] { display: none; }
 .orin-composer-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .orin-model-switch { min-height: 36px; padding: 4px 9px; font-size: 0.82rem; }
+/* "Shortcuts" chip under the chat box (saved shortcuts; Shift+3 / Option+@ do the same). */
+.orin-shortcuts-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 3px 10px; font-size: 0.8rem; border-radius: 999px; color: var(--text-dim); }
+.orin-shortcuts-chip .icon { width: 14px; height: 14px; }
+.orin-shortcuts-chip:hover { color: var(--text); }
 .orin-composer-tools > [hidden], .orin-composer-tools:not(:has(> :not([hidden]))) { display: none; }
 .orin-composer-tools .orin-think { margin-left: auto; }
 .orin-model-dialog { width: min(420px, calc(100% - 24px)); padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--text); }
