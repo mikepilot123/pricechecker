@@ -33,7 +33,7 @@
   const TOOL_LABELS = {
     search_repairs: "Searching repairs", get_repair: "Reading the repair", work_in_progress: "Checking work in progress",
     customer_history: "Looking up the customer", price_lookup: "Checking prices", inventory_lookup: "Checking stock",
-    upcoming_appointments: "Checking appointments", open_reminders: "Checking reminders", leads_overview: "Reviewing leads",
+    upcoming_appointments: "Checking appointments", open_reminders: "Checking reminders", agenda: "Checking the agenda", leads_overview: "Reviewing leads",
     business_summary: "Calculating the period's figures", outstanding_balances: "Totalling balances owed",
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",

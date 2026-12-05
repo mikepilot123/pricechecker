@@ -1035,6 +1035,28 @@ await test("@ references pages and every kind of record, within what the device 
   await addAgendaItem({ person: "shop", day: shopToday(), kind: "custom", title: "Post to stories (mention test)" });
   assert.match(await mentionContext([{ type: "page", key: "agenda" }], ownerCtx), /still to do: .*Post to stories \(mention test\)/);
 
+  // Sorin's agenda tool sees completed items too, on any day.
+  const { updateAgendaItem } = await import("../lib/agenda.js");
+  const day = shopToday();
+  const yesterday = new Date(day + "T00:00:00Z"); yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  const y = yesterday.toISOString().slice(0, 10);
+  const doneItem = await addAgendaItem({ person: "shop", day, kind: "custom", title: "Call TT$500 supplier (mention test)" });
+  await updateAgendaItem({ person: "shop", day, id: doneItem.id, done: true });
+  const old = await addAgendaItem({ person: "shop", day: y, kind: "custom", title: "Restock glass (mention test)" });
+  await updateAgendaItem({ person: "shop", day: y, id: old.id, done: true });
+  assert.match(await mentionContext([{ type: "page", key: "agenda" }], ownerCtx), /done: .*Call TT\$500 supplier/);
+  const all = JSON.parse((await runTool("agenda", {}, staffCtx)).content);
+  assert.equal(all.from, day);
+  assert.ok(all.items.some((i) => /Post to stories/.test(i.title) && !i.done));
+  const doneToday = all.items.find((i) => /supplier/.test(i.title));
+  assert.ok(doneToday.done && doneToday.doneAt, "completed item with when it was done");
+  assert.doesNotMatch(doneToday.title, /TT\$/, "staff don't see figures");
+  const onlyDone = JSON.parse((await runTool("agenda", { from: y, status: "done" }, ownerCtx)).content);
+  assert.deepEqual(onlyDone.items.filter((i) => /mention test/.test(i.title)).map((i) => [i.day, i.title]),
+    [[y, "Restock glass (mention test)"], [day, "Call TT$500 supplier (mention test)"]]);
+  const openOnly = JSON.parse((await runTool("agenda", { date: day, status: "open" }, ownerCtx)).content);
+  assert.ok(openOnly.items.every((i) => !i.done));
+
   await db.exec("DELETE FROM reminders WHERE title LIKE '%(mention test)%'; DELETE FROM agenda_items WHERE title LIKE '%(mention test)%'");
   await db.query("DELETE FROM leads WHERE id = $1", [lead.id]);
   await db.query("DELETE FROM appointments WHERE id = $1", [appt.id]);
