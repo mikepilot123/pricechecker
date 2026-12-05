@@ -7981,7 +7981,7 @@ video.media-viewer-media {
   cursor: default;
 }
 .inv-list-row .num { text-align: right; }
-.inv-header-actions { display: flex; justify-content: flex-end; }
+.inv-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 #invListSelect[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .inv-c-inv { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .inv-c-inv small { color: var(--text-dim); font-size: 0.74rem; font-variant-numeric: tabular-nums; }
@@ -10542,7 +10542,7 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
   .ag-row-tools { flex-direction: column; }
 }
 
-.inv-bulk-actions, .inv-delete-confirm {
+.inv-delete-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -10552,9 +10552,11 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
   border-radius: 0.65rem;
   margin-block: 0.5rem;
 }
-.inv-bulk-actions label, .inv-delete-actions { display: flex; align-items: center; gap: 0.5rem; }
-.inv-bulk-actions button, .inv-delete-actions { margin-inline-start: auto; }
+.inv-delete-actions { display: flex; align-items: center; gap: 0.5rem; }
+.inv-delete-actions { margin-inline-start: auto; }
 .inv-select-check, #invSelectShown { width: 1.125rem; height: 1.125rem; flex: none; accent-color: var(--accent); }
 .inv-delete-confirm p { margin: 0.25rem 0 0; }
 .inv-delete-confirm-button { background: var(--danger); border-color: var(--danger); color: white; }
 .invoice-editor-panel .modal-footer:has(.inv-delete-confirm) { display: block; }
+
+.inv-list > .inv-delete-confirm { grid-column: 1 / -1; }

@@ -860,7 +860,6 @@
     }).join("");
 
     const rows = visibleInvoices();
-    updateInvoiceSelection(rows);
 
     $("invListStatus").textContent = list.invoices.length
       ? `${rows.length} of ${list.invoices.length} invoice${list.invoices.length === 1 ? "" : "s"}`
@@ -870,6 +869,12 @@
       <span>Invoice</span><span>Customer</span><span>Status</span>
       <span class="num">Amount</span><span class="num">Paid</span><span class="num">Balance</span>
       <span class="inv-header-actions">
+        ${list.selecting ? `<input type="checkbox" id="invSelectShown" aria-label="Select all shown" title="Select all shown">
+          <span id="invSelectionCount" class="visually-hidden" role="status"></span>
+          <button type="button" id="invBulkDelete" class="ghost-btn icon-btn inv-row-btn inv-row-delete"
+            aria-label="Delete selected invoices" title="Delete selected invoices" disabled>
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"></use></svg>
+          </button>` : ""}
         <button type="button" id="invListSelect" class="ghost-btn icon-btn inv-row-btn" aria-label="Bulk edit invoices"
           title="Bulk edit invoices" aria-pressed="${list.selecting}" ${!rows.length && !list.selecting ? "disabled" : ""}>
           <svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>
@@ -881,6 +886,7 @@
       $("invList").innerHTML = header + `<div class="empty-state"><div class="empty-icon"><svg class="icon"><use href="#i-invoice"></use></svg></div>
         <p class="empty-title">${list.invoices.length ? "No invoices match" : "No invoices yet"}</p>
         <p class="empty-sub">${list.invoices.length ? "Try another filter or search." : "Invoices are created automatically when a device is logged."}</p></div>`;
+      updateInvoiceSelection(rows);
       return;
     }
 
@@ -923,13 +929,16 @@
           </span>
         </div>`;
       }).join("")}`;
+    updateInvoiceSelection(rows);
   }
 
   function updateInvoiceSelection(rows = visibleInvoices()) {
     const shown = rows.filter(inv => list.selected.has(inv.id)).length;
-    $("invBulkActions").hidden = !list.selecting;
+    if (!list.selecting) return;
     $("invSelectionCount").textContent = `${shown} selected`;
-    $("invBulkDelete").disabled = !shown || list.deleting;
+    const remove = $("invBulkDelete");
+    remove.disabled = !shown || list.deleting;
+    remove.title = shown ? `Delete ${shown} selected invoice${shown === 1 ? "" : "s"}` : "Delete selected invoices";
     const all = $("invSelectShown");
     all.checked = !!shown && shown === rows.length;
     all.indeterminate = shown > 0 && shown < rows.length;
@@ -1081,16 +1090,6 @@
     $("invListNew").addEventListener("click", () => {
       openEditor(newInvoiceDraft(), { onSaved: (saved) => replaceInList(saved) });
     });
-    $("invSelectShown").onchange = (e) => {
-      dismissDeleteConfirmation();
-      list.selected = new Set(e.target.checked ? visibleInvoices().map(inv => inv.id) : []);
-      $("invList").querySelectorAll("[data-inv-select]").forEach(box => { box.checked = e.target.checked; });
-      updateInvoiceSelection();
-    };
-    $("invBulkDelete").onclick = (e) => {
-      const invoices = visibleInvoices().filter(inv => list.selected.has(inv.id));
-      showDeleteConfirmation(invoices, e.currentTarget, panel => $("invBulkActions").after(panel), () => deleteSelectedInvoices(invoices));
-    };
     $("invListSearch").addEventListener("input", (e) => {
       dismissDeleteConfirmation(); list.selected.clear();
       list.query = e.target.value; renderInvoiceList();
@@ -1106,6 +1105,12 @@
     const byId = (id) => list.invoices.find((x) => x.id === id);
     $("invList").addEventListener("click", async (e) => {
       if (list.deleting || e.target.closest(".inv-delete-confirm, [data-inv-select]")) return;
+      const bulkDelete = e.target.closest("#invBulkDelete");
+      if (bulkDelete) {
+        const invoices = visibleInvoices().filter(inv => list.selected.has(inv.id));
+        showDeleteConfirmation(invoices, bulkDelete, panel => bulkDelete.closest(".inv-list-header").after(panel), () => deleteSelectedInvoices(invoices));
+        return;
+      }
       if (e.target.closest("#invListSelect")) {
         dismissDeleteConfirmation();
         list.selecting = !list.selecting;
@@ -1156,6 +1161,14 @@
       if (e.target.matches(".inv-paid-input")) setTimeout(() => e.target.select(), 0);
     });
     $("invList").addEventListener("change", (e) => {
+      if (e.target.id === "invSelectShown") {
+        dismissDeleteConfirmation();
+        const checked = e.target.checked;
+        list.selected = new Set(checked ? visibleInvoices().map(inv => inv.id) : []);
+        $("invList").querySelectorAll("[data-inv-select]").forEach(box => { box.checked = checked; });
+        updateInvoiceSelection();
+        return;
+      }
       const box = e.target.closest("[data-inv-select]");
       if (box) {
         dismissDeleteConfirmation();
