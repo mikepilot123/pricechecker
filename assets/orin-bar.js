@@ -49,7 +49,7 @@
         <div class="orin-bar-inputrow">
           <svg class="icon" aria-hidden="true"><use href="#i-orin"></use></svg>
           <input id="orinBarInput" type="text" role="combobox" aria-expanded="true" aria-controls="orinBarList" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Search, or tell Sorin what to do…" />
-          <button type="button" class="orin-bar-mic" data-bar-mic aria-label="Dictate" title="Speak instead of typing (or hold ${MOD})" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg></button>
+          <button type="button" class="orin-bar-mic" data-bar-mic aria-label="Dictate" title="Speak instead of typing" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg></button>
           <button type="button" class="orin-bar-x" data-bar-close aria-label="Close"><span class="orin-kbd">Esc</span></button>
         </div>
         <div class="orin-bar-answer" id="orinBarAnswer" role="status" aria-live="polite" hidden></div>
@@ -395,15 +395,9 @@
     if ((!e.ctrlKey && !e.metaKey) || e.isComposing || !available()) return;
     if (e.code === "KeyK" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
+      if (e.repeat) return;
       if (bar.open) { closeBar(); return; }
       openBar();
-      // Keep holding ⌘ after ⌘K and the bar starts listening (letting go first cancels this).
-      if (holdEnabled() && Recognition && !hold.session) {
-        hold.down = true;
-        clearTimeout(hold.timer);
-        hold.timer = setTimeout(startHold, HOLD_MS + 300);
-        hold.skipNext = true;
-      }
     } else if (e.code === "KeyL" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       closeBar();
@@ -503,7 +497,7 @@
 
   function startHold() {
     hold.timer = null;
-    if (!hold.down || !holdEnabled()) return;
+    if (!hold.down || !holdEnabled() || document.activeElement?.id !== "orinInput") return;
     beginDictation(false);
   }
 
@@ -590,14 +584,13 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === HOLD_KEY) {
-      if (e.repeat || hold.down) return;
+      if (e.repeat || hold.down || document.activeElement?.id !== "orinInput") return;
       // Only when the key is pressed on its own: anything else with it is a shortcut.
       if (e.shiftKey || e.altKey || (isMac ? e.ctrlKey : e.metaKey)) return;
       hold.down = true;
       clearTimeout(hold.timer);
       hold.timer = setTimeout(startHold, HOLD_MS);
-    } else if (hold.skipNext) {
-      hold.skipNext = false; // the K of the ⌘K that just opened the bar
+
     } else if (hold.down) {
       // ⌘+C, ⌘+K and so on: not a dictation hold.
       if (hold.session) endHold(true);
