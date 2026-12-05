@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap"
         media="print" onload="this.media='all';this.onload=null" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap" /></noscript>
-  <link rel="stylesheet" href="assets/style.css?v=no-autocomplete-1" />
+  <link rel="stylesheet" href="assets/style.css?v=invoice-delete-1" />
   <!-- Device permissions (assets/device-access.js): apply this browser's last
        known restrictions before first paint, so a restricted device never
        flashes the figures it isn't allowed to see. A signed-in browser with no
@@ -1530,6 +1530,7 @@
       </div>
       <div class="inv-list-head-actions">
         <button type="button" id="invListRefresh" class="ghost-btn icon-btn" aria-label="Refresh invoices"><svg class="icon"><use href="#i-refresh"></use></svg></button>
+        <button type="button" id="invListSelect" class="ghost-btn" aria-pressed="false">Select invoices</button>
         <button type="button" id="invListExport" class="ghost-btn"><svg class="icon"><use href="#i-download"></use></svg><span>Export CSV</span></button>
         <button type="button" id="invListNew" class="primary-btn" aria-label="New invoice"><svg class="icon"><use href="#i-plus"></use></svg>New<span class="inv-new-word"> invoice</span></button>
       </div>
@@ -1554,7 +1555,12 @@
       </div>
     </div>
 
-    <p id="invListStatus" class="result-count"></p>
+    <div id="invBulkActions" class="inv-bulk-actions" hidden>
+      <label><input type="checkbox" id="invSelectShown"> Select all shown</label>
+      <span id="invSelectionCount" role="status"></span>
+      <button type="button" id="invBulkDelete" class="ghost-btn danger-btn" disabled>Delete selected</button>
+    </div>
+    <p id="invListStatus" role="status" class="result-count"></p>
     <div class="inv-list" id="invList" aria-live="polite"></div>
   </main>
 
@@ -3061,7 +3067,7 @@
   <script defer src="assets/repair-type-inference.js?v=repair-type-inference-1"></script>
   <script defer src="assets/repair-invoice-sync.js?v=payment-sync-2"></script>
   <script defer src="assets/intake.js?v=upload-fallback-1"></script>
-  <script defer src="assets/invoice.js?v=sorin-live-refresh-1"></script>
+  <script defer src="assets/invoice.js?v=bulk-delete-1"></script>
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
   <script defer src="assets/dashboard.js?v=reminder-notes-3"></script>

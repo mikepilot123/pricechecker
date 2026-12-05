@@ -269,22 +269,17 @@
     bindCustomerSuggest();
     modal.querySelector("#invNotes").addEventListener("input", (e) => autoGrow(e.target));
     modal.querySelectorAll("[data-inv-save]").forEach((btn) => btn.addEventListener("click", () => saveEditor(btn)));
-    modal.querySelector("[data-inv-delete]").addEventListener("click", async (e) => {
+    modal.querySelector("[data-inv-delete]").addEventListener("click", (e) => {
       if (!editing?.invoice?.id) return;
       const { invoice, onDeleted } = editing;
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try {
-        if (await deleteInvoiceWithConfirm(invoice)) {
-          closeEditor();
-          if (onDeleted) onDeleted(invoice);
-        }
-      } catch (err) {
-        $("invError").textContent = "Couldn't delete the invoice: " + (err.message || err);
-        $("invError").hidden = false;
-      } finally {
-        btn.disabled = false;
-      }
+      showDeleteConfirmation([invoice], e.currentTarget, (panel) => {
+        modal.querySelector(".modal-footer").prepend(panel);
+      }, async () => {
+        await request({ action: "delete", id: invoice.id });
+        if (editing?.invoice?.id === invoice.id) closeEditor();
+        onDeleted?.(invoice);
+        notify(`Deleted invoice ${invoice.number}.`);
+      });
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !modal.hidden) { e.stopPropagation(); closeEditor(); }
@@ -402,7 +397,8 @@
     try {
       if (!list.loaded) {
         const res = await request({ action: "list" });
-        list.invoices = res.invoices || [];
+        if (list.deleting) return;
+      list.invoices = res.invoices || [];
         list.defaults = res.defaults || list.defaults;
         list.loaded = true;
       }
@@ -574,19 +570,62 @@
     if (typeof window.RPC_TOAST === "function") window.RPC_TOAST(message, { tone, duration: tone === "error" ? 9000 : 4000 });
   }
 
-  // Shared by the editor and the Invoices list. Returns true once deleted.
-  async function deleteInvoiceWithConfirm(invoice) {
-    const t = totalsOf(invoice);
-    const ok = window.confirm(
-      `Delete invoice ${invoice.number} for ${invoice.billTo?.name || "this customer"} (${invoice.currency || "TTD"}${money(t.total)})?\n\n`
-      + "It will disappear from the Invoices list and its customer link will stop working."
-    );
-    if (!ok) return false;
-    await request({ action: "delete", id: invoice.id });
-    return true;
+  let deleteConfirmation;
+  function dismissDeleteConfirmation() {
+    if (deleteConfirmation?.dataset.busy) return;
+    deleteConfirmation?.remove();
+    deleteConfirmation = null;
+  }
+
+  function showDeleteConfirmation(invoices, trigger, place, remove) {
+    if (deleteConfirmation?.dataset.busy || !invoices.length) return;
+    dismissDeleteConfirmation();
+    const label = invoices.length === 1 ? `Delete invoice ${invoices[0].number}?` : `Delete ${invoices.length} invoices?`;
+    const panel = document.createElement("div");
+    panel.className = "inv-delete-confirm";
+    panel.setAttribute("role", "group");
+    panel.setAttribute("aria-label", label);
+    panel.innerHTML = `<div><strong>${esc(label)}</strong><p>Customer links for deleted invoices will stop working.</p>
+      <p class="field-error" role="alert" hidden></p></div>
+      <div class="inv-delete-actions"><button type="button" class="ghost-btn">Cancel</button>
+      <button type="button" class="primary-btn inv-delete-confirm-button">Delete</button></div>`;
+    const [cancel, confirm] = panel.querySelectorAll("button");
+    const cancelDelete = () => { dismissDeleteConfirmation(); trigger.focus(); };
+    cancel.onclick = cancelDelete;
+    panel.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      if (!panel.dataset.busy) cancelDelete();
+    });
+    confirm.onclick = async () => {
+      panel.dataset.busy = "true";
+      cancel.disabled = confirm.disabled = true;
+      confirm.textContent = "Deleting…";
+      try {
+        await remove();
+        panel.remove();
+        if (deleteConfirmation === panel) deleteConfirmation = null;
+        if (panel.contains(document.activeElement) || document.activeElement === document.body)
+          (trigger.isConnected && !trigger.disabled && trigger.getClientRects().length ? trigger : $("invListSelect"))?.focus();
+      } catch (err) {
+        const error = panel.querySelector("[role=alert]");
+        error.textContent = err.message || String(err);
+        error.hidden = false;
+        confirm.disabled = false;
+        confirm.focus();
+      } finally {
+        delete panel.dataset.busy;
+        cancel.disabled = confirm.disabled = false;
+        confirm.textContent = "Delete";
+      }
+    };
+    deleteConfirmation = panel;
+    place(panel);
+    cancel.focus();
   }
 
   function openEditor(invoice, { onSaved, onDeleted, preferEmail = false, allowEmail = true, allowDelete = true } = {}) {
+    dismissDeleteConfirmation();
     const modal = ensureEditor();
     // Same layer as other windows, so move it last to open on top of
     // whatever launched it (e.g. the dashboard's Sales breakdown).
@@ -639,6 +678,7 @@
 
   function closeEditor() {
     const modal = $("invoiceEditorModal");
+    if (modal?.contains(deleteConfirmation)) dismissDeleteConfirmation();
     if (modal) modal.hidden = true;
     editing = null;
   }
@@ -731,7 +771,7 @@
   // Zoho-style list: payment summary, status filters, search, and one row per
   // invoice with its status and balance. Row → editor; quick actions to record
   // a payment or download the PDF.
-  const list = { invoices: [], defaults: null, filter: "all", query: "", loaded: false, loading: false };
+  const list = { selecting: false, selected: new Set(), deleting: false, invoices: [], defaults: null, filter: "all", query: "", loaded: false, loading: false };
 
   const todayYmd = () => {
     const d = new Date();
@@ -769,7 +809,7 @@
   }
 
   async function loadInvoiceList() {
-    if (list.loading) return;
+    if (list.loading || list.deleting) return;
     list.loading = true;
     if (!list.loaded) $("invListStatus").textContent = "Loading invoices…";
     try {
@@ -816,6 +856,7 @@
     }).join("");
 
     const rows = visibleInvoices();
+    updateInvoiceSelection(rows);
 
     $("invListStatus").textContent = list.invoices.length
       ? `${rows.length} of ${list.invoices.length} invoice${list.invoices.length === 1 ? "" : "s"}`
@@ -847,6 +888,7 @@
         return `<div class="inv-list-row" role="button" tabindex="0" data-inv-open="${esc(inv.id)}" aria-label="Open invoice ${esc(inv.number)} for ${who}">
           <span class="inv-c-inv">
             <span class="inv-num-line">
+              ${list.selecting ? `<input type="checkbox" class="inv-select-check" data-inv-select="${esc(inv.id)}" aria-label="Select invoice ${esc(inv.number)}" ${list.selected.has(inv.id) ? "checked" : ""}>` : ""}
               <span class="inv-num-btn" title="Edit invoice ${esc(inv.number)}"><svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg><span>${esc(inv.number)}</span></span>
               ${(inv.emails || []).length ? `<span class="inv-sent" title="Emailed ${esc(new Date(inv.emails[inv.emails.length - 1].sentAt).toLocaleString())} to ${esc((inv.emails[inv.emails.length - 1].to || []).join(", "))}"><svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg><span class="visually-hidden">Emailed</span></span>` : ""}
             </span>
@@ -870,6 +912,45 @@
           </span>
         </div>`;
       }).join("")}`;
+  }
+
+  function updateInvoiceSelection(rows = visibleInvoices()) {
+    const shown = rows.filter(inv => list.selected.has(inv.id)).length;
+    $("invListSelect").setAttribute("aria-pressed", list.selecting);
+    $("invListSelect").textContent = list.selecting ? "Done selecting" : "Select invoices";
+    $("invBulkActions").hidden = !list.selecting;
+    $("invSelectionCount").textContent = `${shown} selected`;
+    $("invBulkDelete").disabled = !shown || list.deleting;
+    const all = $("invSelectShown");
+    all.checked = !!shown && shown === rows.length;
+    all.indeterminate = shown > 0 && shown < rows.length;
+    all.disabled = !rows.length || list.deleting;
+  }
+
+  async function deleteSelectedInvoices(invoices) {
+    list.deleting = true;
+    const failed = [];
+    const removed = new Set();
+    try {
+      for (const invoice of invoices) {
+        try {
+          await request({ action: "delete", id: invoice.id });
+          removed.add(invoice.id);
+          list.selected.delete(invoice.id);
+        } catch {
+          failed.push(invoice.number);
+        }
+      }
+      list.invoices = list.invoices.filter(inv => !removed.has(inv.id));
+    } finally {
+      list.deleting = false;
+      renderInvoiceList();
+    }
+    if (removed.size) notify(`Deleted ${removed.size} invoice${removed.size === 1 ? "" : "s"}.`);
+    if (failed.length) {
+      const status = $("invListStatus");
+      status.textContent = `Couldn't delete ${failed.length} invoice${failed.length === 1 ? "" : "s"} (${failed.slice(0, 3).join(", ")}${failed.length > 3 ? ", …" : ""}). Failed invoices are still selected.`;
+    }
   }
 
   function removeFromList(invoice) {
@@ -991,15 +1072,38 @@
     $("invListNew").addEventListener("click", () => {
       openEditor(newInvoiceDraft(), { onSaved: (saved) => replaceInList(saved) });
     });
-    $("invListSearch").addEventListener("input", (e) => { list.query = e.target.value; renderInvoiceList(); });
+    $("invListSelect").onclick = () => {
+      if (list.deleting) return;
+      dismissDeleteConfirmation();
+      list.selecting = !list.selecting;
+      list.selected.clear();
+      renderInvoiceList();
+    };
+    $("invSelectShown").onchange = (e) => {
+      dismissDeleteConfirmation();
+      list.selected = new Set(e.target.checked ? visibleInvoices().map(inv => inv.id) : []);
+      $("invList").querySelectorAll("[data-inv-select]").forEach(box => { box.checked = e.target.checked; });
+      updateInvoiceSelection();
+    };
+    $("invBulkDelete").onclick = (e) => {
+      const invoices = visibleInvoices().filter(inv => list.selected.has(inv.id));
+      showDeleteConfirmation(invoices, e.currentTarget, panel => $("invBulkActions").after(panel), () => deleteSelectedInvoices(invoices));
+    };
+    $("invListSearch").addEventListener("input", (e) => {
+      dismissDeleteConfirmation(); list.selected.clear();
+      list.query = e.target.value; renderInvoiceList();
+    });
     $("invFilterChips").addEventListener("click", (e) => {
       const chip = e.target.closest("[data-inv-filter]");
       if (!chip) return;
+      dismissDeleteConfirmation();
+      list.selected.clear();
       list.filter = chip.dataset.invFilter;
       renderInvoiceList();
     });
     const byId = (id) => list.invoices.find((x) => x.id === id);
     $("invList").addEventListener("click", async (e) => {
+      if (list.deleting || e.target.closest(".inv-delete-confirm, [data-inv-select]")) return;
       if (e.target.closest(".money-field")) { e.stopPropagation(); return; }
       const emailBtn = e.target.closest("[data-inv-email]");
       if (emailBtn) {
@@ -1020,14 +1124,12 @@
       if (del) {
         e.stopPropagation();
         const inv = byId(del.dataset.invDel);
-        del.disabled = true;
-        try {
-          if (await deleteInvoiceWithConfirm(inv)) removeFromList(inv);
-        } catch (err) {
-          $("invListStatus").textContent = "Couldn't delete the invoice: " + (err.message || err);
-        } finally {
-          del.disabled = false;
-        }
+        if (inv) showDeleteConfirmation([inv], del, panel => del.closest("[data-inv-open]").after(panel), async () => {
+          await request({ action: "delete", id: inv.id });
+          list.selected.delete(inv.id);
+          removeFromList(inv);
+          notify(`Deleted invoice ${inv.number}.`);
+        });
         return;
       }
       const row = e.target.closest("[data-inv-open]");
@@ -1044,6 +1146,14 @@
       if (e.target.matches(".inv-paid-input")) setTimeout(() => e.target.select(), 0);
     });
     $("invList").addEventListener("change", (e) => {
+      const box = e.target.closest("[data-inv-select]");
+      if (box) {
+        dismissDeleteConfirmation();
+        if (box.checked) list.selected.add(box.dataset.invSelect);
+        else list.selected.delete(box.dataset.invSelect);
+        updateInvoiceSelection();
+        return;
+      }
       const input = e.target.closest(".inv-paid-input");
       if (!input) return;
       const inv = byId(input.dataset.invPaid);
