@@ -605,8 +605,12 @@
         await remove();
         panel.remove();
         if (deleteConfirmation === panel) deleteConfirmation = null;
-        if (panel.contains(document.activeElement) || document.activeElement === document.body)
-          (trigger.isConnected && !trigger.disabled && trigger.getClientRects().length ? trigger : $("invListSelect"))?.focus();
+        if (document.activeElement === document.body) {
+          const pencil = $("invListSelect");
+          const fallback = pencil && !pencil.disabled ? pencil : $("invListSearch");
+          const target = trigger.isConnected && !trigger.disabled && trigger.getClientRects().length ? trigger : fallback;
+          target?.focus();
+        }
       } catch (err) {
         const error = panel.querySelector("[role=alert]");
         error.textContent = err.message || String(err);
@@ -862,18 +866,25 @@
       ? `${rows.length} of ${list.invoices.length} invoice${list.invoices.length === 1 ? "" : "s"}`
       : "";
 
+    const header = `<div class="inv-list-row inv-list-header">
+      <span>Invoice</span><span>Customer</span><span>Status</span>
+      <span class="num">Amount</span><span class="num">Paid</span><span class="num">Balance</span>
+      <span class="inv-header-actions">
+        <button type="button" id="invListSelect" class="ghost-btn icon-btn inv-row-btn" aria-label="Bulk edit invoices"
+          title="Bulk edit invoices" aria-pressed="${list.selecting}" ${!rows.length && !list.selecting ? "disabled" : ""}>
+          <svg class="icon" aria-hidden="true"><use href="#i-pencil"></use></svg>
+        </button>
+      </span>
+    </div>`;
+
     if (!rows.length) {
-      $("invList").innerHTML = `<div class="empty-state"><div class="empty-icon"><svg class="icon"><use href="#i-invoice"></use></svg></div>
+      $("invList").innerHTML = header + `<div class="empty-state"><div class="empty-icon"><svg class="icon"><use href="#i-invoice"></use></svg></div>
         <p class="empty-title">${list.invoices.length ? "No invoices match" : "No invoices yet"}</p>
         <p class="empty-sub">${list.invoices.length ? "Try another filter or search." : "Invoices are created automatically when a device is logged."}</p></div>`;
       return;
     }
 
-    $("invList").innerHTML = `
-      <div class="inv-list-row inv-list-header" aria-hidden="true">
-        <span>Invoice</span><span>Customer</span><span>Status</span>
-        <span class="num">Amount</span><span class="num">Paid</span><span class="num">Balance</span><span></span>
-      </div>
+    $("invList").innerHTML = header + `
       ${rows.map((inv) => {
         const t = totalsOf(inv);
         const s = invoiceStatus(inv, today);
@@ -916,8 +927,6 @@
 
   function updateInvoiceSelection(rows = visibleInvoices()) {
     const shown = rows.filter(inv => list.selected.has(inv.id)).length;
-    $("invListSelect").setAttribute("aria-pressed", list.selecting);
-    $("invListSelect").textContent = list.selecting ? "Done selecting" : "Select invoices";
     $("invBulkActions").hidden = !list.selecting;
     $("invSelectionCount").textContent = `${shown} selected`;
     $("invBulkDelete").disabled = !shown || list.deleting;
@@ -1072,13 +1081,6 @@
     $("invListNew").addEventListener("click", () => {
       openEditor(newInvoiceDraft(), { onSaved: (saved) => replaceInList(saved) });
     });
-    $("invListSelect").onclick = () => {
-      if (list.deleting) return;
-      dismissDeleteConfirmation();
-      list.selecting = !list.selecting;
-      list.selected.clear();
-      renderInvoiceList();
-    };
     $("invSelectShown").onchange = (e) => {
       dismissDeleteConfirmation();
       list.selected = new Set(e.target.checked ? visibleInvoices().map(inv => inv.id) : []);
@@ -1104,6 +1106,14 @@
     const byId = (id) => list.invoices.find((x) => x.id === id);
     $("invList").addEventListener("click", async (e) => {
       if (list.deleting || e.target.closest(".inv-delete-confirm, [data-inv-select]")) return;
+      if (e.target.closest("#invListSelect")) {
+        dismissDeleteConfirmation();
+        list.selecting = !list.selecting;
+        list.selected.clear();
+        renderInvoiceList();
+        $("invListSelect").focus();
+        return;
+      }
       if (e.target.closest(".money-field")) { e.stopPropagation(); return; }
       const emailBtn = e.target.closest("[data-inv-email]");
       if (emailBtn) {
