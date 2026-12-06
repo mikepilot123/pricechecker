@@ -1211,7 +1211,7 @@
   const TOOL_AREAS = {
     set_repair_status: ["tickets"], set_repair_technician: ["tickets"], set_repair_due_date: ["tickets"],
     update_repair_details: ["tickets"], add_repair_note: ["tickets"],
-    add_agenda_task: ["agenda"], add_agenda_link: ["agenda"], edit_agenda_task: ["agenda"],
+    add_agenda_tasks: ["agenda"], add_agenda_task: ["agenda"], add_agenda_link: ["agenda"], edit_agenda_task: ["agenda"],
     delete_agenda_task: ["agenda"], reorder_agenda: ["agenda"], fill_agenda: ["agenda"], move_unfinished_agenda: ["agenda"],
     set_agenda_item_done: ["agenda", "reminders"], create_reminder: ["reminders"], update_reminder: ["reminders"],
     book_appointment: ["appointments"], update_appointment: ["appointments"],

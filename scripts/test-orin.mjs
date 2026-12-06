@@ -1087,6 +1087,14 @@ await test("@ references pages and every kind of record, within what the device 
   await writeAgenda("add_agenda_task", { day: y, title: "Carry forward (mention test)" });
   assert.equal((await writeAgenda("move_unfinished_agenda", { day: y })).added, 1);
   assert.equal((await writeAgenda("move_unfinished_agenda", { day: y })).added, 0);
+  const ordered = await writeAgenda("add_agenda_tasks", { day, tasks: [
+    { title: "1. Zulu (mention test)" }, { title: "2. Alpha (mention test)", note: "Keep second" }, { title: "3. Bravo (mention test)" },
+  ] });
+  const orderedIds = ordered.tasks.map(item => item.id);
+  const savedOrder = JSON.parse((await runTool("agenda", { date: day }, staffCtx)).content).items;
+  assert.deepEqual(savedOrder.slice(-3).map(item => item.id), orderedIds);
+  assert.deepEqual(savedOrder.slice(-3).map(item => item.title), ["Zulu (mention test)", "Alpha (mention test)", "Bravo (mention test)"]);
+  assert.equal(savedOrder.at(-2).note, "Keep second");
   const fillDay = "2100-01-01";
   assert.equal((await writeAgenda("fill_agenda", { day: fillDay, limit: 1 })).added, 1);
   await db.query("DELETE FROM agenda_items WHERE day = $1 AND person = 'shop'", [fillDay]);
