@@ -1211,6 +1211,8 @@
   const TOOL_AREAS = {
     set_repair_status: ["tickets"], set_repair_technician: ["tickets"], set_repair_due_date: ["tickets"],
     update_repair_details: ["tickets"], add_repair_note: ["tickets"],
+    add_agenda_task: ["agenda"], add_agenda_link: ["agenda"], edit_agenda_task: ["agenda"],
+    delete_agenda_task: ["agenda"], reorder_agenda: ["agenda"], fill_agenda: ["agenda"], move_unfinished_agenda: ["agenda"],
     set_agenda_item_done: ["agenda", "reminders"], create_reminder: ["reminders"], update_reminder: ["reminders"],
     book_appointment: ["appointments"], update_appointment: ["appointments"],
     create_lead: ["leads"], update_lead: ["leads"], add_lead_note: ["leads"],
@@ -1222,6 +1224,7 @@
   };
   // What a confirmed card or an Undo changed (the type in its signed payload).
   const RECORD_AREAS = {
+    agendaCashReminder: ["agenda", "reminders", "expenses"],
     repairPrice: ["tickets"], repairStatus: ["tickets"], leadQuote: ["leads"], bankTransaction: ["accounting"],
     createInvoice: ["invoices", "tickets"], emailInvoice: ["invoices"],
     repairPayment: ["tickets", "invoices", "accounting"], checkIn: ["tickets"], expenseNew: ["expenses"],
@@ -2214,7 +2217,7 @@
           if (isInvoice) await open(email && record.canEmail === true);
         } else if (record?.message) {
           initialActions.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", textContent: "✓ " + record.message }));
-          card.querySelector(".field-label").textContent = draft.button === "Check in" ? "Repair checked in" : "Payment recorded";
+          card.querySelector(".field-label").textContent = draft.button === "Check in" ? "Repair checked in" : payloadType(draft) === "agendaCashReminder" ? "Agenda updated" : "Payment recorded";
         } else {
           button.textContent = "Saved";
         }

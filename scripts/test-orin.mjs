@@ -336,7 +336,7 @@ await test("notes: Sorin adds a labelled note only when asked, at most 3 per que
   assert.match(missing.content, /No repair/);
 
   // The owner can switch note-writing off.
-  assert.ok(!toolsFor({ ...staffCtx, allowNotes: false }).some((t) => t.name.startsWith("add_")));
+  assert.ok(!toolsFor({ ...staffCtx, allowNotes: false }).some(t => ["add_repair_note", "add_lead_note"].includes(t.name)));
   const off = await runTool("add_repair_note", { repairId: r4.id, note: "x note" }, { ...staffCtx, allowNotes: false, noteIntent: true });
   assert.match(off.content, /Not permitted/);
 });
@@ -1059,6 +1059,39 @@ await test("@ references pages and every kind of record, within what the device 
   assert.equal(JSON.parse(reopen.content).done, false);
   const openOnly = JSON.parse((await runTool("agenda", { date: day, status: "open" }, ownerCtx)).content);
   assert.ok(openOnly.items.every((i) => !i.done));
+
+  const writeAgenda = async (name, input) => {
+    const result = await runTool(name, input, { ...staffCtx, changeIntent: true });
+    assert.equal(result.isError, false, result.content);
+    return JSON.parse(result.content);
+  };
+  const task = await writeAgenda("add_agenda_task", { day, title: "Order screens (mention test)", note: "Original" });
+  const edited = await writeAgenda("edit_agenda_task", { day, id: task.id, title: "Check screens (mention test)", note: "" });
+  assert.equal(edited.title, "Check screens (mention test)");
+  assert.equal(edited.note, "");
+  await writeAgenda("reorder_agenda", { day, ids: [task.id, ...all.items.map(i => i.id)] });
+  assert.equal((await writeAgenda("set_agenda_item_done", { day, id: task.id, taskNumber: 1, done: true })).done, true);
+  assert.equal((await runTool("delete_agenda_task", { day, id: task.id, taskNumber: 2 }, { ...staffCtx, changeIntent: true })).isError, true);
+  assert.equal((await writeAgenda("delete_agenda_task", { day, id: task.id, taskNumber: 1 })).deleted, true);
+
+  const { listReminders } = await import("../lib/reminders.js");
+  const linkedReminder = await addReminder({ title: "Call shop (mention test)", dueAt: new Date().toISOString() });
+  const sources = JSON.parse((await runTool("agenda_suggestions", { date: day }, staffCtx)).content);
+  assert.ok(sources.reminders.some(r => r.refId === linkedReminder.id));
+  const linked = await writeAgenda("add_agenda_link", { day, kind: "reminder", refId: linkedReminder.id });
+  await writeAgenda("set_agenda_item_done", { day, id: linked.id, done: true });
+  assert.equal((await listReminders()).find(r => r.id === linkedReminder.id).done, true);
+  await writeAgenda("delete_agenda_task", { day, id: linked.id });
+  assert.ok((await listReminders()).some(r => r.id === linkedReminder.id));
+
+  await writeAgenda("add_agenda_task", { day: y, title: "Carry forward (mention test)" });
+  assert.equal((await writeAgenda("move_unfinished_agenda", { day: y })).added, 1);
+  assert.equal((await writeAgenda("move_unfinished_agenda", { day: y })).added, 0);
+  const fillDay = "2100-01-01";
+  assert.equal((await writeAgenda("fill_agenda", { day: fillDay, limit: 1 })).added, 1);
+  await db.query("DELETE FROM agenda_items WHERE day = $1 AND person = 'shop'", [fillDay]);
+  assert.ok(!toolsFor({ ...staffCtx, perms: { manageAgenda: "off" } }).some(t => t.name === "delete_agenda_task"));
+  assert.equal((await runTool("delete_agenda_task", { day, id: doneToday.id }, staffCtx)).isError, true);
 
   await db.exec("DELETE FROM reminders WHERE title LIKE '%(mention test)%'; DELETE FROM agenda_items WHERE title LIKE '%(mention test)%'");
   await db.query("DELETE FROM leads WHERE id = $1", [lead.id]);
