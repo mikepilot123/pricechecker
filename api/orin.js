@@ -11,7 +11,7 @@ import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 // plus the owner PIN for owner intelligence. Permissions are enforced here
 // and in lib/orin/tools.js, never by the browser.
 import { applyCors, checkPin, checkOwnerPin, deviceIdForCredential } from "../lib/security.js";
-import { ensureSchema } from "../lib/db.js";
+import { ensureSchema, sql } from "../lib/db.js";
 import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin, saveOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden } from "../lib/devices.js";
@@ -382,7 +382,8 @@ export default async function handler(req, res) {
       if (!settings.voice.realtime) return res.status(200).json({ ok: false, error: "Live voice is switched off in Sorin settings.", code: "off" });
       const page = body.page && typeof body.page === "object"
         ? {
-            view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined,
+            agendaDay: body.page.view === "agenda" && /^\d{4}-\d{2}-\d{2}$/.test(body.page.agendaDay) ? body.page.agendaDay : undefined,
+        view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined,
             customer: String(body.page.customer || "").slice(0, 80) || undefined,
             customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,
             customerChannel: String(body.page.customerChannel || "").slice(0, 40) || undefined,
@@ -412,6 +413,10 @@ export default async function handler(req, res) {
       // The signed draft handler checks the exact action, device and current role.
       try {
         const record = await confirmMoneyChange(body.draft, { ...ctx, baseUrl: (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, "") });
+        if (record.emailed && body.draft?.signature) {
+          await sql`UPDATE orin_messages SET meta = (meta - 'invoiceDeliveryDraft') || jsonb_build_object('invoiceDeliveryReceipt', ${JSON.stringify({ number: record.number, to: record.to })}::jsonb)
+            WHERE meta->'invoiceDeliveryDraft'->>'signature' = ${body.draft.signature}`;
+        }
         return res.status(200).json({ ok: true, record });
       } catch (err) {
         return res.status(200).json({ ok: false, error: err.message });
@@ -479,6 +484,7 @@ async function streamAnswer(req, res, body, ctx) {
   req.on?.("close", () => { if (!res.writableEnded) controller.abort(); });
   const page = body.page && typeof body.page === "object"
     ? {
+        agendaDay: body.page.view === "agenda" && /^\d{4}-\d{2}-\d{2}$/.test(body.page.agendaDay) ? body.page.agendaDay : undefined,
         view: String(body.page.view || "").slice(0, 60), repairId: String(body.page.repairId || "").slice(0, 40) || undefined, voice: body.page.voice === true || undefined,
         customer: String(body.page.customer || "").slice(0, 80) || undefined,
         customerPhone: String(body.page.customerPhone || "").slice(0, 30) || undefined,

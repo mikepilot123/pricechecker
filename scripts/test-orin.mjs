@@ -1054,6 +1054,9 @@ await test("@ references pages and every kind of record, within what the device 
   const onlyDone = JSON.parse((await runTool("agenda", { from: y, status: "done" }, ownerCtx)).content);
   assert.deepEqual(onlyDone.items.filter((i) => /mention test/.test(i.title)).map((i) => [i.day, i.title]),
     [[y, "Restock glass (mention test)"], [day, "Call TT$500 supplier (mention test)"]]);
+  const reopen = await runTool("set_agenda_item_done", { id: doneToday.id, day, taskNumber: doneToday.taskNumber, done: false }, { ...staffCtx, changeIntent: true });
+  assert.equal(reopen.isError, false, reopen.content);
+  assert.equal(JSON.parse(reopen.content).done, false);
   const openOnly = JSON.parse((await runTool("agenda", { date: day, status: "open" }, ownerCtx)).content);
   assert.ok(openOnly.items.every((i) => !i.done));
 
@@ -2480,7 +2483,7 @@ await test("Prices tab: Sorin merges the sheet, disambiguates screen options, an
     assert.deepEqual(JSON.parse(pro.content).matches.map((row) => row.model), ["iPhone 14 Pro"]);
 
     const catalogItems = [{ model: "iPhone 14", repairType: "OLED Screen" }];
-    const input = { billTo: { name: "Catalogue Invoice (test)" }, catalogItems };
+    const input = { billTo: { name: "Catalogue Invoice (test)" }, catalogItems, sendToCustomer: false, payment: {kind:"unmentioned"} };
     assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "Original Screen" }] }, owner)).content, /no single amount/);
     assert.match((await runTool("draft_invoice", { ...input, catalogItems: [{ model: "iPhone 14", repairType: "screen" }] }, owner)).content, /no single amount/);
     // Every user can prepare invoices through Sorin (the owner's choice).
@@ -2597,6 +2600,19 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   assert.match((await draftOf({ items: [{ description: "x", rate: 5 }] })).content, /customer's name/);
   assert.match((await draftOf({ billTo: { name: "Nobody" } })).content, /at least one line/);
   assert.match((await draftOf({ repairIds: ["NOPE999"] })).content, /no repair #NOPE999/);
+
+  const screen = { sendToCustomer: false, billTo: { name: "Screen deposit (test)" }, items: [{ description: "Pixel 9 Pro original screen", rate: 1800 }] };
+  const depositCtx = { ...ctx, requirePaymentInterpretation: true };
+  assert.match((await draftOf(screen, depositCtx)).content, /Resolve the payment/);
+  assert.match((await draftOf({ ...screen, payment: { kind: "amount", value: 1900 } })).content, /exceeds/);
+  assert.match((await draftOf({ ...screen, payment: { kind: "unclear" } }, depositCtx)).content, /already paid the deposit/);
+  const deposit = JSON.parse((await draftOf({ ...screen, payment: { kind: "percent", value: 50 } }, depositCtx)).content).changeDraft;
+  assert.match(deposit.lines.join(" "), /already paid TT\$900.00 · balance TT\$900.00/);
+  const savedDeposit = await save(deposit);
+  assert.equal(savedDeposit.payload.record.balanceDue, 900);
+  const stored = await (await import("../lib/invoices.js")).getInvoiceById(savedDeposit.payload.record.id);
+  assert.equal(stored.paymentMade, 900);
+  assert.equal(stored.total, 1800);
 
   // Natural ways of asking count as a request to change something; questions about invoices don't.
   const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
@@ -2755,6 +2771,23 @@ await test("invoice email: Sorin prepares it, the owner taps Send, and it goes o
   assert.match((await draftOf({ invoice: inv.number })).content, /Settings → Email/);
   await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
 
+  const combinedBefore = dryRunOutbox.length;
+  const combined = JSON.parse((await runTool("draft_invoice", {
+    billTo: { name: "Combined test", email: "combined@example.test" },
+    items: [{ description: "Original screen", rate: 1800 }],
+    payment: { kind: "percent", value: 50 }, sendToCustomer: true,
+  }, ctx)).content).changeDraft;
+  assert.equal(combined.button, "Create and send invoice");
+  await db.exec("DELETE FROM email_accounts");
+  const interrupted = await save(combined);
+  assert.match(interrupted.payload.error, /Invoice INV.*exists/);
+  await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
+  const delivered = await save(combined);
+  assert.equal(delivered.payload.ok, true, delivered.payload.error);
+  const replay = await save(combined);
+  assert.equal(replay.payload.record.emailed, true);
+  assert.deepEqual(replay.payload.record.to, ["combined@example.test"]);
+  assert.equal(dryRunOutbox.length, combinedBefore + 1);
   // The card: customer's address, the shop's mailbox and usual subject; nothing sent yet.
   const sentBefore = dryRunOutbox.length;
   const r = await draftOf({ invoice: inv.number.replace(/^INV-?0*/, "") });

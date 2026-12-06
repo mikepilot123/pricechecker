@@ -1211,7 +1211,7 @@
   const TOOL_AREAS = {
     set_repair_status: ["tickets"], set_repair_technician: ["tickets"], set_repair_due_date: ["tickets"],
     update_repair_details: ["tickets"], add_repair_note: ["tickets"],
-    create_reminder: ["reminders"], update_reminder: ["reminders"],
+    set_agenda_item_done: ["agenda", "reminders"], create_reminder: ["reminders"], update_reminder: ["reminders"],
     book_appointment: ["appointments"], update_appointment: ["appointments"],
     create_lead: ["leads"], update_lead: ["leads"], add_lead_note: ["leads"],
     set_parts_order_status: ["partsOrders"],
@@ -1229,6 +1229,7 @@
     leadNew: ["leads"], lead: ["leads"], parts: ["partsOrders"], price: ["prices"], stock: ["inventory"],
   };
   const AREA_RELOADS = {
+    agenda: () => window.dispatchEvent(new Event("rpc-enter-agenda")),
     tickets: () => window.RPC_REFRESH_TICKETS?.({ force: true }),
     reminders: () => window.RPC_REFRESH_REMINDERS?.(),
     appointments: () => window.RPC_APPOINTMENTS_RELOAD?.(),
@@ -2160,6 +2161,7 @@
         const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
         sorinChanged(payloadType(draft));
         if (record?.emailed) {
+          card.querySelector(".field-label").textContent = "Invoice emailed";
           const to = [].concat(record.to || []).join(", ");
           button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> emailed to ${esc(to)}.` }));
         } else if (record?.number) {
@@ -2463,6 +2465,15 @@
         else {
           const { body: past, next } = splitNext(m.content);
           const el = addMessage("assistant", `<div class="orin-body">${renderMarkdown(past)}</div>${footerHtml({ model: m.model, tier: m.meta?.tier, reason: m.meta?.reason, busyFallback: m.meta?.busyFallback, costUsd: m.costUsd })}`);
+          if (m.meta?.invoiceDeliveryReceipt) {
+            const receipt = m.meta.invoiceDeliveryReceipt;
+            const line = document.createElement("p");
+            line.className = "orin-note-saved";
+            line.textContent = `Invoice ${receipt.number} emailed to ${[].concat(receipt.to).join(", ")}.`;
+            el.appendChild(line);
+          } else if (m.meta?.invoiceDeliveryDraft) {
+            el.appendChild(moneyChangeCard(m.meta.invoiceDeliveryDraft));
+          }
           el.dataset.raw = past;
           el.dataset.next = JSON.stringify(next);
           el.dataset.tools = JSON.stringify(m.meta?.tools || []);
@@ -3154,7 +3165,7 @@
   async function enterOrin(raw) {
     shell();
     window.RPC_ORIN_CONTEXT = null;
-    const ctx = raw ? { view: raw.view, repairId: raw.repairId, customer: raw.customer || undefined, customerPhone: raw.customerPhone || undefined, customerChannel: raw.customerChannel || undefined } : null;
+    const ctx = raw ? { view: raw.view, agendaDay: raw.view === "agenda" ? $("agenda-day")?.value : undefined, repairId: raw.repairId, customer: raw.customer || undefined, customerPhone: raw.customerPhone || undefined, customerChannel: raw.customerChannel || undefined } : null;
     pageContext = ctx && (ctx.repairId || ctx.customer || (ctx.view && ctx.view !== "orin")) ? ctx : null;
     // Opened about a specific record ("Ask Sorin" on a repair or a customer's
     // conversation): a fresh conversation, not whatever was being discussed before.
