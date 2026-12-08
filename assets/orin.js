@@ -2614,7 +2614,7 @@
 
   // ---- OpenRouter models (Sorin settings → AI & budget) ----------------------------------
   // OpenRouter's public model list, loaded live in the browser so the choices are always
-  // current: free models that can use tools (Sorin needs tools) and Google's paid Gemini
+  // current: Gemini, DeepSeek, Qwen and GPT models that can use tools (Sorin needs tools)
   // models with their prices. Any other model can be typed as an id.
   let openRouterCatalog = null;
   const OR_PER_MILLION = (v) => Math.round(Number(v || 0) * 1e6 * 1000) / 1000;
@@ -2627,37 +2627,30 @@
         if (!res.ok) throw new Error("HTTP " + res.status);
         const list = (await res.json()).data || [];
         const tools = (m) => Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools");
-        // Free: well-known makers first (better at following Sorin's tools), then larger models.
-        const MAKERS = ["google/gemma", "meta-llama/", "qwen/", "deepseek/", "mistralai/", "openai/gpt-oss", "nvidia/"];
-        const rank = (id) => { const i = MAKERS.findIndex((p) => String(id).startsWith(p)); return i < 0 ? MAKERS.length : i; };
-        const free = list.filter((m) => String(m.id).endsWith(":free") && tools(m))
-          .sort((a, b) => rank(a.id) - rank(b.id) || (b.context_length || 0) - (a.context_length || 0)).slice(0, 15);
-        // Paid Gemini for live chat: "batch" versions are for slow bulk jobs, so they're left out.
-        const gemini = list.filter((m) => /^google\/gemini/.test(m.id) && !String(m.id).endsWith(":free") && !/batch/i.test(`${m.id} ${m.name}`)
+        // Four makers to choose from, cheapest first. "batch" versions are for slow bulk jobs, so they're left out.
+        const family = (re, max) => list.filter((m) => re.test(m.id) && !String(m.id).endsWith(":free") && !/batch|image|audio|search|deep-research|codex/i.test(`${m.id} ${m.name}`)
             && tools(m) && Number(m.pricing?.prompt) > 0)
-          .sort((a, b) => Number(a.pricing.prompt) - Number(b.pricing.prompt)).slice(0, 10);
-        // Suggested paid Gemini: the same model Sorin uses on Google's free tier, so the two compare like for like.
-        const sameAsFree = gemini.find((m) => /gemini-3\.5-flash-lite$/.test(m.id));
-        if (sameAsFree) gemini.unshift(...gemini.splice(gemini.indexOf(sameAsFree), 1));
-        // Paid DeepSeek: strong and cheap; cheapest first.
-        const deepseek = list.filter((m) => /^deepseek\//.test(m.id) && !String(m.id).endsWith(":free") && !/batch/i.test(`${m.id} ${m.name}`)
-            && tools(m) && Number(m.pricing?.prompt) > 0)
-          .sort((a, b) => Number(a.pricing.prompt) - Number(b.pricing.prompt)).slice(0, 8);
-        openRouterCatalog = { free, gemini, deepseek, byId: new Map(list.map((m) => [m.id, m])) };
+          .sort((a, b) => Number(a.pricing.prompt) - Number(b.pricing.prompt)).slice(0, max);
+        const gemini = family(/^google\/gemini/, 10);
+        const deepseek = family(/^deepseek\//, 8);
+        const qwen = family(/^qwen\//, 10);
+        const gpt = family(/^openai\/gpt-/, 10);
+        openRouterCatalog = { gemini, deepseek, qwen, gpt, byId: new Map(list.map((m) => [m.id, m])) };
       }
-      const { free, gemini, deepseek } = openRouterCatalog;
+      const { gemini, deepseek, qwen, gpt } = openRouterCatalog;
       const saved = s.openrouterModels || {};
       for (const sel of selects) {
         const tier = sel.dataset.orTier;
-        // Suggested picks: a free model for everyday questions, the cheapest paid Gemini for Think harder.
-        const pick = saved[tier] || (tier === "fast" ? free[0]?.id : gemini[0]?.id) || "";
+        // Suggested picks: a cheap model for everyday questions, the cheapest Gemini for Think harder.
+        const pick = saved[tier] || (tier === "fast" ? deepseek[0]?.id || gemini[0]?.id : gemini[0]?.id) || "";
         const opt = (m, label) => `<option value="${esc(m.id)}" ${m.id === pick ? "selected" : ""}>${esc(label)}</option>`;
         const paid = (m) => opt(m, `${m.name || m.id} — US$${OR_PER_MILLION(m.pricing.prompt)} in / US$${OR_PER_MILLION(m.pricing.completion)} out per million tokens`);
         sel.innerHTML = `<option value="">Choose a model…</option>`
-          + (free.length ? `<optgroup label="Free">${free.map((m) => opt(m, `${m.name || m.id} — Free`)).join("")}</optgroup>` : "")
-          + (gemini.length ? `<optgroup label="Google Gemini (paid)">${gemini.map(paid).join("")}</optgroup>` : "")
-          + (deepseek.length ? `<optgroup label="DeepSeek (paid)">${deepseek.map(paid).join("")}</optgroup>` : "")
-          + (pick && ![...free, ...gemini, ...deepseek].some((m) => m.id === pick) ?`<optgroup label="Typed model"><option value="${esc(pick)}" selected>${esc(pick)}</option></optgroup>` : "");
+          + (gemini.length ? `<optgroup label="Google Gemini">${gemini.map(paid).join("")}</optgroup>` : "")
+          + (deepseek.length ? `<optgroup label="DeepSeek">${deepseek.map(paid).join("")}</optgroup>` : "")
+          + (qwen.length ? `<optgroup label="Qwen">${qwen.map(paid).join("")}</optgroup>` : "")
+          + (gpt.length ? `<optgroup label="OpenAI GPT">${gpt.map(paid).join("")}</optgroup>` : "")
+          + (pick && ![...gemini, ...deepseek, ...qwen, ...gpt].some((m) => m.id === pick) ?`<optgroup label="Typed model"><option value="${esc(pick)}" selected>${esc(pick)}</option></optgroup>` : "");
         const box = $("orinSetOrId_" + tier);
         if (box && !box.value) box.value = pick;
         sel.onchange = () => { if (box) box.value = sel.value; };
