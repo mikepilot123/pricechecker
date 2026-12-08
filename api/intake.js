@@ -28,6 +28,7 @@ import { listCustomers } from "../lib/customers.js";
 import { listAppointments, addAppointment, updateAppointment, deleteAppointment, listNewClientBookings, markAppointmentsSeen } from "../lib/appointments.js";
 import { listExpenses, addExpense, updateExpense, repairSpendSummaries, deleteExpense, addExpenseCollection, undoExpenseCollection, expenseCashSyncStatus, syncExpensesToCash } from "../lib/expenses.js";
 import { agendaFor, agendaSuggestions, addAgendaItem, updateAgendaItem, reorderAgenda, removeAgendaItem, fillAgendaFromSuggestions, moveUnfinished } from "../lib/agenda.js";
+import { listSupplierContacts, addSupplierContact, updateSupplierContact, deleteSupplierContact } from "../lib/supplier-contacts.js";
 import { listReminders, addReminder, updateReminder, deleteReminder, listReminderNotes, addReminderNote, updateReminderNote, deleteReminderNote } from "../lib/reminders.js";
 // Card payments/payouts (lib/card-payments.js, lib/payouts.js) and their
 // settings (lib/settings.js) are retired — no more UI to log a swipe or
@@ -416,6 +417,11 @@ export default async function handler(req, res) {
       const result = await agendaWrites[action](body);
       return res.status(200).json({ ok: true, ...(result && typeof result === "object" && !Array.isArray(result) ? { item: result } : {}) });
     }
+    // The Supplier Contact List tab (lib/supplier-contacts.js).
+    if (action === "listSupplierContacts") return res.status(200).json({ ok: true, contacts: await listSupplierContacts({ query: body.query }) });
+    if (action === "addSupplierContact") return res.status(200).json({ ok: true, contact: await addSupplierContact(body) });
+    if (action === "updateSupplierContact") return res.status(200).json({ ok: true, contact: await updateSupplierContact(body) });
+    if (action === "deleteSupplierContact") return res.status(200).json({ ok: true, deletedId: await deleteSupplierContact(body) });
     if (action === "listReminders") {
       return res.status(200).json({ ok: true, reminders: await listReminders() });
     }
