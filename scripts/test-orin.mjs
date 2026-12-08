@@ -1126,10 +1126,6 @@ await test("OpenRouter: picked models answer through it, tools work, and its rep
   openrouter.setOpenRouterFetch(async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return sse(turns.shift() || []); });
   process.env.OPENROUTER_API_KEY = "test-key";
   try {
-    // No model picked yet: a clear message, not a crash.
-    await config.saveOrinSettings({ provider: "openrouter", openrouterModels: { fast: "", advanced: "" } });
-    await assert.rejects(agent.askOrin({ question: "Any reminders due?", ctx: ownerCtx }), /Pick an OpenRouter model/);
-
     // Saved through the settings API like the page does; bad ids are dropped.
     const saved = await call(orinApi, { action: "saveSettings", ownerPin: "9876", settings: {
       provider: "openrouter", openrouterModels: { fast: "meta-llama/test-model:free", advanced: "not a model id" },
@@ -1146,15 +1142,16 @@ await test("OpenRouter: picked models answer through it, tools work, and its rep
     const h = calls[0].init.headers;
     assert.equal(h.Authorization, "Bearer test-key");
     assert.ok(h["HTTP-Referer"] && h["X-Title"], "site headers, as OpenRouter asks");
-    assert.equal(calls[0].body.model, "meta-llama/test-model:free");
+    assert.equal(calls[0].body.model, "openrouter/auto", "smart routing, whatever models were saved");
     assert.equal(calls[0].body.messages[0].role, "system");
     assert.ok(calls[0].body.tools.some((t) => t.function.name === "open_reminders"));
     assert.deepEqual(calls[0].body.usage, { include: true });
     assert.equal(calls[1].body.messages.at(-1).role, "tool", "the tool result goes back");
     assert.equal(result.costUsd, 0, "a free model costs nothing");
 
-    // Advanced falls back to the Fast model when none is picked for it.
-    assert.deepEqual(config.modelChain(await config.getOrinSettings(), "advanced"), ["meta-llama/test-model:free"]);
+    // Both tiers use the Auto Router.
+    assert.deepEqual(config.modelChain(await config.getOrinSettings(), "advanced"), ["openrouter/auto"]);
+    assert.deepEqual(config.modelChain(await config.getOrinSettings(), "fast"), ["openrouter/auto"]);
     // The cost OpenRouter reports is what's counted; without it, the saved price is used.
     const s = await config.getOrinSettings();
     assert.equal(costOf(s, "google/gemini-test-flash", { input_tokens: 1000, output_tokens: 1000, cost_usd: 0.0123 }), 0.0123);
@@ -1166,14 +1163,8 @@ await test("OpenRouter: picked models answer through it, tools work, and its rep
     openrouter.setOpenRouterFetch(async () => new Response("{}", { status: 404 }));
     await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /model/i);
 
-    // Gemma refuses system instructions: they go in the first message instead.
     const seenBodies = [];
     const okTurn = () => sse([{ choices: [{ delta: { content: "Hello." }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0 } }]);
-    openrouter.setOpenRouterFetch(async (_u, init) => { seenBodies.push(JSON.parse(init.body)); return okTurn(); });
-    await config.saveOrinSettings({ provider: "openrouter", openrouterModels: { fast: "google/gemma-4-26b-a4b-it:free", advanced: "" } });
-    assert.equal((await agent.askOrin({ question: "hi", ctx: ownerCtx })).answer, "Hello.");
-    assert.ok(!seenBodies[0].messages.some((m) => m.role === "system"), "no system message for Gemma");
-    assert.match(seenBodies[0].messages[0].content, /\[Instructions for you, Sorin\][\s\S]*You are Sorin[\s\S]*\[Message\]/);
 
     // Another model refusing system instructions mid-stream: retried once without, and answered.
     seenBodies.length = 0;
@@ -1191,7 +1182,7 @@ await test("OpenRouter: picked models answer through it, tools work, and its rep
 
     // Any other error says what OpenRouter (or the model's provider) reported.
     openrouter.setOpenRouterFetch(async () => sse([{ error: { code: 400, message: "Provider returned error", metadata: { provider_name: "Chutes", raw: "tool calling is not supported for this model" } } }]));
-    await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /returned an error \(400\): Chutes: tool calling is not supported for this model\. Nothing was changed\. Try another model/);
+    await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /returned an error \(400\): Chutes: tool calling is not supported for this model\. Nothing was changed\. Try again in a moment/);
     openrouter.setOpenRouterFetch(async () => new Response(JSON.stringify({ error: { code: 404, message: "No endpoints found that support tool use" } }), { status: 404 }));
     await assert.rejects(agent.askOrin({ question: "hi", ctx: ownerCtx }), /No endpoints found that support tool use/);
     // A rate limit reported mid-stream is a "busy" message, not an error.

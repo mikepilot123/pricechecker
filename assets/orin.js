@@ -2612,79 +2612,10 @@
     .map((r) => ({ name: r.querySelector("[data-sup-name]").value.trim(), sender: r.querySelector("[data-sup-sender]").value.trim() }))
     .filter((x) => x.sender);
 
-  // ---- OpenRouter models (Sorin settings → AI & budget) ----------------------------------
-  // OpenRouter's public model list, loaded live in the browser so the choices are always
-  // current: free models that can use tools (Sorin needs tools) and Google's paid Gemini
-  // models with their prices. Any other model can be typed as an id.
-  let openRouterCatalog = null;
-  const OR_PER_MILLION = (v) => Math.round(Number(v || 0) * 1e6 * 1000) / 1000;
-  async function loadOpenRouterModels(s) {
-    const selects = ["fast", "advanced"].map((t) => $("orinSetOr_" + t)).filter(Boolean);
-    if (!selects.length) return;
-    try {
-      if (!openRouterCatalog) {
-        const res = await fetch("https://openrouter.ai/api/v1/models");
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const list = (await res.json()).data || [];
-        const tools = (m) => Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools");
-        // Free: well-known makers first (better at following Sorin's tools), then larger models.
-        const MAKERS = ["google/gemma", "meta-llama/", "qwen/", "deepseek/", "mistralai/", "openai/gpt-oss", "nvidia/"];
-        const rank = (id) => { const i = MAKERS.findIndex((p) => String(id).startsWith(p)); return i < 0 ? MAKERS.length : i; };
-        const free = list.filter((m) => String(m.id).endsWith(":free") && tools(m))
-          .sort((a, b) => rank(a.id) - rank(b.id) || (b.context_length || 0) - (a.context_length || 0)).slice(0, 15);
-        // Paid Gemini for live chat: "batch" versions are for slow bulk jobs, so they're left out.
-        const gemini = list.filter((m) => /^google\/gemini/.test(m.id) && !String(m.id).endsWith(":free") && !/batch/i.test(`${m.id} ${m.name}`)
-            && tools(m) && Number(m.pricing?.prompt) > 0)
-          .sort((a, b) => Number(a.pricing.prompt) - Number(b.pricing.prompt)).slice(0, 10);
-        // Suggested paid Gemini: the same model Sorin uses on Google's free tier, so the two compare like for like.
-        const sameAsFree = gemini.find((m) => /gemini-3\.5-flash-lite$/.test(m.id));
-        if (sameAsFree) gemini.unshift(...gemini.splice(gemini.indexOf(sameAsFree), 1));
-        // Paid DeepSeek: strong and cheap; cheapest first.
-        const deepseek = list.filter((m) => /^deepseek\//.test(m.id) && !String(m.id).endsWith(":free") && !/batch/i.test(`${m.id} ${m.name}`)
-            && tools(m) && Number(m.pricing?.prompt) > 0)
-          .sort((a, b) => Number(a.pricing.prompt) - Number(b.pricing.prompt)).slice(0, 8);
-        openRouterCatalog = { free, gemini, deepseek, byId: new Map(list.map((m) => [m.id, m])) };
-      }
-      const { free, gemini, deepseek } = openRouterCatalog;
-      const saved = s.openrouterModels || {};
-      for (const sel of selects) {
-        const tier = sel.dataset.orTier;
-        // Suggested picks: a free model for everyday questions, the cheapest paid Gemini for Think harder.
-        const pick = saved[tier] || (tier === "fast" ? free[0]?.id : gemini[0]?.id) || "";
-        const opt = (m, label) => `<option value="${esc(m.id)}" ${m.id === pick ? "selected" : ""}>${esc(label)}</option>`;
-        const paid = (m) => opt(m, `${m.name || m.id} — US$${OR_PER_MILLION(m.pricing.prompt)} in / US$${OR_PER_MILLION(m.pricing.completion)} out per million tokens`);
-        sel.innerHTML = `<option value="">Choose a model…</option>`
-          + (free.length ? `<optgroup label="Free">${free.map((m) => opt(m, `${m.name || m.id} — Free`)).join("")}</optgroup>` : "")
-          + (gemini.length ? `<optgroup label="Google Gemini (paid)">${gemini.map(paid).join("")}</optgroup>` : "")
-          + (deepseek.length ? `<optgroup label="DeepSeek (paid)">${deepseek.map(paid).join("")}</optgroup>` : "")
-          + (pick && ![...free, ...gemini, ...deepseek].some((m) => m.id === pick) ?`<optgroup label="Typed model"><option value="${esc(pick)}" selected>${esc(pick)}</option></optgroup>` : "");
-        const box = $("orinSetOrId_" + tier);
-        if (box && !box.value) box.value = pick;
-        sel.onchange = () => { if (box) box.value = sel.value; };
-      }
-    } catch (err) {
-      for (const sel of selects) sel.innerHTML = `<option value="">Couldn't load OpenRouter's list — type a model id below</option>`;
-    }
-  }
-  // What Save sends for OpenRouter: the model per tier, and its price from the list
-  // (used only to hold budget before a call; the real cost is counted after).
-  function openRouterChoice() {
-    if (!$("orinOrModels")) return {};
-    const models = {};
-    const pricing = {};
-    for (const tier of ["fast", "advanced"]) {
-      const id = ($("orinSetOrId_" + tier)?.value || "").trim();
-      models[tier] = id;
-      const m = openRouterCatalog?.byId.get(id);
-      if (m?.pricing) pricing[id] = { input: OR_PER_MILLION(m.pricing.prompt), output: OR_PER_MILLION(m.pricing.completion) };
-    }
-    return { openrouterModels: models, ...(Object.keys(pricing).length ? { openrouterPricing: pricing } : {}) };
-  }
-
   // The line under "AI service" for the chosen service.
   function providerNote(provider) {
     if (provider === "gemini") return "Free: no charge, but a limited number of questions per minute and per day. On Gemini's free tier Google may use what's sent to improve its products, so Sorin never sends phone numbers or emails.";
-    if (provider === "openrouter") return "One OpenRouter key reaches many models. Free ones cost nothing but are rate-limited; paid ones are counted against the monthly budget below at the cost OpenRouter reports. Sorin never sends phone numbers or emails.";
+    if (provider === "openrouter") return "One OpenRouter key with smart routing: it picks the best model for each question and the cost it reports is counted against the monthly budget below. Sorin never sends phone numbers or emails.";
     return "Paid per use, counted against the monthly budget below.";
   }
 
@@ -2763,12 +2694,9 @@
               </select></div>`).join("")}
               <p class="orin-fine">GPT-6 Luna is OpenAI's most affordable GPT-6 model. Sorin switches to Gemini when the next OpenAI call would exceed its cumulative US$5 limit (all OpenAI models together). This limit does not reset monthly.</p>
             </div>
-            <!-- OpenRouter: pick a model per tier from OpenRouter's live list, or type any model id. -->
+            <!-- OpenRouter: smart routing, no model to pick. -->
             <div class="orin-openai-models orin-or-models" id="orinOrModels" ${s.provider === "openrouter" ? "" : "hidden"}>
-              ${["fast", "advanced"].map((tier) => `<label class="field-label" for="orinSetOr_${tier}">OpenRouter model for ${tier === "fast" ? "Fast (everyday questions)" : "Advanced (Think harder)"}</label>
-              <div class="select-wrap"><select id="orinSetOr_${tier}" class="text-input select-input" data-or-tier="${tier}"><option value="">Loading OpenRouter's models…</option></select></div>
-              <input id="orinSetOrId_${tier}" class="text-input orin-or-id" data-or-tier="${tier}" autocomplete="off" spellcheck="false" placeholder="or type a model id, e.g. google/gemini-2.5-flash" value="${esc((s.openrouterModels || {})[tier] || "")}" aria-label="OpenRouter model id for ${tier}" />`).join("")}
-              <p class="orin-fine" id="orinOrNote">Free models (marked Free) cost nothing but are rate-limited and slower at busy times. Paid models are charged by OpenRouter and counted against the monthly budget below, at the cost OpenRouter reports for each answer.</p>
+              <p class="orin-fine" id="orinOrNote">Smart routing: OpenRouter automatically picks the best model for each question, so there's no model to choose. Usage is charged by OpenRouter and counted against the monthly budget below at the cost it reports.</p>
             </div>
             <label class="field-label" for="orinSetBudget">Monthly AI budget (US$)</label>
             <input id="orinSetBudget" class="text-input" type="number" min="0" max="20" step="0.01" value="${s.monthlyBudgetUsd}" />
@@ -2958,9 +2886,7 @@
       $("orinOpenAiModels").hidden = $("orinSetProvider").value !== "openai";
       $("orinOrModels").hidden = $("orinSetProvider").value !== "openrouter";
       $("orinProviderNote").textContent = providerNote($("orinSetProvider").value);
-      if ($("orinSetProvider").value === "openrouter") loadOpenRouterModels(s);
     });
-    if (s.provider === "openrouter") loadOpenRouterModels(s);
     // ---- Scheduled reports ----
     const reportError = (msg) => { const el = $("orinReportError"); el.textContent = msg || ""; el.hidden = !msg; };
     const drawReports = (out) => {
@@ -3091,7 +3017,7 @@
       if (!Number.isFinite(budget) || budget < 0 || budget > 20) { errEl.textContent = "Enter a budget between US$0 and US$20."; errEl.hidden = false; return; }
       if (budget > s.monthlyBudgetUsd && !confirm(`Raise the monthly AI budget from US$${s.monthlyBudgetUsd} to US$${budget}?`)) return;
       try {
-        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, ...openRouterChoice(), monthlyBudgetUsd: budget, quickReplies: readQuickReplies(), supplierMail: { enabled: $("orinSupEnabled").checked, suppliers: readSuppliers(), rate: Number($("orinSupRate").value) || 7, lookbackDays: Number($("orinSupDays").value) || 30 }, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
+        await post({ action: "saveSettings", settings: { enabled: $("orinSetEnabled").checked, provider: $("orinSetProvider").value, openaiModels: { fast: $("orinSetOpenAi_fast").value, advanced: $("orinSetOpenAi_advanced").value }, monthlyBudgetUsd: budget, quickReplies: readQuickReplies(), supplierMail: { enabled: $("orinSupEnabled").checked, suppliers: readSuppliers(), rate: Number($("orinSupRate").value) || 7, lookbackDays: Number($("orinSupDays").value) || 30 }, permissions: readPermissions(), voice: { engine: $("orinSetVoiceEngine").value, name: $("orinSetVoice").value || s.voice.name, realtime: $("orinSetLive").checked } } });
         modal.hidden = true;
         window.RPC_TOAST?.("Sorin settings saved.", { tone: "success" });
         refreshStatus();
