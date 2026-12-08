@@ -623,16 +623,12 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("orinReplyMenu") && !$("orinReplyMenu").contains(e.target)) closeReplyMenu(); });
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#orinReplyMenu")) closeReplyMenu(); });
 
-  // Owner only: how long the first word took (from pressing Send) and how long the whole answer took.
-  const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
-  function footerHtml({ model, tier, reason, costUsd, busyFallback, timing }) {
+  // Under an answer: just the model's name (hover for why it was chosen). Cost and
+  // timing aren't shown; the server still logs timing.
+  function footerHtml({ model, tier, reason, busyFallback }) {
     const name = modelName(model);
-    const cost = status?.role !== "owner" || !Number.isFinite(costUsd) ? ""
-      : costUsd === 0 ? " · free" : ` · US$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(3)}`;
-    const speed = status?.role === "owner" && timing && Number.isFinite(timing.firstWordMs)
-      ? ` · ${seconds(timing.firstWordMs)} to first word${Number.isFinite(timing.total) ? `, ${seconds(timing.total)} total` : ""}` : "";
     return `<div class="orin-msg-foot">
-      <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}${speed}${busyFallback ? ` · <span class="orin-model-busy">${esc(busyFallback)} busy</span>` : ""}</span>
+      <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${busyFallback ? ` · <span class="orin-model-busy">${esc(busyFallback)} busy</span>` : ""}</span>
       <button type="button" class="orin-copy" data-copy>Copy</button>
       ${synth ? `<button type="button" class="orin-copy" data-speak>Listen</button>` : ""}
       ${(status?.canSaveNote ?? status?.allowNotes) !== false ? `<button type="button" class="orin-copy" data-save-note>Save as note</button>` : ""}
@@ -1083,8 +1079,6 @@
       const thread = $("orinThread");
       if (thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140) thread.scrollTop = thread.scrollHeight;
     };
-    const askedAt = performance.now();
-    let firstWordMs;
     try {
       const res = await fetch(ORIN_URL, {
         method: "POST",
@@ -1113,12 +1107,12 @@
           const event = JSON.parse(line);
           if (event.type === "meta") {
             if (event.userMessageId) userEl.dataset.msgId = event.userMessageId; meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
-          else if (event.type === "text") { if (firstWordMs == null) firstWordMs = Math.round(performance.now() - askedAt); raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
+          else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { toolsRun.add(event.name); working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
           else if (event.type === "undo") undos.push(event.undo);
-          else if (event.type === "done") meta = { ...meta, ...event, timing: { ...event.timing, firstWordMs } };
+          else if (event.type === "done") meta = { ...meta, ...event };
           else if (event.type === "error") throw new Error(event.message);
         }
       }
