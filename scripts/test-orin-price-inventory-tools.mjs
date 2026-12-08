@@ -148,6 +148,56 @@ await test("tool schemas never carry a pattern an AI provider could read as the 
   assert.equal(await price("iPad 6th Gen", "LCD Replacement"), "900");
 });
 
+await test("repair options are written in capitalised words, never ALL CAPS; shouted model names are tidied", async () => {
+  const { repairLabel, modelLabel, brandFor, deviceNamed } = await import("../lib/orin/price-labels.js");
+  for (const [said, label] of [
+    ["BATTERY REPLACEMENT", "Battery Replacement"], ["battery replacement", "Battery Replacement"], ["Battery replacement", "Battery Replacement"],
+    ["LCD REPLACEMENT", "LCD Replacement"], ["oled screen", "OLED Screen"], ["Incell Screen", "Incell Screen"], ["SCREEN AND FRAME", "Screen and Frame"],
+    ["charging  port", "Charging Port"], ["face id repair", "Face ID Repair"], ["back-glass", "Back-Glass"], ["MagSafe ring", "MagSafe Ring"], ["wifi ic", "Wi-Fi IC"],
+  ]) assert.equal(repairLabel(said), label, said);
+  for (const [said, name] of [
+    ["IPAD 10", "iPad 10"], ["ipad 10", "iPad 10"], ["SAMSUNG GALAXY A15", "Samsung Galaxy A15"], ["IPHONE XR", "iPhone XR"],
+    ["iPhone 13 Pro Max", "iPhone 13 Pro Max"], ["iPad 7th Gen (10.2)", "iPad 7th Gen (10.2)"], ["Galaxy S24 FE", "Galaxy S24 FE"],
+  ]) assert.equal(modelLabel(said), name, said);
+  assert.equal(brandFor("iPad 10", "Apple"), "iPad", "an iPad sits with the iPads even when they say Apple");
+  assert.equal(brandFor("MacBook Air M2", "apple"), "Apple");
+  assert.equal(brandFor("Nokia G20", ""), "Other");
+  assert.ok(deviceNamed("iPad 10", "Create ipad10 battery replacement priced at 580"));
+  assert.ok(deviceNamed("iPad 10th Gen", "the 10th gen ipad battery"));
+  assert.ok(!deviceNamed("iPad 10.2", "create iPad 10 battery replacement priced at 580"));
+  assert.ok(!deviceNamed("iPad 10th Gen", "create iPad 10 battery replacement priced at 580"));
+  assert.ok(deviceNamed("anything", ""), "nothing to check against outside a chat");
+});
+
+await test("create_price saves exactly the device, repair and price asked for, and never a similar device", async () => {
+  const asked = (text) => ({ ...owner, requestText: text });
+  await ok("create_price", { model: "iPad 10.2", repairType: "Battery", price: "500", brand: "iPad" });
+
+  // A different, similar device from the lookup is refused; the named one is saved, tidied.
+  const lookup = await ok("price_lookup", { model: "iPad 10" });
+  assert.deepEqual(lookup.matches.map((m) => m.model), ["iPad 10.2"]);
+  assert.equal(lookup.exactModelListed, false);
+  assert.match(lookup.note, /None of these is "iPad 10" itself/);
+  const request = asked("Create iPad 10 battery replacement priced at 580");
+  await fails("create_price", { model: "iPad 10.2", repairType: "Battery Replacement", price: "580" }, request, /didn't name "iPad 10\.2"/);
+  await fails("update_price", { model: "iPad 10.2", repairType: "Battery", price: "580" }, request, /didn't name "iPad 10\.2"/);
+  assert.equal(await price("iPad 10.2", "Battery"), "500", "the similar device is left alone");
+  const added = await ok("create_price", { model: "IPAD 10", repairType: "BATTERY REPLACEMENT", price: "580", brand: "Apple" }, request);
+  assert.deepEqual([added.model, added.repairType, added.price, added.brand, added.newModel], ["iPad 10", "Battery Replacement", "580", "iPad", true]);
+  const row = (await listShopPrices()).find((m) => m.name === "iPad 10");
+  assert.equal(row.brand, "iPad");
+  assert.deepEqual(row.prices.map((p) => [p.type, p.value]), [["Battery Replacement", "580"]]);
+
+  // A "yes" to "Did you mean iPad 10.2?" counts as naming it (Sorin's last answer is part of the request).
+  await ok("update_price", { model: "iPad 10.2", repairType: "battery", price: "520" }, asked("yes\nchange the ipad 10 battery to 520\nDid you mean the iPad 10.2?"));
+  assert.equal(await price("iPad 10.2", "Battery"), "520");
+
+  // A new option on a listed model: lower case becomes capitalised, ALL CAPS too.
+  const option = await ok("create_price", { model: "iPad 10", repairType: "lcd replacement", price: "900" }, asked("add lcd replacement for the ipad 10 at 900"));
+  assert.equal(option.repairType, "LCD Replacement");
+  assert.equal(await price("iPad 10", "LCD Replacement"), "900");
+});
+
 await test("update_inventory adds, takes away or sets stock for one exact item", async () => {
   const out = await ok("update_inventory", { section: "screens", item: "iphone 13", quality: "soft", change: 3 }, staff);
   assert.deepEqual(out, { section: "SCREENS", item: "iPhone 13", quality: "Soft", previous: 2, quantity: 5, updated: true });
