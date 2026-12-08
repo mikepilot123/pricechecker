@@ -128,6 +128,26 @@ await test("create_price adds an option or a new model, and won't overwrite an e
   assert.equal(await price("iPhone 13", "Battery"), "450");
 });
 
+await test("tool schemas never carry a pattern an AI provider could read as the whole value", async () => {
+  // Some providers enforce a tool's schema while the model writes the call and treat a
+  // pattern as matching the whole value: a price pattern of \d let only one digit
+  // through ($900 saved as 2, then 4, then 9). Any pattern must span the whole value.
+  const { ORIN_TOOLS } = await import("../lib/orin/tools.js");
+  const loose = [];
+  const walk = (node, at) => {
+    if (!node || typeof node !== "object") return;
+    if (typeof node.pattern === "string" && !(node.pattern.startsWith("^") && node.pattern.endsWith("$"))) loose.push(`${at}: ${node.pattern}`);
+    for (const [key, child] of Object.entries(node)) walk(child, `${at}.${key}`);
+  };
+  for (const tool of ORIN_TOOLS) walk(tool.input_schema, tool.name);
+  assert.deepEqual(loose, []);
+  assert.equal(ORIN_TOOLS.find((t) => t.name === "create_price").input_schema.properties.price.pattern, undefined);
+  // The server still refuses a price with no amount in it, and keeps every digit of one that has.
+  await fails("create_price", { model: "iPad 6th Gen", repairType: "LCD Replacement", price: "TBC", brand: "Apple" }, owner, /Give the price as an amount/);
+  await ok("create_price", { model: "iPad 6th Gen", repairType: "LCD Replacement", price: "900", brand: "Apple" });
+  assert.equal(await price("iPad 6th Gen", "LCD Replacement"), "900");
+});
+
 await test("update_inventory adds, takes away or sets stock for one exact item", async () => {
   const out = await ok("update_inventory", { section: "screens", item: "iphone 13", quality: "soft", change: 3 }, staff);
   assert.deepEqual(out, { section: "SCREENS", item: "iPhone 13", quality: "Soft", previous: 2, quantity: 5, updated: true });
