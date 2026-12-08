@@ -2506,18 +2506,26 @@
         <h3 id="orinModelDialogTitle">Switch model</h3>
         <p class="orin-fine">Changes apply to Sorin for the whole shop.</p>
         <label>AI service<select name="provider" class="text-input" autofocus>
-          ${[["gemini", "Google Gemini (free tier)"], ["anthropic", "Anthropic Claude (paid)"], ["openai", "OpenAI GPT (paid)"]].map(([id, label]) => `<option value="${id}" ${settings.provider === id ? "selected" : ""}>${label}</option>`).join("")}
+          ${[["gemini", "Google Gemini (free tier)"], ["anthropic", "Anthropic Claude (paid)"], ["openai", "OpenAI GPT (paid)"], ["openrouter", "OpenRouter (DeepSeek, Gemini, Qwen, GPT)"]].map(([id, label]) => `<option value="${id}" ${settings.provider === id ? "selected" : ""}>${label}</option>`).join("")}
         </select></label>
         <div class="orin-model-tiers" data-model-tiers>
           <label>Fast model<select name="fast" class="text-input">${models("fast")}</select></label>
           <label>Advanced model<select name="advanced" class="text-input">${models("advanced")}</select></label>
         </div>
+        <div class="orin-model-tiers" data-or-tiers hidden>
+          <label>Fast model id<input name="orFast" class="text-input" autocomplete="off" spellcheck="false" placeholder="e.g. deepseek/deepseek-chat" value="${esc((settings.openrouterModels || {}).fast || "")}" /></label>
+          <label>Advanced model id<input name="orAdvanced" class="text-input" autocomplete="off" spellcheck="false" placeholder="e.g. google/gemini-2.5-flash" value="${esc((settings.openrouterModels || {}).advanced || "")}" /></label>
+          <p class="orin-fine">Model ids from OpenRouter. The full list with prices is in Sorin settings → AI &amp; budget.</p>
+        </div>
         <p class="orin-error" role="alert" hidden></p>
         <div class="form-actions"><button type="button" class="ghost-btn" data-model-cancel>Cancel</button><button type="submit" class="primary-btn">Save</button></div>
       </form>`;
       const form = dialog.querySelector("form");
-      const { provider, fast, advanced } = form.elements;
-      const showTiers = () => { form.querySelector("[data-model-tiers]").hidden = provider.value !== "openai"; };
+      const { provider, fast, advanced, orFast, orAdvanced } = form.elements;
+      const showTiers = () => {
+        form.querySelector("[data-model-tiers]").hidden = provider.value !== "openai";
+        form.querySelector("[data-or-tiers]").hidden = provider.value !== "openrouter";
+      };
       provider.onchange = showTiers;
       showTiers();
       const cancel = dialog.querySelector("[data-model-cancel]");
@@ -2532,7 +2540,7 @@
         const error = form.querySelector('[role="alert"]');
         error.hidden = true;
         try {
-          await post({ action: "saveSettings", settings: { provider: provider.value, ...(provider.value === "openai" ? { openaiModels: { fast: fast.value, advanced: advanced.value } } : {}) } });
+          await post({ action: "saveSettings", settings: { provider: provider.value, ...(provider.value === "openai" ? { openaiModels: { fast: fast.value, advanced: advanced.value } } : {}), ...(provider.value === "openrouter" ? { openrouterModels: { fast: orFast.value.trim(), advanced: orAdvanced.value.trim() } } : {}) } });
           dialog.close();
           window.dispatchEvent(new Event("rpc-orin-model-change"));
           if ($("orinBanner")) await refreshStatus();
