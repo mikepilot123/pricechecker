@@ -1701,7 +1701,7 @@
         </div>
       </div>`);
     // The check-in note isn't part of the log and can't be deleted from here —
-    // it belongs to the ticket form and prints on the invoice.
+    // it belongs to the ticket form. Like every repair note, it stays off invoices.
     if (ticket.notes) {
       items.push(`
         <div class="ticket-note-item is-checkin">
@@ -1725,9 +1725,9 @@
       </section>`);
     }
     // Notes are editable in place: type and press Enter to append one. The
-    // list below is the internal log; ticket.notes (written at check-in and
-    // printed on the customer's invoice) is shown as the oldest entry so
-    // nothing that used to be visible here disappears.
+    // list below is the internal log; ticket.notes (written at check-in) is
+    // shown as the oldest entry so nothing that used to be visible here
+    // disappears. None of these notes go on the customer's invoice.
     sections.push(`<section class="activity-log-section">
       <p class="field-label">Notes</p>
       <form id="ticketNoteForm" class="ticket-note-form" autocomplete="off">
@@ -2909,11 +2909,11 @@
     const cost = Number(String(dev.repairCost || "").replace(/[^0-9.]/g, "")) || 0;
     const issues = splitIssues(dev.issues);
     const suggestion = priceSuggestionFor(dev.device, issues, dev.priceChoices || {});
-    const detail = String(dev.notes || "").trim();
+    // The repair's notes are for the shop only: they never go on the customer's invoice.
     if (suggestion && Math.abs(suggestion.total - cost) < 0.005) {
-      return suggestion.lines.map((line, i) => ({
+      return suggestion.lines.map((line) => ({
         description: `${dev.device} ${invoiceLineName(line)}`,
-        detail: i === 0 ? detail : "",
+        detail: "",
         qty: 1,
         rate: line.value,
       }));
@@ -2923,7 +2923,7 @@
       ? `${dev.device} ${labels.join(" & ")}`
       : `${dev.device} Repair`;
     const extra = labels.length > 2 ? labels.join(", ") : "";
-    return [{ description, detail: [extra, detail].filter(Boolean).join("\n"), qty: 1, rate: cost }];
+    return [{ description, detail: extra, qty: 1, rate: cost }];
   }
 
   function repairInvoiceLineSyncNeeded(before, after) {
