@@ -68,6 +68,7 @@ globalThis.fetch = async (url, init = {}) => {
 const { runTool, toolsFor } = await import("../lib/orin/tools.js");
 const { undoChange } = await import("../lib/orin/undo.js");
 const { CHANGE_REQUEST } = await import("../lib/orin/change-tools.js");
+const { invoiceCatalogLines } = await import("../lib/orin/catalog-pricing.js");
 const { listShopPrices } = await import("../lib/prices.js");
 const { listInventory } = await import("../lib/inventory.js");
 
@@ -257,6 +258,39 @@ await test("Undo puts prices and stock back, and refuses when the stock count ha
   await ok("update_inventory", { item: "iPhone 12", change: 1 }, staff); // someone else changes it meanwhile
   await assert.rejects(undoChange(moved, staff), /count changed since/);
   assert.equal(await stock("iPhone 12"), before + 2, "left as it is");
+});
+
+await test("an Apple Watch crown replacement is the entire housing, everywhere Sorin prices it", async () => {
+  const { lookupShopPrice, shopRepairTerms, shopRepairType, isAppleWatch } = await import("../lib/orin/catalog-pricing.js");
+  assert.ok(isAppleWatch("Apple Watch Series 8") && isAppleWatch("iWatch SE") && !isAppleWatch("Galaxy Watch 6") && !isAppleWatch("iPhone 13"));
+  assert.deepEqual(shopRepairTerms("Apple Watch Series 8", "crown replacement"), { words: ["housing", "replacement"], crownIsHousing: true });
+  assert.equal(shopRepairTerms("Galaxy Watch 6", "crown").crownIsHousing, false);
+  assert.equal(shopRepairType("Apple Watch Series 8", "Crown Replacement"), "Housing Replacement");
+  assert.equal(shopRepairType("Apple Watch Series 8", "CROWN"), "HOUSING");
+  assert.equal(shopRepairType("iPhone 13", "Crown Replacement"), "Crown Replacement", "only Apple Watches");
+
+  // The shop lists the watch's housing price (added here the way the Prices tab would have it).
+  await ok("create_price", { model: "Apple Watch Series 8", repairType: "Housing Replacement", price: "650" }, { ...owner, requestText: "add Apple Watch Series 8 housing replacement 650" });
+  await ok("create_price", { model: "Apple Watch Series 8", repairType: "Battery", price: "200" }, { ...owner, requestText: "add Apple Watch Series 8 battery 200" });
+
+  // Price lookup: asking for the crown returns the housing price, with a note saying why.
+  const found = await lookupShopPrice({ model: "Apple Watch Series 8", repair: "crown replacement" });
+  assert.deepEqual(found.matches.map((m) => [m.model, m.prices.map((p) => `${p.type}=${p.value}`)]), [["Apple Watch Series 8", ["Housing Replacement=650"]]]);
+  assert.match(found.shopTerm, /entire housing/);
+  assert.equal((await lookupShopPrice({ model: "Apple Watch Series 8", repair: "battery" })).shopTerm, undefined, "no note for other repairs");
+
+  // Changing and adding a price for the "crown" lands on the housing option.
+  const out = await ok("update_price", { model: "Apple Watch Series 8", repairType: "Crown Replacement", price: "700" }, { ...owner, requestText: "Set the Apple Watch Series 8 crown replacement price to 700" });
+  assert.deepEqual([out.repairType, out.previous, out.price], ["Housing Replacement", "650", "700"]);
+  assert.equal(await price("Apple Watch Series 8", "Housing Replacement"), "700");
+  const added = await ok("create_price", { model: "Apple Watch Series 8", repairType: "crown polish", price: "50" }, { ...owner, requestText: "add Apple Watch Series 8 crown polish 50" });
+  assert.equal(added.repairType, "Housing Polish");
+  // An invoice line for the crown is the housing line.
+  const lines = await invoiceCatalogLines([{ model: "Apple Watch Series 8", repairType: "Crown Replacement", qty: 1 }]);
+  assert.deepEqual(lines, [{ description: "Apple Watch Series 8 – Housing Replacement", qty: 1, rate: 700 }]);
+  // …and the standing rule is in Sorin's instructions.
+  const { ORIN_SYSTEM_PROMPT } = await import("../lib/orin/agent.js");
+  assert.match(ORIN_SYSTEM_PROMPT, /Apple Watch, a "crown replacement"[^]*entire housing/);
 });
 
 console.log(`\n${passed} Sorin price & inventory tests passed`);
