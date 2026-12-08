@@ -33,7 +33,7 @@
   const TOOL_LABELS = {
     search_repairs: "Searching repairs", get_repair: "Reading the repair", work_in_progress: "Checking work in progress",
     customer_history: "Looking up the customer", price_lookup: "Checking prices", inventory_lookup: "Checking stock",
-    upcoming_appointments: "Checking appointments", open_reminders: "Checking reminders", agenda: "Checking the agenda", leads_overview: "Reviewing leads",
+    upcoming_appointments: "Checking appointments", supplier_contacts: "Checking the supplier list", add_supplier_contact: "Adding the supplier", update_supplier_contact: "Updating the supplier", remove_supplier_contact: "Removing the supplier", open_reminders: "Checking reminders", agenda: "Checking the agenda", leads_overview: "Reviewing leads",
     business_summary: "Calculating the period's figures", outstanding_balances: "Totalling balances owed",
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
     technician_workload: "Reviewing technician workload", parts_orders_summary: "Reviewing parts orders", price_search_demand: "Reviewing price-search demand",
@@ -643,7 +643,7 @@
     if (!pageContext) return "";
     if (pageContext.repairId) return `About repair #${pageContext.repairId}`;
     if (pageContext.customer) return `About ${pageContext.customer}${pageContext.customerChannel ? "'s " + pageContext.customerChannel + " conversation" : ""}`;
-    const names = { intake: "Repairs", agenda: "Agenda", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
+    const names = { intake: "Repairs", agenda: "Agenda", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", supplierContacts: "Supplier Contact List", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments" };
     return names[pageContext.view] ? `From ${names[pageContext.view]}` : "";
   }
   function renderContext() {
@@ -1234,6 +1234,7 @@
     set_agenda_item_done: ["agenda", "reminders"], create_reminder: ["reminders"], update_reminder: ["reminders"],
     book_appointment: ["appointments"], update_appointment: ["appointments"],
     create_lead: ["leads"], update_lead: ["leads"], add_lead_note: ["leads"],
+    add_supplier_contact: ["supplierContacts"], update_supplier_contact: ["supplierContacts"], remove_supplier_contact: ["supplierContacts"],
     set_parts_order_status: ["partsOrders"],
     update_price: ["prices"], create_price: ["prices"],
     update_inventory: ["inventory"], create_inventory_item: ["inventory"],
@@ -1247,7 +1248,7 @@
     createInvoice: ["invoices", "tickets"], emailInvoice: ["invoices"],
     repairPayment: ["tickets", "invoices", "accounting"], checkIn: ["tickets"], expenseNew: ["expenses"],
     repair: ["tickets"], reminderNew: ["reminders"], reminder: ["reminders"], appointmentNew: ["appointments"], appointment: ["appointments"],
-    leadNew: ["leads"], lead: ["leads"], parts: ["partsOrders"], price: ["prices"], stock: ["inventory"],
+    leadNew: ["leads"], lead: ["leads"], supplierContactNew: ["supplierContacts"], supplierContact: ["supplierContacts"], supplierContactRemoved: ["supplierContacts"], parts: ["partsOrders"], price: ["prices"], stock: ["inventory"],
   };
   const AREA_RELOADS = {
     agenda: () => window.dispatchEvent(new Event("rpc-enter-agenda")),
@@ -1255,6 +1256,7 @@
     reminders: () => window.RPC_REFRESH_REMINDERS?.(),
     appointments: () => window.RPC_APPOINTMENTS_RELOAD?.(),
     leads: () => window.RPC_LEADS_RELOAD?.(),
+    supplierContacts: () => window.RPC_SUPPLIER_CONTACTS_RELOAD?.(),
     partsOrders: () => window.RPC_PARTS_ORDERS_RELOAD?.(),
     prices: () => window.RPC_RELOAD_PRICES?.(),
     inventory: () => window.RPC_LOAD_INVENTORY?.({ force: true }),
@@ -3475,7 +3477,7 @@
   else installShortcut();
 
   // What the command bar (assets/orin-bar.js) and the keyboard shortcuts use.
-  const VIEW_NAMES = { intake: "Repairs", agenda: "Agenda", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments", prices: "Prices", diagnostics: "Diagnostics" };
+  const VIEW_NAMES = { intake: "Repairs", agenda: "Agenda", reminders: "Reminders", intel: "Customer Intelligence", account: "Accounting", inventory: "Inventory", leads: "Leads", supplierContacts: "Supplier Contact List", partsOrders: "Parts orders", targets: "Targets", dashboard: "Dashboard", pendingExpenses: "Pending expenses", invoices: "Invoices", appointments: "Appointments", prices: "Prices", diagnostics: "Diagnostics" };
   function openChat({ fresh = false, conversationId: openId = "", focus = true, pickStatus = false, pickQuick = false } = {}) {
     if (window.RPC_CURRENT_VIEW === "orin") {
       if (!$("orinInput")) window.RPC_SHOW_VIEW?.("orin");

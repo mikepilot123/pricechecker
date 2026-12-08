@@ -17,7 +17,7 @@
    The prices/intake API and Google Sheet are never touched here — those go
    straight to the network and have their own localStorage fallbacks. */
 
-const VERSION = "sorin-speed-1";
+const VERSION = "sorin-speed-2";
 const CACHE = `rpc-shell-${VERSION}`;
 
 // How long any single network request may take before we stop waiting and
@@ -43,6 +43,7 @@ const SHELL = [
   "./assets/agenda.js",
   "./assets/appointments.js",
   "./assets/leads.js",
+  "./assets/supplier-contacts.js",
   "./assets/inventory.js",
   "./assets/intake.js",
   "./assets/invoice.js",

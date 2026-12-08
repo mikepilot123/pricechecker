@@ -169,6 +169,7 @@
         <button type="button" class="appt-subnav-btn active" data-parts-panel="orders" aria-selected="true">Orders</button>
         <button type="button" class="appt-subnav-btn" data-parts-panel="restock" aria-selected="false">Smart restock</button>
       </div>
+      <button class="nav-btn" data-target="supplierContacts" role="tab" aria-selected="false"><svg class="icon"><use href="#i-phone"></use></svg>Supplier Contact List</button>
       <button class="nav-btn" data-target="invoices" role="tab" aria-selected="false"><svg class="icon"><use href="#i-invoice"></use></svg>Invoices</button>
       <button class="nav-btn" data-target="dashboard" role="tab" aria-selected="false"><svg class="icon"><use href="#i-dashboard"></use></svg>Dashboard</button>
       <button class="nav-btn" data-target="leads" role="tab" aria-selected="false"><svg class="icon"><use href="#i-user"></use></svg>Leads</button>
@@ -346,6 +347,37 @@
       </div>
 
       <div id="leadList" class="ops-list leads-list" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <!-- ============ SUPPLIER CONTACT LIST VIEW ============ -->
+  <main class="container view" id="view-supplierContacts" hidden>
+    <p class="info-banner">The shop's suppliers and how to reach them. Ask Sorin to add, update or remove one, or use the buttons here.</p>
+    <p class="status-line">
+      <span id="scStatusDot" class="status-dot stale"></span>
+      <span id="scUpdated">Loading suppliers…</span>
+    </p>
+
+    <section class="leads-workspace" aria-labelledby="scTitle">
+      <div class="leads-topbar sc-topbar">
+        <div class="leads-searchbar">
+          <svg class="icon"><use href="#i-search"></use></svg>
+          <input id="scSearch" type="search" inputmode="search" autocomplete="off" placeholder="Search suppliers by name, contact, phone, what they supply…" aria-label="Search suppliers" />
+          <button id="scClear" type="button" class="inventory-clear-search" aria-label="Clear supplier search" hidden><svg class="icon"><use href="#i-xmark"></use></svg></button>
+        </div>
+        <button type="button" id="scNew" class="primary-btn"><svg class="icon"><use href="#i-plus"></use></svg>Add supplier</button>
+        <button type="button" id="scRefresh" class="ghost-btn icon-btn" aria-label="Refresh suppliers"><svg class="icon"><use href="#i-refresh"></use></svg></button>
+      </div>
+
+      <div class="leads-heading-row">
+        <div>
+          <p class="dashboard-eyebrow">Suppliers</p>
+          <h2 id="scTitle">Supplier Contact List</h2>
+        </div>
+        <p id="scCount" class="result-count"></p>
+      </div>
+
+      <div id="scList" class="sc-list" aria-live="polite"></div>
     </section>
   </main>
 
@@ -785,6 +817,38 @@
         <div class="form-actions">
           <button type="button" id="expenseCancelBtn" class="ghost-btn">Cancel</button>
           <button type="button" id="expenseSubmit" class="primary-btn">Save expense</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Supplier Contact List: add / edit -->
+  <div id="scFormModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="scFormTitle">
+      <div class="modal-header">
+        <h3 id="scFormTitle">Add supplier</h3>
+        <button type="button" id="scCloseForm" class="modal-close" aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
+      </div>
+      <div class="modal-body">
+        <form id="scForm" autocomplete="off">
+          <div class="form-grid">
+            <div class="form-field form-field-full"><label class="field-label" for="scCompany">Company</label><input id="scCompany" class="text-input" maxlength="120" required /></div>
+            <div class="form-field"><label class="field-label" for="scContactName">Contact person</label><input id="scContactName" class="text-input" maxlength="120" /></div>
+            <div class="form-field"><label class="field-label" for="scPhone">Phone</label><input id="scPhone" class="text-input" type="tel" maxlength="40" /></div>
+            <div class="form-field"><label class="field-label" for="scWhatsapp">WhatsApp</label><input id="scWhatsapp" class="text-input" type="tel" maxlength="40" /></div>
+            <div class="form-field"><label class="field-label" for="scEmail">Email</label><input id="scEmail" class="text-input" type="email" maxlength="200" /></div>
+            <div class="form-field form-field-full"><label class="field-label" for="scWebsite">Website</label><input id="scWebsite" class="text-input" maxlength="200" /></div>
+            <div class="form-field form-field-full"><label class="field-label" for="scAddress">Address</label><input id="scAddress" class="text-input" maxlength="300" /></div>
+            <div class="form-field form-field-full"><label class="field-label" for="scSupplies">What they supply</label><input id="scSupplies" class="text-input" maxlength="300" placeholder="e.g. iPhone screens, batteries" /></div>
+            <div class="form-field form-field-full"><label class="field-label" for="scNotes">Notes</label><textarea id="scNotes" class="text-input" rows="3" maxlength="1000"></textarea></div>
+          </div>
+          <p id="scFormError" class="field-error" hidden></p>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <div class="form-actions">
+          <button type="button" id="scCancel" class="ghost-btn">Cancel</button>
+          <button type="button" id="scSave" class="primary-btn">Save supplier</button>
         </div>
       </div>
     </div>
@@ -3060,7 +3124,7 @@
   <script defer src="assets/inventory.js?v=less-compute-1"></script>
   <script defer src="assets/repair-type-inference.js?v=repair-type-inference-1"></script>
   <script defer src="assets/repair-invoice-sync.js?v=payment-sync-2"></script>
-  <script defer src="assets/intake.js?v=no-notes-on-invoice-1"></script>
+  <script defer src="assets/intake.js?v=supplier-contacts-1"></script>
   <script defer src="assets/invoice.js?v=invoice-header-controls-1"></script>
   <script defer src="assets/email.js?v=email-classic-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
@@ -3068,6 +3132,7 @@
   <script defer src="assets/agenda.js?v=agenda-notion-6"></script>
   <script defer src="assets/appointments.js?v=sorin-live-refresh-1"></script>
   <script defer src="assets/leads.js?v=lead-reminder-1"></script>
+  <script defer src="assets/supplier-contacts.js?v=supplier-contacts-1"></script>
   <script defer src="assets/parts-checker.js?v=parts-checker-12"></script>
   <script defer src="assets/diagnostics.js?v=no-fix-collect-1"></script>
   <script defer src="assets/prices-admin.js?v=all-columns-1"></script>
@@ -3075,7 +3140,7 @@
   <script defer src="assets/forecast.js?v=forecast-export-1"></script>
   <script defer src="assets/cash-count.js?v=cash-count-2"></script>
   <script defer src="assets/sorin-intelligence.js?v=sorin-name-1"></script>
-  <script defer src="assets/orin.js?v=speed-1"></script>
+  <script defer src="assets/orin.js?v=speed-2"></script>
   <script defer src="assets/predictive.js?v=business-intelligence-1"></script>
   <script defer src="assets/orin-bar.js?v=speed-1"></script>
   <script defer src="assets/intel.js?v=ci-followup-list-1"></script>

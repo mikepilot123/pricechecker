@@ -10560,3 +10560,30 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
 .invoice-editor-panel .modal-footer:has(.inv-delete-confirm) { display: block; }
 
 .inv-list > .inv-delete-confirm { grid-column: 1 / -1; }
+
+/* ---------- Supplier Contact List ---------- */
+.sc-topbar { grid-template-columns: minmax(240px, 1fr) auto auto; }
+.sc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin-top: 4px; }
+.sc-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 16px 18px;
+  background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--accent);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.sc-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 4px; }
+.sc-company { margin: 0; font-size: 1.05rem; line-height: 1.25; overflow-wrap: anywhere; }
+.sc-person { margin: 2px 0 0; color: var(--text-dim); font-size: 0.9rem; }
+.sc-actions { display: flex; gap: 6px; flex: none; }
+.sc-actions .ghost-btn { min-height: 34px; padding: 4px 10px; font-size: 0.85rem; }
+.sc-remove { color: var(--danger); }
+.sc-line { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; font-size: 0.92rem; }
+.sc-label { color: var(--text-dim); }
+.sc-value { overflow-wrap: anywhere; }
+.sc-value a { color: var(--accent); text-decoration: none; }
+.sc-value a:hover { text-decoration: underline; }
+.sc-notes { margin: 6px 0 0; padding-top: 8px; border-top: 1px solid var(--border); color: var(--text-dim); font-size: 0.88rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sc-empty { grid-column: 1 / -1; padding: 28px 12px; text-align: center; color: var(--text-dim); }
+@media (max-width: 760px) {
+  .sc-topbar { grid-template-columns: 1fr auto; }
+  .sc-topbar .leads-searchbar { grid-column: 1 / -1; }
+  .sc-list { grid-template-columns: 1fr; }
+}

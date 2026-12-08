@@ -251,6 +251,7 @@
     dashboard: $("view-dashboard"),
     targets: $("view-targets"),
     leads: $("view-leads"),
+    supplierContacts: $("view-supplierContacts"),
     appointments: $("view-appointments"),
     prices: $("view-prices"),
     partsOrders: $("view-partsOrders"),
@@ -309,6 +310,7 @@
     if (target === "dashboard") window.dispatchEvent(new Event("rpc-enter-dashboard"));
     if (target === "targets") window.dispatchEvent(new Event("rpc-enter-targets"));
     if (target === "leads") window.dispatchEvent(new Event("rpc-enter-leads"));
+    if (target === "supplierContacts") window.dispatchEvent(new Event("rpc-enter-supplier-contacts"));
     if (target === "appointments") window.dispatchEvent(new Event("rpc-enter-appointments"));
     if (target === "partsOrders") window.dispatchEvent(new Event("rpc-enter-parts-orders"));
     if (target === "parts-checker") window.dispatchEvent(new Event("rpc-enter-parts-checker"));
