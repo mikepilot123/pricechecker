@@ -103,6 +103,17 @@
     return data;
   }
 
+  // Wakes the server and its database when the person clicks into a Sorin box, so the
+  // question they're about to send doesn't wait for a cold start. Costs nothing (no AI
+  // call); at most once a minute.
+  let lastWarm = 0;
+  function warm() {
+    const now = Date.now();
+    if (now - lastWarm < 60000 || busy || !credential()) return;
+    lastWarm = now;
+    post({ action: "warm" }).catch(() => { lastWarm = 0; });
+  }
+
   // ---- Rendering answers (escaped first, then a small safe markdown subset) ----
   function inline(text) {
     return text
@@ -261,6 +272,7 @@
       if (active !== mentionInput() && !$("orinMentionMenu")?.contains(active)) closeMentionMenu();
     }, 150);
     $("orinInput").addEventListener("blur", closeOnBlur);
+    $("orinInput").addEventListener("focus", warm);
     $("orinStatusQuery").addEventListener("blur", closeOnBlur);
     $("orinStatusQuery").addEventListener("input", filterPicker);
     $("orinStatusQuery").addEventListener("keydown", (e) => {
@@ -611,12 +623,16 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("orinReplyMenu") && !$("orinReplyMenu").contains(e.target)) closeReplyMenu(); });
   document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#orinReplyMenu")) closeReplyMenu(); });
 
-  function footerHtml({ model, tier, reason, costUsd, busyFallback }) {
+  // Owner only: how long the first word took (from pressing Send) and how long the whole answer took.
+  const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
+  function footerHtml({ model, tier, reason, costUsd, busyFallback, timing }) {
     const name = modelName(model);
     const cost = status?.role !== "owner" || !Number.isFinite(costUsd) ? ""
       : costUsd === 0 ? " · free" : ` · US$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(3)}`;
+    const speed = status?.role === "owner" && timing && Number.isFinite(timing.firstWordMs)
+      ? ` · ${seconds(timing.firstWordMs)} to first word${Number.isFinite(timing.total) ? `, ${seconds(timing.total)} total` : ""}` : "";
     return `<div class="orin-msg-foot">
-      <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}${busyFallback ? ` · <span class="orin-model-busy">${esc(busyFallback)} busy</span>` : ""}</span>
+      <span class="orin-model orin-model-${esc(tier || "")}" title="${esc(reason || "")}">${esc(name)}${tier ? ` · ${tier === "advanced" ? "Advanced" : "Fast"}` : ""}${cost}${speed}${busyFallback ? ` · <span class="orin-model-busy">${esc(busyFallback)} busy</span>` : ""}</span>
       <button type="button" class="orin-copy" data-copy>Copy</button>
       ${synth ? `<button type="button" class="orin-copy" data-speak>Listen</button>` : ""}
       ${(status?.canSaveNote ?? status?.allowNotes) !== false ? `<button type="button" class="orin-copy" data-save-note>Save as note</button>` : ""}
@@ -1067,6 +1083,8 @@
       const thread = $("orinThread");
       if (thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140) thread.scrollTop = thread.scrollHeight;
     };
+    const askedAt = performance.now();
+    let firstWordMs;
     try {
       const res = await fetch(ORIN_URL, {
         method: "POST",
@@ -1095,12 +1113,12 @@
           const event = JSON.parse(line);
           if (event.type === "meta") {
             if (event.userMessageId) userEl.dataset.msgId = event.userMessageId; meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
-          else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
+          else if (event.type === "text") { if (firstWordMs == null) firstWordMs = Math.round(performance.now() - askedAt); raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { toolsRun.add(event.name); working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
           else if (event.type === "undo") undos.push(event.undo);
-          else if (event.type === "done") meta = { ...meta, ...event };
+          else if (event.type === "done") meta = { ...meta, ...event, timing: { ...event.timing, firstWordMs } };
           else if (event.type === "error") throw new Error(event.message);
         }
       }
@@ -3553,6 +3571,7 @@
       return !!credential() && !!navBtn && !navBtn.hidden;
     },
     post,
+    warm,
     fetchStream: (body, signal) => fetch(ORIN_URL, {
       method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, ...body }), signal,

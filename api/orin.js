@@ -115,20 +115,28 @@ export default async function handler(req, res) {
   if (!deviceId) return res.status(403).json({ ok: false, error: "Sign in on this device to use Sorin." });
 
   try {
+    const startedAt = Date.now();
     await ensureSchema();
     const action = String(body.action || "status");
-    const settings = await getOrinSettings();
-    const managed = !!(await ownerPinSource());
-    const hidden = await effectiveHidden(deviceId, { managed, userAgent: req.headers["user-agent"] });
-
-    // Owner session: the owner PIN on this request. A master device alone grants nothing.
-    let role = "employee";
-    if (body.ownerPin) {
-      const ownerDenied = await checkOwnerPin(req, body.ownerPin, verifyOwnerPin);
-      if (ownerDenied) return res.status(ownerDenied.status).json({ ok: false, error: ownerDenied.error, ownerPinRejected: true });
-      role = "owner";
+    // Sent when the person clicks into the Sorin box: it wakes this function and the
+    // database connection so the question that follows doesn't pay for a cold start.
+    // No AI call, so no cost.
+    if (action === "warm") {
+      await getOrinSettings();
+      return res.status(200).json({ ok: true });
     }
-    const ciSettings = await getCiSettings();
+    // These reads don't depend on each other, so they go out together (each one is a
+    // round trip to the database) instead of one after another.
+    const [settings, managed, ciSettings, ownerDenied] = await Promise.all([
+      getOrinSettings(),
+      ownerPinSource().then(Boolean),
+      getCiSettings(),
+      // Owner session: the owner PIN on this request. A master device alone grants nothing.
+      body.ownerPin ? checkOwnerPin(req, body.ownerPin, verifyOwnerPin) : null,
+    ]);
+    if (ownerDenied) return res.status(ownerDenied.status).json({ ok: false, error: ownerDenied.error, ownerPinRejected: true });
+    const role = body.ownerPin ? "owner" : "employee";
+    const hidden = await effectiveHidden(deviceId, { managed, userAgent: req.headers["user-agent"] });
     const ctx = { role, hidden, deviceId, baseUrl: (process.env.PUBLIC_APP_URL || `${req.headers["x-forwarded-proto"] || "https"}://${req.headers.host}`).replace(/\/$/, ""), canSeeMoney: !hidden.includes("invoiceFigures"), allowNotes: settings.allowNotes, allowExpenses: settings.allowExpenses, perms: settings.permissions, ciAllowed: ciAllowed({ role, deviceId }, ciSettings) };
     const ownerOnly = () => (role === "owner" ? null : res.status(403).json({ ok: false, error: "Owner PIN required." }));
 
@@ -366,7 +374,7 @@ export default async function handler(req, res) {
     }
     if (action === "ask") {
       if (body.thinkHarder === true && ownerOnly()) return;
-      return streamAnswer(req, res, body, ctx);
+      return streamAnswer(req, res, body, ctx, { settings, startedAt });
     }
     // The Undo button on something Sorin just changed: the signed token says what to put back.
     if (action === "undoChange") {
@@ -473,7 +481,7 @@ export default async function handler(req, res) {
 }
 
 // Server-sent events: meta → text deltas / tool notices → done (or error).
-async function streamAnswer(req, res, body, ctx) {
+async function streamAnswer(req, res, body, ctx, { settings, startedAt } = {}) {
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("X-Accel-Buffering", "no");
@@ -497,7 +505,7 @@ async function streamAnswer(req, res, body, ctx) {
   try {
     await askOrin({
       question: body.question, conversationId: body.conversationId || "", thinkHarder: body.thinkHarder === true,
-      ctx, page, emit: send, signal: controller.signal,
+      ctx, page, emit: send, signal: controller.signal, settings, startedAt,
       editFrom: /^\d+$/.test(String(body.editFrom || "")) ? String(body.editFrom) : "",
     });
   } catch (err) {
