@@ -16,7 +16,7 @@ import { isReadOnlyDeployment } from "../lib/deployment.js";
 import { ownerPinSource, verifyOwnerPin, saveOwnerPin } from "../lib/owner-pin.js";
 import { effectiveHidden } from "../lib/devices.js";
 import { getOrinSettings, saveOrinSettings, orinDisabledByEnvironment, modelChain, may, OPENAI_MODEL_CHOICES } from "../lib/orin/config.js";
-import { budgetStatus, usageBreakdown, openAiBudgetStatus, BudgetError } from "../lib/orin/budget.js";
+import { budgetStatus, usageBreakdown, openAiBudgetStatus, openRouterBudgetStatus, BudgetError } from "../lib/orin/budget.js";
 import { askOrin, hasApiKey, apiKeyName } from "../lib/orin/agent.js";
 import { listConversations, getMessages, ownsConversation, deleteConversation, purgeOldConversations } from "../lib/orin/store.js";
 import { synthesizeSpeech, SpeechError, GEMINI_VOICES, isGeminiVoice } from "../lib/orin/speech.js";
@@ -216,7 +216,7 @@ export default async function handler(req, res) {
     }
     if (action === "usage") {
       if (ownerOnly()) return;
-      return res.status(200).json({ ok: true, budget: await budgetStatus(settings), openAiBudget: await openAiBudgetStatus(), usage: await usageBreakdown() });
+      return res.status(200).json({ ok: true, budget: await budgetStatus(settings), openAiBudget: await openAiBudgetStatus(), openRouterBudget: await openRouterBudgetStatus(), usage: await usageBreakdown() });
     }
 
     const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);

@@ -2154,6 +2154,20 @@ await test("OpenAI uses the cheaper model for fast chat, streams tool calls, and
   }
 });
 
+await test("the OpenRouter cutoff matches OpenAI's: US$5 across all OpenRouter models, all months", async () => {
+  await reset();
+  await db.query(`INSERT INTO orin_usage (id, period, model, status, cost_usd)
+    VALUES ('or-prior-spend', '2020-01', 'deepseek/deepseek-chat', 'settled', 4.99)`);
+  const slots = await Promise.allSettled([
+    budget.reserve({ model: "deepseek/deepseek-chat", amountUsd: 0.0099 }),
+    budget.reserve({ model: "google/gemini-2.5-flash", amountUsd: 0.0099 }),
+  ]);
+  assert.equal(slots.filter((slot) => slot.status === "fulfilled").length, 1);
+  assert.match(slots.find((slot) => slot.status === "rejected").reason.message, /OpenRouter spending limit/);
+  assert.deepEqual(await budget.openRouterBudgetStatus(), { usedUsd: 4.9999, limitUsd: 5 });
+  await budget.reserve({ model: "claude-haiku-5-5", amountUsd: 0.01 }); // other services aren't affected
+});
+
 await test("the OpenAI cutoff includes prior months and pending requests, then routes to free Gemini", async () => {
   await reset();
   await config.saveOrinSettings({ provider: "openai" });
