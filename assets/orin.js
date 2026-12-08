@@ -2628,11 +2628,11 @@
         const list = (await res.json()).data || [];
         const tools = (m) => Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools");
         // Four makers to choose from, cheapest first. "batch" versions are for slow bulk jobs, so they're left out.
-        const family = (re, max) => list.filter((m) => re.test(m.id) && !String(m.id).endsWith(":free") && !/batch|image|audio|search|deep-research|codex/i.test(`${m.id} ${m.name}`)
+        const family = (re, max, keepBatch) => list.filter((m) => re.test(m.id) && !String(m.id).endsWith(":free") && !new RegExp(keepBatch ? "image|audio|search|deep-research|codex" : "batch|image|audio|search|deep-research|codex", "i").test(`${m.id} ${m.name}`)
             && tools(m) && Number(m.pricing?.prompt) > 0)
           .sort((a, b) => Number(a.pricing.prompt) - Number(b.pricing.prompt)).slice(0, max);
         const gemini = family(/^google\/gemini/, 10);
-        const deepseek = family(/^deepseek\//, 8);
+        const deepseek = family(/^deepseek\//, 12, true);
         const qwen = family(/^qwen\//, 10);
         const gpt = family(/^openai\/gpt-/, 10);
         openRouterCatalog = { gemini, deepseek, qwen, gpt, byId: new Map(list.map((m) => [m.id, m])) };
