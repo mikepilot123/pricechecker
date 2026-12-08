@@ -173,4 +173,29 @@ await test("a deposit isn't counted twice when the same money is typed again at 
   assert.equal(merge.mergedPaymentMade({ invoicePaid: 100, linkedPaid: 100, newPaid: 300 }), 400);
 });
 
+console.log("Repair notes stay off the invoice");
+
+await test("the check-in notes never go on the invoice, even when an older app sends them in a line's detail", async () => {
+  const { addTicketNote } = await import("../lib/tickets.js");
+  const client = { name: "Notes Checkin (test)", phone: "868-700-1122" };
+  const ticket = await addTicket({ customerName: client.name, phone: client.phone, device: "iPad 9", issues: "Screen Cracked / Broken", repairCost: "800",
+    notes: "Invoice requested by email\nCustomer dropped it in water last week, don't mention" });
+  await addTicketNote({ ticketId: ticket.id, note: "Passcode 1234" });
+  const data = await api({
+    action: "checkin", billTo: client, useDefaultNotes: true,
+    devices: [{ ticketId: ticket.id, device: "iPad 9", amountPaid: "0", items: [{ description: "iPad 9 Screen Replacement", detail: "Invoice requested by email\nCustomer dropped it in water last week, don't mention\nPasscode 1234", qty: 1, rate: 800 }] }],
+  });
+  const [item] = data.invoice.items;
+  assert.equal(item.description, "iPad 9 Screen Replacement");
+  assert.equal(item.detail, "");
+  assert.doesNotMatch(JSON.stringify(data.invoice), /dropped it in water|Passcode 1234|Invoice requested by email/);
+  // Line details that aren't repair notes (several issues listed) are kept.
+  const other = await addTicket({ customerName: client.name, phone: client.phone, device: "iPhone 11", issues: "Screen, Battery, Charging Port", repairCost: "1200", notes: "Left the case with us" });
+  const kept = await api({
+    action: "checkin", billTo: client, useDefaultNotes: true, invoiceId: "new",
+    devices: [{ ticketId: other.id, device: "iPhone 11", amountPaid: "0", items: [{ description: "iPhone 11 Repair", detail: "Screen, Battery, Charging Port", qty: 1, rate: 1200 }] }],
+  });
+  assert.equal(kept.invoice.items[0].detail, "Screen, Battery, Charging Port");
+});
+
 console.log(`checkin invoice tests passed (${passed})`);
