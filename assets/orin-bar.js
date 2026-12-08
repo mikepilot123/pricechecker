@@ -83,6 +83,7 @@
     refreshRecords("");
     render();
     input.focus();
+    API().warm?.(); // wake the server for the question about to be typed
   }
 
   function closeBar() {

@@ -798,6 +798,29 @@ await test("endpoint: needs a signed-in device; owner data needs the owner PIN",
   assert.equal(usage.payload.budget.limitUsd, 20);
 });
 
+await test("speed: the warm-up call costs nothing, and an answer reports where its time went", async () => {
+  const before = (await budget.budgetStatus(await config.getOrinSettings())).usedUsd;
+  const warm = await call(orinApi, { action: "warm" }, staffCredential);
+  assert.equal(warm.status, 200);
+  assert.equal(warm.payload.ok, true);
+  assert.equal((await call(orinApi, { action: "warm" }, "1234")).status, 403, "still needs a signed-in device, not just the team PIN");
+  assert.equal((await budget.budgetStatus(await config.getOrinSettings())).usedUsd, before, "no AI call, no spend");
+  script = [{ text: "Quick." }];
+  const first = await call(orinApi, { action: "ask", question: "hello there", ownerPin: "9876" }, ownerCredential);
+  const done = first.events.find((e) => e.type === "done");
+  assert.ok(done.timing && Number.isFinite(done.timing.prepared) && Number.isFinite(done.timing.firstText) && Number.isFinite(done.timing.total), JSON.stringify(done.timing));
+  assert.ok(done.timing.prepared <= done.timing.firstText && done.timing.firstText <= done.timing.total, "marks are in order");
+  // A follow-up (the parallel setup path) keeps the earlier messages and saves both new ones.
+  script = [{ text: "Again." }];
+  const follow = await call(orinApi, { action: "ask", question: "and again", conversationId: done.conversationId, ownerPin: "9876" }, ownerCredential);
+  assert.equal(follow.events.find((e) => e.type === "done").conversationId, done.conversationId);
+  const messages = (await call(orinApi, { action: "conversation", id: done.conversationId, ownerPin: "9876" }, ownerCredential)).payload.messages;
+  assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
+  // The owner PIN being wrong still stops the request before anything is read or spent.
+  const bad = await call(orinApi, { action: "ask", question: "hi", ownerPin: "0000" }, ownerCredential);
+  assert.equal(bad.payload.ownerPinRejected, true);
+});
+
 await test("endpoint: streams an answer; conversations are private to device and role", async () => {
   script = [{ text: "Hello from Sorin." }];
   const asked = await call(orinApi, { action: "ask", question: "hi", ownerPin: "9876" }, ownerCredential);
