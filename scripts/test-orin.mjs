@@ -166,7 +166,7 @@ await test("routing: only the owner can explicitly request deeper reasoning with
   const ok = { advancedAllowed: true };
   assert.equal(chooseModel({ role: "owner", settings: s, budget: ok }).model, "claude-haiku-5-5");
   assert.equal(chooseModel({ role: "employee", settings: s, budget: ok }).tier, "fast");
-  assert.match(chooseModel({ thinkHarder: true, role: "employee", settings: { ...s, employeeAdvanced: true }, budget: ok }).error, /Owner mode/);
+  assert.match(chooseModel({ thinkHarder: true, role: "employee", settings: { ...s, employeeAdvanced: true }, budget: ok }).error, /Admin Mode/);
   assert.match(chooseModel({ thinkHarder: true, role: "owner", settings: s, budget: { advancedAllowed: false } }).error, /90%/);
   assert.equal(chooseModel({ thinkHarder: true, role: "owner", settings: s, budget: ok }).model, "claude-sonnet-5-5");
   const forged = await call(orinApi, { action: "ask", question: "Analyse profit", thinkHarder: true }, staffCredential);
@@ -544,10 +544,10 @@ await test("expenses: changes to a withdrawal's expense or a repair's supplier c
 });
 
 await test("expenses: Sorin is told why it can't prepare expenses, and acts when it can", async () => {
-  assert.match(agent.preamble(staffCtx, null), /tap Owner mode/);
+  assert.match(agent.preamble(staffCtx, null), /tap Admin Mode/);
   assert.match(agent.preamble({ ...ownerCtx, hidden: [], allowExpenses: false }, null), /switched off in Sorin settings/);
   assert.match(agent.preamble({ ...ownerCtx, hidden: ["accounting"] }, null), /Accounting is hidden/);
-  assert.doesNotMatch(agent.preamble({ ...ownerCtx, hidden: [], allowExpenses: true }, null), /Owner mode|switched off|hidden/);
+  assert.doesNotMatch(agent.preamble({ ...ownerCtx, hidden: [], allowExpenses: true }, null), /Admin Mode|switched off|hidden/);
   assert.match(agent.ORIN_SYSTEM_PROMPT, /IS the owner/);
   assert.match(agent.ORIN_SYSTEM_PROMPT, /call find_expenses yourself first/);
 });
@@ -834,14 +834,14 @@ await test("endpoint: streams an answer; conversations are private to device and
   assert.equal((await call(orinApi, { action: "conversations" }, staffCredential)).payload.conversations.length >= 0, true);
 });
 
-await test("endpoint: switching to owner mode carries on the staff conversation; staff can't read it after", async () => {
-  script = [{ text: "Two expenses noted — owner mode records them." }];
+await test("endpoint: switching to Admin Mode carries on the staff conversation; staff can't read it after", async () => {
+  script = [{ text: "Two expenses noted — Admin Mode records them." }];
   const staffAsk = await call(orinApi, { action: "ask", question: "record 2 expenses of 200 for Repair guys" }, ownerCredential);
   const id = staffAsk.events.find((e) => e.type === "done").conversationId;
   assert.ok(id);
   // The owner sees this device's staff conversations and can open them.
   const listed = (await call(orinApi, { action: "conversations", ownerPin: "9876" }, ownerCredential)).payload.conversations;
-  assert.ok(listed.some((c) => c.id === id), "listed in owner mode");
+  assert.ok(listed.some((c) => c.id === id), "listed in Admin Mode");
   assert.equal((await call(orinApi, { action: "conversation", id, ownerPin: "9876" }, ownerCredential)).payload.messages.length, 2);
   script = [{ text: "Here are the two expense cards." }];
   const ownerAsk = await call(orinApi, { action: "ask", question: "ok, record them", conversationId: id, ownerPin: "9876" }, ownerCredential);
@@ -1354,11 +1354,11 @@ await test("quick commands: changes come back with an Undo that puts things righ
 await test("Sorin is told why a change is unavailable: hidden on this device, owner only, or switched off", async () => {
   const perms = { createInvoice: "everyone", editInvoice: "owner", bankTransaction: "off", updatePartsOrder: "everyone" };
   const hiddenHere = agent.preamble({ role: "owner", hidden: ["invoiceFigures", "partsOrders"], deviceId: "d", perms }, { view: "invoices" });
-  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Parts orders \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in owner mode: [^.]*Update parts order status/);
+  assert.match(hiddenHere, /Unavailable on this device because its access settings hide Parts orders \(the owner changes that in Settings → Devices → this device, not in Sorin's settings\), even in Admin Mode: [^.]*Update parts order status/);
   assert.doesNotMatch(hiddenHere.match(/Switched off in Sorin settings[^.]*\./)?.[0] || "", /Update parts order status/, "not blamed on Sorin's settings");
   assert.doesNotMatch(hiddenHere, /Invoice figures|Create invoices|Edit existing invoices|Email invoices|Change a repair's price/, "hiding invoice figures blocks no change");
   const staff = agent.preamble({ role: "employee", hidden: [], deviceId: "d", perms }, null);
-  assert.match(staff, /Owner only — they need to tap Owner mode[^.]*Edit existing invoices/);
+  assert.match(staff, /Owner only — they need to tap Admin Mode[^.]*Edit existing invoices/);
   assert.match(staff, /Switched off in Sorin settings \(gear → What Sorin can change\): [^.]*Record cash or bank deposits/);
   assert.doesNotMatch(staff, /Create invoices/, "allowed for everyone, so not listed");
   const owner = agent.preamble({ role: "owner", hidden: [], deviceId: "d", perms }, null);
@@ -2704,6 +2704,65 @@ await test("invoices: Sorin drafts one, the owner confirms it, and it's created 
   assert.ok(catalog.some((p) => p.key === "createInvoice" && p.group === "Invoices" && !p.ownerOnly && !p.section), "every user, on every device");
   await db.exec("DELETE FROM custom_invoices WHERE customer_name LIKE '%(test)%'");
   await db.query("DELETE FROM tickets WHERE id = $1", [ticket.id]);
+});
+
+await test("invoice preview: the card shows the whole invoice, guesses go back as questions, and sending is chosen at confirm", async () => {
+  const { listInvoices, getInvoiceById } = await import("../lib/invoices.js");
+  const { saveSender, dryRunOutbox } = await import("../lib/email.js");
+  process.env.EMAIL_DRY_RUN = "1";
+  await db.exec("DELETE FROM email_accounts");
+  await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { createInvoice: "owner", emailInvoice: "owner" } };
+  const draftOf = async (input) => runTool("draft_invoice", input, ctx);
+  const save = (draft) => call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+  const input = { billTo: { name: "Preview Fake (test)", phone: "8680005511", email: "preview@example.test" }, items: [{ description: "iPhone 13 Battery", rate: 450 }, { description: "Screen protector", rate: 50, qty: 2 }], payment: { kind: "amount", value: 100 } };
+  const before = (await listInvoices()).length;
+
+  // Anything Sorin had to guess goes back to the person as a question — no card is made.
+  const guessed = await draftOf({ ...input, assumed: ["which iPhone 13 model"] });
+  assert.match(guessed.content, /Don't guess[^]*which iPhone 13 model/);
+  assert.ok(!guessed.content.includes("changeDraft"));
+
+  // The card carries the whole invoice, and nothing is saved by drafting.
+  const draft = JSON.parse((await draftOf(input)).content).changeDraft;
+  assert.match(draft.title, /nothing is saved until you confirm/);
+  assert.equal(draft.button, "Create invoice");
+  assert.equal(draft.preview.customer.name, "Preview Fake (test)");
+  assert.equal(draft.preview.customer.email, "preview@example.test");
+  assert.deepEqual(draft.preview.lines.map((l) => [l.description, l.qty, l.rate, l.amount]), [["iPhone 13 Battery", 1, 450, 450], ["Screen protector", 2, 50, 100]]);
+  assert.equal(draft.preview.total, 550);
+  assert.equal(draft.preview.paid, 100);
+  assert.equal(draft.preview.balance, 450);
+  assert.equal(draft.preview.terms, "Due on Receipt");
+  assert.equal(draft.preview.canEmail, true);
+  assert.equal(draft.preview.emailTo, "");
+  assert.equal((await listInvoices()).length, before, "previewing saves nothing");
+
+  // No address on the invoice: the card can't offer sending.
+  const noMail = JSON.parse((await draftOf({ ...input, billTo: { name: "No Mail Fake (test)" } })).content).changeDraft;
+  assert.equal(noMail.preview.canEmail, false);
+  assert.equal((await save({ ...noMail, send: true })).payload.ok, false, "can't send an invoice with nowhere to send it");
+  assert.equal((await listInvoices()).length, before);
+
+  // Confirm only: created, not emailed. "Confirm, create and email": created and sent once, to the address on the card.
+  const sent0 = dryRunOutbox.length;
+  const created = await save(draft);
+  assert.equal(created.payload.ok, true, created.payload.error);
+  assert.equal(created.payload.record.balanceDue, 450);
+  assert.equal(dryRunOutbox.length, sent0, "confirming alone sends nothing");
+  const again = JSON.parse((await draftOf({ ...input, billTo: { ...input.billTo, name: "Preview Send Fake (test)" } })).content).changeDraft;
+  const sent = await save({ ...again, send: true });
+  assert.equal(sent.payload.ok, true, sent.payload.error);
+  assert.equal(sent.payload.record.emailed, true);
+  assert.deepEqual(sent.payload.record.to, ["preview@example.test"]);
+  assert.equal(dryRunOutbox.length, sent0 + 1);
+  assert.equal((await listInvoices()).length, before + 2);
+
+  // What's saved is what the card showed: a changed total (e.g. a repair's price edited meanwhile) is refused.
+  const stale = JSON.parse((await draftOf(input)).content).changeDraft;
+  const tampered = { ...stale, payload: JSON.stringify({ ...JSON.parse(stale.payload), details: { ...JSON.parse(stale.payload).details, total: 999 } }) };
+  assert.equal((await save(tampered)).payload.ok, false, "an edited preview doesn't verify");
+  assert.ok(await getInvoiceById(created.payload.record.id));
 });
 
 await test("Intelligence requires signed owner access and honors device visibility", async () => {

@@ -295,7 +295,7 @@ questions that need reasoning.
   stop, copy, suggested questions, conversation history + search + delete,
   repair links that open the repair, "Ask Sorin" on the repair window
   (context-aware), phone/tablet/desktop layouts.
-- Owner mode (owner PIN, remembered 12 h — the same unlock as Pending
+- Admin Mode (owner PIN, remembered 12 h — the same unlock as Pending
   expenses) unlocks financial tools; staff get operational tools only.
 - 18 read-only tools (section 9) on a deterministic metrics engine
   (`lib/orin/metrics.js`) with documented definitions, equal-length
@@ -386,7 +386,7 @@ spend is needed. Claude stays available: Sorin settings → AI service.
 ## Shortcut
 
 - A floating chat button at the bottom right of every page (above the phone tab bar) opens the Sorin chat in a panel over the current page — the same conversation, tools and expense/note cards as the Sorin page, so tasks are done without leaving the page. On phones the panel fills the screen above the tab bar. "Full page" moves the chat to the Sorin page; ✕ or Escape closes it. Voice mode is the mic button in the chat.
-- In an owner session Sorin acts on expense requests straight away (it searches with find_expenses itself and prepares one card per change). When it can't, it says why: Owner mode is off, the expense switch is off in Sorin settings, or Accounting is hidden on the device.
+- In an owner session Sorin acts on expense requests straight away (it searches with find_expenses itself and prepares one card per change). When it can't, it says why: Admin Mode is off, the expense switch is off in Sorin settings, or Accounting is hidden on the device.
 - It's hidden on the Sorin page, while voice mode is open, and on devices where Sorin is hidden.
 
 ## Live voice (Gemini Live)
@@ -517,6 +517,6 @@ See [SUPPLIER-EMAILS.md](SUPPLIER-EMAILS.md): read-only Gmail link, Gemini reads
 ## Owner PIN in Sorin settings
 
 - **Settings → Sorin → Owner PIN** changes the owner PIN. It needs an owner session **and** the current PIN typed again (so an unlocked, unattended screen can't replace it), a new PIN of at least 4 characters typed twice, and it can't match the current or the team PIN. Wrong attempts share the app's PIN lockout.
-- **First time:** with no owner PIN yet, tapping Owner mode in Sorin offers to create one (it also turns device permissions on, as in Settings → Devices).
-- **After a change** the new PIN is used on this device; owner mode on other devices signs out until they enter it. A PIN set on the server (`OWNER_PIN`) can only be changed there, and the section says so.
+- **First time:** with no owner PIN yet, tapping Admin Mode in Sorin offers to create one (it also turns device permissions on, as in Settings → Devices).
+- **After a change** the new PIN is used on this device; Admin Mode on other devices signs out until they enter it. A PIN set on the server (`OWNER_PIN`) can only be changed there, and the section says so.
 - Server: `action: "setOwnerPin"` in `api/orin.js`, using `lib/owner-pin.js` (salted scrypt hash, never the PIN).

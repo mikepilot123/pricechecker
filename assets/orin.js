@@ -98,7 +98,7 @@
     });
     let data = {};
     try { data = await res.json(); } catch (_) { /* not JSON */ }
-    if (data.ownerPinRejected) { setOwnerPin(""); throw new Error("The owner PIN was rejected — owner mode is off."); }
+    if (data.ownerPinRejected) { setOwnerPin(""); throw new Error("The owner PIN was rejected — Admin Mode is off."); }
     if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
   }
@@ -352,11 +352,11 @@
   function renderOwnerButton() {
     const isOwner = status?.role === "owner";
     $("orinOwner").innerHTML = isOwner
-      ? `<svg class="icon"><use href="#i-check"></use></svg><span class="orin-owner-label">Owner mode</span>`
-      : `<svg class="icon"><use href="#i-lock"></use></svg><span class="orin-owner-label">Owner mode</span>`;
+      ? `<svg class="icon"><use href="#i-check"></use></svg><span class="orin-owner-label">Admin Mode</span>`
+      : `<svg class="icon"><use href="#i-lock"></use></svg><span class="orin-owner-label">Admin Mode</span>`;
     $("orinOwner").classList.toggle("is-on", isOwner);
-    $("orinOwner").setAttribute("aria-label", isOwner ? "Owner mode on" : "Owner mode off — unlock");
-    $("orinOwner").title = isOwner ? "Owner mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
+    $("orinOwner").setAttribute("aria-label", isOwner ? "Admin Mode on" : "Admin Mode off — unlock");
+    $("orinOwner").title = isOwner ? "Admin Mode is on — click to turn off on this device" : "Unlock financial analysis with the owner PIN";
     $("orinSettingsBtn").hidden = !isOwner;
     const intelBtn = $("orinIntelligenceBtn");
     if (intelBtn) intelBtn.hidden = !status?.intelligenceAllowed;
@@ -402,7 +402,7 @@
         <h3>Hi, I'm Sorin.</h3>
         <p>${role === "owner"
           ? "Ask about performance, profit, cash, customers, stock or what to do next. I'll show my working and the period I looked at."
-          : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on owner mode."}</p>
+          : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on Admin Mode."}</p>
         <div class="orin-live" id="orinLive" hidden></div>
         <div class="orin-suggestions" id="orinStaticChips">${suggestionsFor(role).map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
       </div>`;
@@ -2157,30 +2157,59 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) { stopListening(); stopSpeaking(); } });
   window.addEventListener("rpc-view-change", (e) => { if (e.detail !== "orin") { stopListening(); stopSpeaking(); } });
 
+  // A full invoice as it will be saved — customer, every line, totals, dates — so mistakes show before anything exists.
+  const ttd = (n) => "TT$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function invoicePreviewHtml(p) {
+    const c = p.customer || {};
+    const missing = (v, label) => (v ? esc(v) : `<span class="oip-missing">no ${label}</span>`);
+    return `<div class="orin-inv-preview">
+      <div class="oip-to"><span class="oip-k">Bill to</span><strong>${esc(c.name || "—")}</strong><span>${missing(c.phone, "phone")} · ${missing(c.email, "email")}</span></div>
+      <table class="oip-lines"><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${(p.lines || []).map((l) => `<tr><td>${esc(l.description)}${l.detail ? `<small>${esc(l.detail)}</small>` : ""}</td><td>${esc(l.qty)}</td><td>${ttd(l.rate)}</td><td>${ttd(l.amount)}</td></tr>`).join("")}</tbody></table>
+      <dl class="oip-totals"><div><dt>Total</dt><dd>${ttd(p.total)}</dd></div><div><dt>Already paid</dt><dd>${ttd(p.paid)}</dd></div><div class="oip-balance"><dt>Balance due</dt><dd>${ttd(p.balance)}</dd></div></dl>
+      <p class="oip-meta">Invoice date ${esc(p.invoiceDate)} · Due ${esc(p.dueDate)} · ${esc(p.terms)}${p.repairs?.length ? ` · Linked to ${p.repairs.map((r) => "repair #" + esc(r)).join(", ")}` : ""}</p>
+      ${p.emailTo ? `<p class="oip-meta">Will be emailed to <strong>${esc(p.emailTo)}</strong> (PDF attached) when you confirm.</p>` : ""}
+    </div>`;
+  }
+
   function moneyChangeCard(draft) {
-    const isInvoice = draft.button === "Create invoice";
+    const preview = draft.preview;
+    const isInvoice = draft.button === "Create invoice" || draft.button === "Create and send invoice";
+    const sendsOnConfirm = !!preview?.emailTo;
+    const canSendToo = isInvoice && !sendsOnConfirm && preview?.canEmail === true && status?.permissions?.emailInvoice !== "off";
     const card = document.createElement("div");
     card.className = "orin-expense-card";
+    const confirmLabel = !isInvoice ? draft.button || "Save change" : sendsOnConfirm ? "Confirm and send invoice" : "Confirm and create invoice";
     card.innerHTML = `
       <p class="field-label">${esc(draft.title)}</p>
-      <ul class="ci-list-plain">${draft.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
-      <div class="orin-invoice-draft-actions"><button type="button" class="primary-btn orin-invoice-send">${esc(isInvoice ? "Create and preview invoice" : draft.button || "Save change")}</button>${isInvoice && status?.permissions?.emailInvoice !== "off" ? '<button type="button" class="ghost-btn" data-invoice-email>Preview invoice and send</button>' : ""}</div>
+      ${preview ? invoicePreviewHtml(preview) : `<ul class="ci-list-plain">${draft.lines.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>`}
+      <div class="orin-invoice-draft-actions"><button type="button" class="primary-btn orin-invoice-send">${esc(confirmLabel)}</button>${canSendToo ? '<button type="button" class="ghost-btn" data-invoice-email>Confirm, create and email</button>' : ""}${preview ? '<button type="button" class="ghost-btn" data-invoice-change>Change something</button>' : ""}</div>
       <p class="field-error" role="status" hidden></p>`;
     const button = card.querySelector("button");
     const feedback = card.querySelector("[role=status]");
     const emailButton = card.querySelector("[data-invoice-email]");
+    const changeButton = card.querySelector("[data-invoice-change]");
     const initialActions = button.parentElement;
+    // Wrong detail? Nothing is saved yet: tell Sorin what to fix and it prepares a fresh preview.
+    if (changeButton) changeButton.onclick = () => {
+      const input = $("orinInput");
+      if (!input) return;
+      input.value = "Change the invoice draft: ";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    };
     const confirm = async (email = false) => {
       feedback.hidden = true;
       button.disabled = true;
       if (emailButton) emailButton.disabled = true;
+      if (changeButton) changeButton.disabled = true;
       try {
-        const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature } });
+        const { record } = await post({ action: "saveMoneyChange", draft: { payload: draft.payload, signature: draft.signature, ...(email ? { send: true } : {}) } });
         sorinChanged(payloadType(draft));
         if (record?.emailed) {
           card.querySelector(".field-label").textContent = "Invoice emailed";
           const to = [].concat(record.to || []).join(", ");
-          button.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> emailed to ${esc(to)}.` }));
+          initialActions.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", innerHTML: `✓ Invoice <strong>${esc(record.number)}</strong> emailed to ${esc(to)}.` }));
         } else if (record?.number) {
           // The site is hosted on GitHub Pages, but invoices live on the API host.
           const url = new URL("/api/invoice", ORIN_URL);
@@ -2228,7 +2257,6 @@
           send.onclick = () => open(true);
           initialActions.replaceWith(actions);
           card.querySelector(".field-label").textContent = "Invoice created";
-          if (isInvoice) await open(email && record.canEmail === true);
         } else if (record?.message) {
           initialActions.replaceWith(Object.assign(document.createElement("p"), { className: "orin-note-saved", textContent: "✓ " + record.message }));
           card.querySelector(".field-label").textContent = draft.button === "Check in" ? "Repair checked in" : payloadType(draft) === "agendaCashReminder" ? "Agenda updated" : "Payment recorded";
@@ -2240,6 +2268,7 @@
         feedback.hidden = false;
         button.disabled = false;
         if (emailButton) emailButton.disabled = false;
+        if (changeButton) changeButton.disabled = false;
       }
     };
     button.onclick = () => confirm(false);
@@ -2504,7 +2533,7 @@
     } catch (err) { window.RPC_TOAST?.("Couldn't open it: " + err.message); }
   }
 
-  // ---- Owner mode & settings -------------------------------------------------------
+  // ---- Admin Mode & settings -------------------------------------------------------
   async function openModelSwitch(trigger) {
     if (!trigger || trigger.hidden || trigger.disabled || !ownerPin() || $("orinModelDialog")) return;
     trigger.disabled = true;
@@ -2576,7 +2605,7 @@
       renderThinkControl();
       window.dispatchEvent(new Event("rpc-owner-mode-change"));
       await refreshStatus();
-      // What the owner was told stays with owner mode: staff start afresh.
+      // What the owner was told stays with Admin Mode: staff start afresh.
       conversationId = "";
       renderEmpty();
       loadConversations();
@@ -2590,17 +2619,17 @@
     window.dispatchEvent(new Event("rpc-owner-mode-change"));
     if (status?.role !== "owner") window.RPC_TOAST?.("Wrong owner PIN.");
     else {
-      // The conversation on screen carries on in owner mode (the server lets
+      // The conversation on screen carries on in Admin Mode (the server lets
       // the owner continue this device's staff conversations).
       if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
       loadConversations();
     }
   }
 
-  // First time: nobody has an owner PIN yet, so Sorin's owner mode (and device
+  // First time: nobody has an owner PIN yet, so Sorin's Admin Mode (and device
   // permissions) are off. Creating one turns both on.
   async function createOwnerPin() {
-    if (!confirm("Create an owner PIN?\n\nIt unlocks owner mode in Sorin and Settings → Devices. Creating it also turns device permissions on, so other devices only see what you allow.")) return;
+    if (!confirm("Create an owner PIN?\n\nIt unlocks Admin Mode in Sorin and Settings → Devices. Creating it also turns device permissions on, so other devices only see what you allow.")) return;
     const pin = (prompt("Choose an owner PIN (at least 4 characters — different from the team PIN):") || "").trim();
     if (!pin) return;
     if ((prompt("Type the new owner PIN again to confirm:") || "").trim() !== pin) { window.RPC_TOAST?.("The two PINs didn't match."); return; }
@@ -2609,7 +2638,7 @@
       setOwnerPin(pin);
       await refreshStatus();
       window.dispatchEvent(new Event("rpc-owner-mode-change"));
-      window.RPC_TOAST?.("Owner PIN created — owner mode is on.", { tone: "success" });
+      window.RPC_TOAST?.("Owner PIN created — Admin Mode is on.", { tone: "success" });
       renderEmpty();
     } catch (err) { window.RPC_TOAST?.(err.message || "Couldn't create the owner PIN."); }
   }
@@ -2819,7 +2848,7 @@
           </section>
             <section class="orin-settings-form orin-supplier" data-orin-tab="suppliers" aria-labelledby="orinSupplierTitle">
               <h4 id="orinSupplierTitle">Supplier emails</h4>
-              <p class="orin-fine">Link your Gmail (read-only) and Sorin spots order emails from your suppliers, converts the total to TTD and checks whether the expense is recorded. It suggests the expense — nothing is saved until you confirm. Owner mode only.</p>
+              <p class="orin-fine">Link your Gmail (read-only) and Sorin spots order emails from your suppliers, converts the total to TTD and checks whether the expense is recorded. It suggests the expense — nothing is saved until you confirm. Admin Mode only.</p>
               ${!data.gmail ? `<p class="orin-fine">Gmail status isn't available on this device.</p>`
                 : !data.gmail.configured ? `<p class="orin-fine"><strong>One-time setup:</strong> paste the Client ID and Client secret from the Google sign-in app you created (Google Cloud → Credentials → OAuth client). Its redirect address must be <code>${esc(ORIN_URL)}</code>. The secret is stored encrypted and never shown again.</p>
                     <label class="field-label" for="orinGoogleId">Google Client ID</label>
@@ -2832,7 +2861,7 @@
                 : `<div class="orin-supplier-actions"><button type="button" class="ghost-btn" id="orinGmailConnect">Connect Gmail</button></div>`}
               ${data.gmail?.source === "app" ? `<p class="orin-fine">Google sign-in details saved (Client ID ${esc(data.gmail.clientId.slice(0, 12))}…). <button type="button" class="ghost-btn" id="orinGoogleClear">Remove them</button></p>` : ""}
               <p class="orin-fine" id="orinSupplierMsg" role="status" hidden></p>
-              <label class="reclaim-toggle"><input type="checkbox" id="orinSupEnabled" ${s.supplierMail?.enabled ? "checked" : ""} /><span><strong>Look for supplier orders</strong><small>Checks when you open owner mode (at most every 10 minutes) and once a day.</small></span></label>
+              <label class="reclaim-toggle"><input type="checkbox" id="orinSupEnabled" ${s.supplierMail?.enabled ? "checked" : ""} /><span><strong>Look for supplier orders</strong><small>Checks when you open Admin Mode (at most every 10 minutes) and once a day.</small></span></label>
               <p class="field-label" id="orinSupListLabel">Suppliers</p>
               <p class="orin-fine">The name is how the supplier shows on expenses and suggestions (e.g. MobileSentrix). Their mail can be a whole domain (mobilesentrix.com) or one address (orders@supplier.com).</p>
               <div class="orin-sup-list" id="orinSupList" aria-labelledby="orinSupListLabel">
@@ -2880,7 +2909,7 @@
             <h4 id="orinPinTitle">Owner PIN</h4>
             ${data.ownerPinSource === "server"
               ? `<p class="orin-fine">The owner PIN is set on the server (the OWNER_PIN setting), so it can only be changed there.</p>`
-              : `<p class="orin-fine">The PIN that unlocks owner mode here and Settings → Devices. Changing it signs owner mode out on your other devices until they enter the new one.</p>
+              : `<p class="orin-fine">The PIN that unlocks Admin Mode here and Settings → Devices. Changing it signs Admin Mode out on your other devices until they enter the new one.</p>
                  <label class="field-label" for="orinPinCurrent">Current PIN</label>
                  <input id="orinPinCurrent" class="text-input" type="password" inputmode="numeric" autocomplete="current-password" />
                  <label class="field-label" for="orinPinNew">New PIN <small>(at least 4 characters)</small></label>
@@ -2989,7 +3018,7 @@
           </div>`).join("") : `<p class="orin-fine">No scheduled reports yet.</p>`);
     };
     const loadReports = async () => { try { drawReports(await post({ action: "listReports" })); } catch (err) { drawReports({ ok: false, error: err.message }); } };
-    if (ownerPin()) loadReports(); else $("orinReportsList").innerHTML = `<p class="orin-fine">Tap Owner mode to set up scheduled reports.</p>`;
+    if (ownerPin()) loadReports(); else $("orinReportsList").innerHTML = `<p class="orin-fine">Tap Admin Mode to set up scheduled reports.</p>`;
     $("orinReportFreq").onchange = (e) => { $("orinReportDayWrap").hidden = e.target.value !== "weekly"; };
     $("orinReportKind").onchange = (e) => { if (e.target.value === "weekly") { $("orinReportFreq").value = "weekly"; $("orinReportDayWrap").hidden = false; } };
     $("orinReportAdd").onclick = async (e) => {

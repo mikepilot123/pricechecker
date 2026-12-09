@@ -9715,7 +9715,7 @@ body.orin-vm-open { overflow: hidden; }
 
 /* Sorin header on phones: brand + every action button on ONE line. The controls
    never wrap; the brand shrinks/ellipsises first, buttons compact, and the
-   Owner mode label collapses to its icon on very narrow screens. */
+   Admin Mode label collapses to its icon on very narrow screens. */
 @media (max-width: 767.98px) {
   body.orin-page-open #view-orin .orin-head,
   .orin-dock .orin-head { flex-wrap: nowrap; gap: 8px; }
@@ -10587,3 +10587,19 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
   .sc-topbar .leads-searchbar { grid-column: 1 / -1; }
   .sc-list { grid-template-columns: 1fr; }
 }
+
+/* Sorin's invoice preview card: the whole invoice, checked before anything is saved. */
+.orin-inv-preview { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: 10px; background: color-mix(in srgb, var(--card) 92%, var(--text, #000) 8%); font-size: 13px; }
+.orin-inv-preview .oip-to { display: grid; gap: 2px; }
+.orin-inv-preview .oip-k { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; opacity: .65; }
+.orin-inv-preview .oip-missing { opacity: .6; font-style: italic; }
+.orin-inv-preview .oip-lines { width: 100%; border-collapse: collapse; }
+.orin-inv-preview .oip-lines th { text-align: left; font-size: 11px; font-weight: 600; opacity: .65; padding: 0 6px 4px 0; }
+.orin-inv-preview .oip-lines td { padding: 5px 6px 5px 0; border-top: 1px solid var(--line, rgba(128,128,128,.2)); vertical-align: top; }
+.orin-inv-preview .oip-lines td small { display: block; opacity: .7; margin-top: 2px; }
+.orin-inv-preview .oip-lines th:nth-child(n+2), .orin-inv-preview .oip-lines td:nth-child(n+2) { text-align: right; white-space: nowrap; padding-right: 0; padding-left: 8px; }
+.orin-inv-preview .oip-totals { display: grid; gap: 3px; margin: 0; }
+.orin-inv-preview .oip-totals > div { display: flex; justify-content: space-between; gap: 12px; }
+.orin-inv-preview .oip-totals dt, .orin-inv-preview .oip-totals dd { margin: 0; }
+.orin-inv-preview .oip-balance { font-weight: 700; padding-top: 4px; border-top: 1px solid var(--line, rgba(128,128,128,.25)); }
+.orin-inv-preview .oip-meta { margin: 0; font-size: 12px; opacity: .8; }

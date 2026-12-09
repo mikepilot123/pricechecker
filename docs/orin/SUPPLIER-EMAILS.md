@@ -6,9 +6,9 @@ Nothing is saved until you confirm it.
 
 ## What you'll see
 
-- **Sorin → Needs your attention** (owner mode): "Mobilesentrix order #X — TT$7,598.50 (US$1085.50 × 7)
+- **Sorin → Needs your attention** (Admin Mode): "Mobilesentrix order #X — TT$7,598.50 (US$1085.50 × 7)
   isn't in your expenses — record it?" Tapping it asks Sorin to prepare the usual expense card; you tap Save.
-- **Accounting → Expenses → Suggested** (owner mode): the same order as a dashed "needs your OK" row with
+- **Accounting → Expenses → Suggested** (Admin Mode): the same order as a dashed "needs your OK" row with
   **Review & add** (opens the normal expense form, filled in) and **Dismiss**.
 - Ask Sorin directly: "Any new supplier orders?" / "Check my email for Mobilesentrix orders."
 - **Sorin settings → Suppliers tab:** Connect / Disconnect Gmail, Check now, the US$ → TT$ rate (default 7), and
@@ -32,7 +32,7 @@ Nothing is saved until you confirm it.
 5. **Matching:** an expense already covers an order if its notes/vendor contain the order number, or the
    vendor is the supplier with an amount within about 6% of the converted total and a date within 3 weeks.
    Suggested expenses carry "Order #X (US$… × rate)" in the notes, so once you save it, it's recognised.
-6. **When it checks:** when you open owner mode or the Expenses tab (at most every 10 minutes), when you press
+6. **When it checks:** when you open Admin Mode or the Expenses tab (at most every 10 minutes), when you press
    Check now, and once a day (Vercel cron, `/api/orin?job=supplierMail`, authenticated with `CRON_SECRET`).
 
 No database tables are added: state is kept in `app_settings` (`gmail_link`, `supplier_orders`).
@@ -49,7 +49,7 @@ The app can't connect to Google until a Google sign-in app exists. You do this o
 4. **Credentials → Create credentials → OAuth client ID → Web application.** Under **Authorised redirect URIs** add
    exactly: `https://pricechecker-cyan.vercel.app/api/orin` (your live app's address + `/api/orin`).
 5. Copy the **Client ID** and **Client secret**, then paste them into **Sorin settings → Supplier emails → Google
-   sign-in details** (owner mode) and tap **Save Google details**. The secret is stored encrypted and never shown
+   sign-in details** (Admin Mode) and tap **Save Google details**. The secret is stored encrypted and never shown
    again; Remove deletes it. (Advanced: setting `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` on the
    server also works and takes priority.) Never paste them into chat or commit them.
 6. Open **Sorin settings → Supplier emails → Connect Gmail** and approve on Google's page.

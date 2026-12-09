@@ -630,7 +630,7 @@
   }
 
   // ---- Suggested expenses: supplier orders Sorin found in the owner's email ----------
-  // Owner mode only (the same 12-hour owner PIN as Sorin and Pending expenses).
+  // Admin Mode only (the same 12-hour owner PIN as Sorin and Pending expenses).
   // Nothing is saved from here: "Review & add" opens the normal expense form,
   // filled in, and the owner taps Save as usual.
   const SORIN_URL = INTAKE_URL.replace("/api/intake", "/api/orin");
