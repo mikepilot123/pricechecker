@@ -9711,6 +9711,9 @@ body.orin-vm-open { overflow: hidden; }
   body.orin-page-open #view-orin .orin-thread { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
   body.orin-page-open #view-orin .orin-composer { position: relative; }
   body.orin-page-open #view-orin .orin-page-close { display: inline-flex; }
+  /* Full-screen Sorin: the reminders-due pill (a fixed chip in the header corner) would sit on top
+     of Sorin's close button, so it stays out of the way until Sorin is closed. */
+  body.orin-page-open .reminder-alerts { display: none; }
 }
 
 /* Sorin header on phones: brand + every action button on ONE line. The controls
