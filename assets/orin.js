@@ -403,6 +403,7 @@
         <p>${role === "owner"
           ? "Ask about performance, profit, cash, customers, stock or what to do next. I'll show my working and the period I looked at."
           : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on Admin Mode."}</p>
+        <div class="orin-suggestions"><button type="button" class="orin-chip" data-briefing-open>Today's briefing</button></div>
         <div class="orin-live" id="orinLive" hidden></div>
         <div class="orin-suggestions" id="orinStaticChips">${suggestionsFor(role).map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
       </div>`;
@@ -1315,6 +1316,7 @@
     if (quoted && !window.getSelection()?.toString()) { showQuoteSource(quoted.closest(".orin-msg-user")); return; }
     const undo = e.target.closest("[data-undo]");
     if (undo) { onUndoClick(undo); return; }
+    if (e.target.closest("[data-briefing-open]")) { $("orinThread")?.querySelector(".orin-empty")?.remove(); renderBriefing(); return; }
     const chip = e.target.closest("[data-suggest]");
     if (chip) { send(chip.dataset.suggest); return; }
     const copy = e.target.closest("[data-copy]");
@@ -3515,80 +3517,38 @@
     // The chat is built on first open.
     if ($("orinInput")) ready(); else setTimeout(ready, 60);
   }
-  // ---- Today's briefing: once a day when the app opens, and on request ------------------
-  // Built from the records on the server (no AI), so it's instant and free.
-  const BRIEFING_SEEN = "rpc_briefing_seen";
-  async function showBriefing({ auto = false } = {}) {
+  // ---- Today's briefing: only when asked for (command bar, or the chip in a new chat) ------
+  // Shown as a message inside the Sorin chat — never as a pop-up on its own. Built from the
+  // records on the server (no AI), so it's instant and free.
+  async function showBriefing() {
     if (!credential()) return;
+    openChat({ fresh: true, focus: false });
+    await new Promise((r) => setTimeout(r, 80));
+    await renderBriefing();
+  }
+  async function renderBriefing() {
+    if (!credential() || !$("orinThread")) return;
     let data;
-    try { data = await post({ action: "briefing" }); } catch (err) { if (!auto) window.RPC_TOAST?.("Couldn't load today's briefing: " + err.message); return; }
+    try { data = await post({ action: "briefing" }); } catch (err) { window.RPC_TOAST?.("Couldn't load today's briefing: " + err.message); return; }
     const b = data.briefing;
-    if (auto) {
-      store.set(BRIEFING_SEEN, b.date);
-      if (!b.sections.length) return; // nothing needs attention: don't interrupt
-    }
-    let panel = $("orinBriefing");
-    if (!panel) {
-      panel = document.createElement("section");
-      panel.id = "orinBriefing";
-      panel.className = "orin-briefing";
-      panel.setAttribute("role", "dialog");
-      panel.setAttribute("aria-labelledby", "orinBriefingTitle");
-      document.body.appendChild(panel);
-      panel.addEventListener("click", (e) => {
-        if (e.target.closest("[data-briefing-close]")) { panel.hidden = true; return; }
-        const ask = e.target.closest("[data-briefing-ask]");
-        if (ask) { panel.hidden = true; window.RPC_ORIN_API.askInChat({ question: ask.dataset.briefingAsk, view: window.RPC_CURRENT_VIEW || "" }); }
-      });
-      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) panel.hidden = true; });
-    }
     const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "America/Port_of_Spain" }).format(new Date()));
     const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-    panel.innerHTML = `
-      <div class="orin-briefing-head">
-        <div><p class="modal-eyebrow">Sorin · ${esc(b.date)}</p><h3 id="orinBriefingTitle">${greeting} — today's briefing</h3></div>
-        <button type="button" class="modal-close" data-briefing-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
-      </div>
+    const sections = b.sections.length ? b.sections.map((s) => `<details class="orin-briefing-sec${s.alert ? " is-alert" : ""}" ${b.sections.length <= 3 ? "open" : ""}>
+        <summary><strong>${esc(s.title)}</strong><span class="orin-briefing-count">${s.count}</span></summary>
+        <ul>${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}${s.more ? `<li class="orin-fine">…and ${s.more} more</li>` : ""}</ul>
+        <button type="button" class="orin-chip" data-suggest="${esc(s.ask)}">Ask Sorin about this</button>
+      </details>`).join("") : `<p class="orin-fine">${b.totals.openRepairs} repair${b.totals.openRepairs === 1 ? "" : "s"} in progress and ${b.totals.readyForCollection} ready for collection — nothing overdue.</p>`;
+    addMessage("assistant", `<div class="orin-body orin-briefing-msg">
+      <p><strong>${greeting} — today's briefing</strong> <span class="orin-fine">${esc(b.date)}</span></p>
       <p class="orin-briefing-headline">${esc(b.headline)}</p>
-      <div class="orin-briefing-body">
-        ${b.sections.length ? b.sections.map((s) => `<details class="orin-briefing-sec${s.alert ? " is-alert" : ""}" ${b.sections.length <= 3 ? "open" : ""}>
-          <summary><strong>${esc(s.title)}</strong><span class="orin-briefing-count">${s.count}</span></summary>
-          <ul>${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}${s.more ? `<li class="orin-fine">…and ${s.more} more</li>` : ""}</ul>
-          <button type="button" class="orin-chip" data-briefing-ask="${esc(s.ask)}">Ask Sorin about this</button>
-        </details>`).join("") : `<p class="orin-fine">${b.totals.openRepairs} repair${b.totals.openRepairs === 1 ? "" : "s"} in progress and ${b.totals.readyForCollection} ready for collection — nothing overdue.</p>`}
-      </div>
-      <p class="orin-fine orin-briefing-foot">Open it again any time from the search bar (${/Mac|iPhone|iPad/i.test(navigator.platform || "") ? "⌘K" : "Ctrl+K"} → Today's briefing).</p>`;
-    panel.hidden = false;
-    placeBriefing(panel);
-    panel.querySelector("[data-briefing-close]").focus({ preventScroll: true });
+      <div class="orin-briefing-body">${sections}</div>
+    </div>`);
   }
-  // Sits just above the reminders pill and to its left, so it never covers the
-  // pill or Sorin's button; falls back to the corner when there's no pill.
-  function placeBriefing(panel) {
-    if (window.matchMedia("(max-width: 599.98px)").matches) { panel.style.right = panel.style.bottom = ""; return; }
-    const stack = document.getElementById("reminderAlerts");
-    const fab = $("orinFab");
-    const pill = stack && !stack.hidden && stack.getClientRects().length ? stack.getBoundingClientRect() : null;
-    const fabLeft = fab && fab.getClientRects().length ? fab.getBoundingClientRect().left : window.innerWidth;
-    const right = pill ? Math.max(16, window.innerWidth - Math.min(pill.left, fabLeft) + 12) : Math.max(16, window.innerWidth - fabLeft + 16);
-    panel.style.right = right + "px";
-    panel.style.bottom = pill ? Math.max(16, window.innerHeight - pill.top + 12) + "px" : "96px";
-  }
-  window.addEventListener("resize", () => { const p = $("orinBriefing"); if (p && !p.hidden) placeBriefing(p); });
-  function maybeShowBriefing() {
-    const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
-    if (!credential() || !navBtn || navBtn.hidden) return;
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Port_of_Spain" }).format(new Date());
-    if (store.get(BRIEFING_SEEN) === today) return;
-    showBriefing({ auto: true });
-  }
-  // A moment after the app has loaded (and signed in), so it doesn't compete with the first paint.
-  window.addEventListener("load", () => setTimeout(maybeShowBriefing, 2500));
 
   window.RPC_ORIN_API = {
     isQuickReplyKey,
     openModelSwitch,
-    showBriefing: () => showBriefing(),
+    showBriefing,
     available: () => {
       const navBtn = document.querySelector('.nav-btn[data-target="orin"]');
       return !!credential() && !!navBtn && !navBtn.hidden;

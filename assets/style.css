@@ -10244,20 +10244,14 @@ body:has(#view-account:not([hidden]) [data-account-panel-section="forecast"]:not
 .orin-bar-a.is-error { color: #8a1c1c; }
 
 /* ---------- Sorin: today's briefing (assets/orin.js showBriefing) ---------- */
-.orin-briefing { position: fixed; right: 24px; bottom: 96px; z-index: 1200; width: min(420px, calc(100vw - 32px)); max-height: min(70vh, 640px); display: flex; flex-direction: column; background: var(--surface, #fff); color: var(--text); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 48px rgba(20, 20, 40, 0.22); overflow: hidden; }
-.orin-briefing[hidden] { display: none; }
-.orin-briefing-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 6px; }
-.orin-briefing-head h3 { margin: 2px 0 0; font-size: 1.05rem; }
-.orin-briefing-headline { margin: 0; padding: 0 16px 10px; color: var(--text-dim); font-size: 0.9rem; border-bottom: 1px solid var(--border); }
-.orin-briefing-body { overflow-y: auto; padding: 8px 16px; display: grid; gap: 8px; }
+.orin-briefing-headline { margin: 0 0 8px; color: var(--text-dim); font-size: 0.9rem; }
+.orin-briefing-body { display: grid; gap: 8px; }
 .orin-briefing-sec { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; background: var(--bg-soft); }
 .orin-briefing-sec.is-alert { border-color: #e4a43a; }
 .orin-briefing-sec summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
 .orin-briefing-sec summary::-webkit-details-marker { display: none; }
 .orin-briefing-count { min-width: 26px; padding: 1px 8px; border-radius: 999px; background: var(--orin-soft); color: var(--orin-ink); font-weight: 700; font-size: 0.8rem; text-align: center; }
 .orin-briefing-sec ul { margin: 8px 0; padding-left: 18px; font-size: 0.88rem; line-height: 1.45; }
-.orin-briefing-foot { padding: 8px 16px 12px; margin: 0; border-top: 1px solid var(--border); }
-@media (max-width: 599.98px) { .orin-briefing { right: 16px; left: 16px; width: auto; bottom: 88px; } }
 
 /* ---------- Sorin settings: scheduled reports ---------- */
 .orin-report-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
