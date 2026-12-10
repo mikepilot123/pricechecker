@@ -65,7 +65,7 @@ function fakeStream(params) {
       (turn.tools || []).forEach((t, i) => content.push({ type: "tool_use", id: "tu_" + seen.length + "_" + i, name: t.name, input: t.input || {} }));
       return {
         id: "msg_" + seen.length, model: params.model, role: "assistant", content,
-        stop_reason: turn.tools ? "tool_use" : "end_turn",
+        stop_reason: turn.tools ? "tool_use" : turn.cutOff ? "max_tokens" : "end_turn",
         usage: { input_tokens: 2000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       };
     },
@@ -819,6 +819,25 @@ await test("speed: the warm-up call costs nothing, and an answer reports where i
   // The owner PIN being wrong still stops the request before anything is read or spent.
   const bad = await call(orinApi, { action: "ask", question: "hi", ownerPin: "0000" }, ownerCredential);
   assert.equal(bad.payload.ownerPinRejected, true);
+});
+
+await test("a long answer that hits the length limit carries on instead of stopping cut off", async () => {
+  seen.length = 0;
+  script = [{ text: "1. Ann — iPhone 11 (repair #A)\n2. Bob — iPad 9 (repair #B)\n3. Cy — Pix", cutOff: true }, { text: "4. Dee — Pixel 8 (repair #D)\n5. Eli — iPhone 13 (repair #E)" }];
+  const r = await call(orinApi, { action: "ask", question: "list out every existing repair from earliest to soonest", ownerPin: "9876" }, ownerCredential);
+  const done = r.events.find((e) => e.type === "done");
+  assert.ok(done, JSON.stringify(r.events));
+  const text = r.events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+  assert.match(text, /3\. Cy — Pix\n4\. Dee/, "the second part follows on a new line");
+  assert.match(text, /5\. Eli/);
+  assert.ok(!r.events.some((e) => e.type === "note" && /length limit/.test(e.message || "")), "no cut-off warning when it finished");
+  assert.ok(seen.at(-1).max_tokens > seen[0].max_tokens, "the follow-up gets more room");
+  assert.ok(!(seen.at(-1).tools || []).length, "no tools while finishing");
+  // Still cut off after three more rounds: it says so rather than looping forever.
+  script = Array.from({ length: 6 }, () => ({ text: "x. item\n", cutOff: true }));
+  const endless = await call(orinApi, { action: "ask", question: "list out every existing repair again", ownerPin: "9876" }, ownerCredential);
+  assert.ok(endless.events.find((e) => e.type === "done"));
+  assert.ok(script.length >= 1 && script.length <= 2, "one answer and three continuations (plus the title), then it stops");
 });
 
 await test("endpoint: streams an answer; conversations are private to device and role", async () => {
