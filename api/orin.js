@@ -509,7 +509,7 @@ async function streamAnswer(req, res, body, ctx, { settings, startedAt } = {}) {
       editFrom: /^\d+$/.test(String(body.editFrom || "")) ? String(body.editFrom) : "",
     });
   } catch (err) {
-    send({ type: "error", message: String(err?.message || err), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted, message: err.budget?.message } : undefined });
+    send({ type: "error", message: String(err?.message || err), ...(err?.code === "needsAdminMode" ? { code: err.code } : {}), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted, message: err.budget?.message } : undefined });
   }
   res.end();
 }

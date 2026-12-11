@@ -65,7 +65,7 @@ function fakeStream(params) {
       (turn.tools || []).forEach((t, i) => content.push({ type: "tool_use", id: "tu_" + seen.length + "_" + i, name: t.name, input: t.input || {} }));
       return {
         id: "msg_" + seen.length, model: params.model, role: "assistant", content,
-        stop_reason: turn.tools ? "tool_use" : "end_turn",
+        stop_reason: turn.tools ? "tool_use" : turn.cutOff ? "max_tokens" : "end_turn",
         usage: { input_tokens: 2000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       };
     },
@@ -821,6 +821,52 @@ await test("speed: the warm-up call costs nothing, and an answer reports where i
   assert.equal(bad.payload.ownerPinRejected, true);
 });
 
+await test("a long answer that hits the length limit carries on instead of stopping cut off", async () => {
+  seen.length = 0;
+  script = [{ text: "1. Ann — iPhone 11 (repair #A)\n2. Bob — iPad 9 (repair #B)\n3. Cy — Pix", cutOff: true }, { text: "4. Dee — Pixel 8 (repair #D)\n5. Eli — iPhone 13 (repair #E)" }];
+  const r = await call(orinApi, { action: "ask", question: "list out every existing repair from earliest to soonest", ownerPin: "9876" }, ownerCredential);
+  const done = r.events.find((e) => e.type === "done");
+  assert.ok(done, JSON.stringify(r.events));
+  const text = r.events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+  assert.match(text, /3\. Cy — Pix\n4\. Dee/, "the second part follows on a new line");
+  assert.match(text, /5\. Eli/);
+  assert.ok(!r.events.some((e) => e.type === "note" && /length limit/.test(e.message || "")), "no cut-off warning when it finished");
+  assert.ok(seen.at(-1).max_tokens > seen[0].max_tokens, "the follow-up gets more room");
+  assert.ok(!(seen.at(-1).tools || []).length, "no tools while finishing");
+  // Still cut off after three more rounds: it says so rather than looping forever.
+  script = Array.from({ length: 6 }, () => ({ text: "x. item\n", cutOff: true }));
+  const endless = await call(orinApi, { action: "ask", question: "list out every existing repair again", ownerPin: "9876" }, ownerCredential);
+  assert.ok(endless.events.find((e) => e.type === "done"));
+  assert.ok(script.length >= 1 && script.length <= 2, "one answer and three continuations (plus the title), then it stops");
+});
+
+await test("Admin Mode timing out mid-conversation keeps the conversation: unlock and carry on with its context", async () => {
+  script = [{ tools: [{ name: "log_expense", input: { amount: 420, vendor: "Mobile Sentrix (ctx test)", category: "Parts" } }] }, { text: "Saved TT$420 to Mobile Sentrix (Parts, today). Is that Mobilesentrix or MobileSentrix US?" }];
+  const first = await call(orinApi, { action: "ask", question: "log an expense of 420 to mobile sentrix for parts", ownerPin: "9876" }, ownerCredential);
+  const id = first.events.find((e) => e.type === "done").conversationId;
+  // The same device, Admin Mode now off (the owner PIN timed out): the conversation isn't lost or shown to staff.
+  const staff = await call(orinApi, { action: "ask", question: "Mobilesentrix", conversationId: id }, ownerCredential);
+  const error = staff.events.find((e) => e.type === "error");
+  assert.equal(error?.code, "needsAdminMode", JSON.stringify(staff.events));
+  assert.match(error.message, /Turn Admin Mode back on/);
+  // Another device still just gets "not found", with no hint the conversation exists.
+  const other = (await call(orinApi, { action: "ask", question: "Mobilesentrix", conversationId: id }, staffCredential)).events.find((e) => e.type === "error");
+  assert.equal(other.code, undefined);
+  assert.match(other.message, /Conversation not found/);
+  // Back in Admin Mode: the same conversation carries on, with the earlier answer and the expense it logged.
+  seen.length = 0;
+  script = [{ text: "Updated." }];
+  const again = await call(orinApi, { action: "ask", question: "Mobilesentrix", conversationId: id, ownerPin: "9876" }, ownerCredential);
+  assert.equal(again.events.find((e) => e.type === "done")?.conversationId, id);
+  const sent = JSON.stringify(seen.at(-1).messages);
+  assert.match(sent, /Is that Mobilesentrix or MobileSentrix US\?/);
+  assert.match(sent, /expense E[^ ]+ — Mobile Sentrix \(ctx test\) · 420/);
+  // Continuing a cut-off answer on OpenRouter/OpenAI really gets the extra room (they cap output at 2000 otherwise).
+  const { createOpenRouterSession } = await import("../lib/orin/providers/openrouter.js");
+  assert.equal(createOpenRouterSession({ system: "", tools: [], history: [], limits: { maxTokens: 8000 } }).maxTokens, 2000);
+  assert.equal(createOpenRouterSession({ system: "", tools: [], history: [], limits: { maxTokens: 8000, outputCap: 8000 } }).maxTokens, 8000);
+});
+
 await test("endpoint: streams an answer; conversations are private to device and role", async () => {
   script = [{ text: "Hello from Sorin." }];
   const asked = await call(orinApi, { action: "ask", question: "hi", ownerPin: "9876" }, ownerCredential);
@@ -853,7 +899,9 @@ await test("endpoint: switching to Admin Mode carries on the staff conversation;
   assert.equal((await call(orinApi, { action: "conversation", id }, ownerCredential)).status, 404);
   script = [{ text: "x" }];
   const staffAgain = await call(orinApi, { action: "ask", question: "and now?", conversationId: id }, ownerCredential);
-  assert.match(staffAgain.events.find((e) => e.type === "error").message, /Conversation not found/);
+  const staffError = staffAgain.events.find((e) => e.type === "error");
+  assert.equal(staffError.code, "needsAdminMode", "the app asks for Admin Mode instead of losing the conversation");
+  assert.doesNotMatch(staffError.message, /record 2 expenses/, "nothing from the conversation is shown to staff");
   // Another device's staff conversation stays out of reach of this owner.
   script = [{ text: "Staff only." }];
   const other = (await call(orinApi, { action: "ask", question: "hello" }, staffCredential)).events.find((e) => e.type === "done").conversationId;
