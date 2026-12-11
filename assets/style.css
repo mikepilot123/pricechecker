@@ -10640,3 +10640,12 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
   .hm-card > .acct-pill { order: -1; }
   .hm-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---- Unsaved entries survive a refresh (assets/form-drafts.js) --------------- */
+.rpc-draft-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid #b7d4f5; border-radius: var(--radius-md); background: #eef5fd; color: #20456f; font-size: 0.85rem; }
+.rpc-draft-note button { border: 0; background: none; padding: 2px 4px; color: var(--accent); font: 600 0.85rem var(--font-display); cursor: pointer; white-space: nowrap; }
+.rpc-draft-note button:hover { text-decoration: underline; }
+.rpc-draft-resume { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 5100; width: min(460px, calc(100vw - 24px)); display: grid; gap: 8px; padding: 12px 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22); }
+.rpc-draft-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rpc-draft-row > span { flex: 1; min-width: 0; font-size: 0.88rem; }
+.rpc-draft-row button { padding: 6px 12px; font-size: 0.82rem; }
