@@ -279,6 +279,8 @@
     }, 150);
     $("orinInput").addEventListener("blur", closeOnBlur);
     $("orinInput").addEventListener("focus", warm);
+    // What was being typed when the page reloaded.
+    window.RPC_DRAFTS?.restoreInput("orinInput", autosize);
     $("orinStatusQuery").addEventListener("blur", closeOnBlur);
     $("orinStatusQuery").addEventListener("input", filterPicker);
     $("orinStatusQuery").addEventListener("keydown", (e) => {
@@ -1064,7 +1066,7 @@
     if (!editing) setReplyQuote("");
     askedHistory.push(question);
     recallIndex = askedHistory.length;
-    if (textArg == null) { input.value = ""; autosize(); }
+    if (textArg == null) { input.value = ""; autosize(); window.RPC_DRAFTS?.clearInput("orinInput"); }
     const userEl = addUserMessage(question, { quote, mentions: mentioned });
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
     const body = answerEl.querySelector(".orin-body");

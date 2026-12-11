@@ -4421,6 +4421,41 @@
   });
 
   $("newIntakeBtn").addEventListener("click", () => openForm(null));
+
+  // A refresh (or lost power) mid-way through Log device keeps what was typed:
+  // assets/form-drafts.js saves the plain fields; this adds the parts that
+  // aren't (issue chips, accessories, payment method, devices already added,
+  // which step). Photos and videos can't be kept — they're added again.
+  (window.RPC_DRAFT_HOOKS = window.RPC_DRAFT_HOOKS || {}).intakeFormModal = {
+    capture() {
+      if (formStep === 3) syncPaymentCardsToFormDevices();
+      return {
+        step: formStep,
+        issues: buildIssuesString(),
+        accessories: readAccessoryPicker($("fAccessories")),
+        payMethod: formPaymentMethod,
+        devices: formDevices.map(({ media, ...device }) => device),
+      };
+    },
+    apply(data) {
+      if (!data) return;
+      if (data.issues) setIssueTags(data.issues);
+      if (data.accessories) renderAccessoryPicker($("fAccessories"), data.accessories);
+      if (data.payMethod) setFormPaymentMethod(data.payMethod);
+      if (Array.isArray(data.devices) && data.devices.length && !editingId) {
+        formDevices = data.devices.map((device) => ({ ...device, media: [] }));
+        renderAddedDevices();
+      }
+      refreshPaymentMethodField();
+      if (data.step > 1 && data.step < 4) setFormStep(data.step);
+      // Filling the device box in opens its suggestion list; nobody asked for that.
+      const suggestions = $("fDeviceDropdown");
+      if (suggestions) suggestions.hidden = true;
+    },
+    // Once saved the form shows its success screen: nothing left to keep.
+    suppress: () => formStep === 4,
+    reset() { openForm(editingId ? TICKETS.find((t) => t.id === editingId) || null : null); },
+  };
   function setFormStep(step) {
     // Leaving the payment step: capture any edits made in the per-device
     // payment cards before they're rebuilt or hidden.
@@ -5201,6 +5236,7 @@
     renderSuccessInvoice(invoiceData, invoiceError, {
       retry: () => createCheckinInvoice({ tickets: savedTickets, devices: devices.slice(0, savedTickets.length), customerName, phone, email, send: "", invoiceId: invoiceChoice }),
     });
+    window.RPC_DRAFTS?.clear("intakeFormModal");
     setFormStep(4);
     $("doneForm").focus();
     // Fire-and-forget: queued photos/videos upload per ticket while the
