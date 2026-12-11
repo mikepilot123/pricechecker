@@ -37,6 +37,7 @@ import { listReminders, addReminder, updateReminder, deleteReminder, listReminde
 // tile; the historical data and library code are otherwise untouched.
 import { accountSummary } from "../lib/card-payments.js";
 import { cashCountDays, saveCashCount, deleteCashCount } from "../lib/cash-counts.js";
+import * as heldMoney from "../lib/held-money.js";
 import { listBankTransactions, bankAccountSummary, addBankTransaction, updateBankTransaction, deleteBankTransaction, addCashDepositToBank, depositRepairPayment, refundRepairPayment } from "../lib/bank-transactions.js";
 import { listPartsOrders, addPartsOrder, updatePartsOrder, deletePartsOrder, renamePartsShipment, setPartsShipmentPaymentStatus } from "../lib/parts-orders.js";
 import { extractPartsFromPdf } from "../lib/parts-order-extraction.js";
@@ -69,6 +70,25 @@ const SECTION_GUARDED_ACTIONS = {
   listCashCounts: ["accounting"],
   saveCashCount: ["accounting"],
   deleteCashCount: ["accounting"],
+  // Accounting → Custom orders and Staff cash (lib/held-money.js).
+  listCustomOrders: ["accounting"],
+  addCustomOrder: ["accounting"],
+  updateCustomOrder: ["accounting"],
+  deleteCustomOrder: ["accounting"],
+  payCustomOrderSupplier: ["accounting"],
+  refundCustomOrder: ["accounting"],
+  closeCustomOrder: ["accounting"],
+  reopenCustomOrder: ["accounting"],
+  listCashAdvances: ["accounting"],
+  addCashAdvance: ["accounting"],
+  updateCashAdvance: ["accounting"],
+  deleteCashAdvance: ["accounting"],
+  addAdvanceReceipt: ["accounting"],
+  unlinkAdvanceReceipt: ["accounting"],
+  addAdvanceReturn: ["accounting"],
+  undoAdvanceReturn: ["accounting"],
+  writeOffAdvance: ["accounting"],
+  listUnlinkedCashExpenses: ["accounting"],
   listExpenses: ["accounting"],
   deleteExpense: ["accounting"],
   getExpenseCashSync: ["accounting"],
@@ -464,11 +484,34 @@ export default async function handler(req, res) {
     if (action === "deleteCashCount") {
       return res.status(200).json({ ok: true, removed: await deleteCashCount(body) });
     }
+    // Accounting → Custom orders (money held for a customer's order) and
+    // Staff cash (cash handed to staff, and the change to collect back).
+    if (action === "listCustomOrders") return res.status(200).json({ ok: true, ...(await heldMoney.listCustomOrders()) });
+    if (action === "listCashAdvances") return res.status(200).json({ ok: true, ...(await heldMoney.listCashAdvances()) });
+    if (action === "listUnlinkedCashExpenses") return res.status(200).json({ ok: true, expenses: await heldMoney.unlinkedCashExpenses() });
+    const orderWrites = {
+      addCustomOrder: heldMoney.addCustomOrder, updateCustomOrder: heldMoney.updateCustomOrder,
+      payCustomOrderSupplier: heldMoney.payCustomOrderSupplier, refundCustomOrder: heldMoney.refundCustomOrder,
+      closeCustomOrder: heldMoney.closeCustomOrder, reopenCustomOrder: heldMoney.reopenCustomOrder,
+    };
+    if (Object.hasOwn(orderWrites, action)) return res.status(200).json({ ok: true, order: await orderWrites[action](body) });
+    if (action === "deleteCustomOrder") return res.status(200).json({ ok: true, deletedId: await heldMoney.deleteCustomOrder(body) });
+    const advanceWrites = {
+      addCashAdvance: heldMoney.addCashAdvance, updateCashAdvance: heldMoney.updateCashAdvance,
+      addAdvanceReceipt: heldMoney.addAdvanceReceipt, unlinkAdvanceReceipt: heldMoney.unlinkAdvanceReceipt,
+      addAdvanceReturn: heldMoney.addAdvanceReturn, undoAdvanceReturn: heldMoney.undoAdvanceReturn,
+      writeOffAdvance: heldMoney.writeOffAdvance,
+    };
+    if (Object.hasOwn(advanceWrites, action)) return res.status(200).json({ ok: true, advance: await advanceWrites[action](body) });
+    if (action === "deleteCashAdvance") return res.status(200).json({ ok: true, deletedId: await heldMoney.deleteCashAdvance(body) });
     if (action === "listBankTransactions") {
       return res.status(200).json({ ok: true, transactions: await listBankTransactions() });
     }
     if (action === "bankAccountSummary") {
-      return res.status(200).json({ ok: true, summary: await bankAccountSummary() });
+      // With what's held for custom orders and out with staff, so the page
+      // can say how much can actually be spent.
+      const [summary, held] = await Promise.all([bankAccountSummary(), heldMoney.heldMoneySummary()]);
+      return res.status(200).json({ ok: true, summary: { ...summary, held } });
     }
     if (action === "addBankTransaction") {
       return res.status(200).json({ ok: true, transaction: await addBankTransaction(body) });

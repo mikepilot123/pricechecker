@@ -5,7 +5,8 @@
    the day. The closing count is checked against what the drawer should hold:
    the opening count plus the day's cash in, less the day's cash out, from the
    Cash on hand records (cash repair payments, expenses, deposits to the bank).
-   The difference is the day's over/short. The opening is also compared with
+   The difference is the day's over/short. Cash handed to staff
+   (Accounting → Staff cash) is out of the drawer until the change comes back. The opening is also compared with
    the last closing count, so cash that went missing overnight shows up too.
 
    Counting never changes the records. Server: api/intake.js (listCashCounts,
@@ -118,6 +119,7 @@
             <div><dt>Opening count</dt><dd>${today.opening ? money(today.opening.amount) : "—"}</dd></div>
             <div><dt>+ Cash in today</dt><dd>${money(today.cashIn)}</dd></div>
             <div><dt>− Cash out today</dt><dd>${money(today.cashOut)}</dd></div>
+            ${today.withStaff ? `<div><dt>${today.withStaff > 0 ? "− Cash still out with staff" : "+ Cash back from staff"}</dt><dd>${money(Math.abs(today.withStaff))}</dd></div>` : ""}
             <div class="cc-sum-total"><dt>Should be in the drawer</dt><dd>${today.expectedClosing != null ? money(today.expectedClosing) : "—"}</dd></div>
           </dl>
           ${today.closing
@@ -147,7 +149,7 @@
             <td data-label="Opening"><span>${d.opening ? money(d.opening.amount) : "—"}${d.openingGap ? `<small class="${d.openingGap < 0 ? "is-short" : "is-over"}">${d.openingGap < 0 ? "−" : "+"}${money(Math.abs(d.openingGap))} vs last close</small>` : ""}</span></td>
             <td data-label="Cash in">${money(d.cashIn)}</td>
             <td data-label="Cash out">${money(d.cashOut)}</td>
-            <td data-label="Expected">${d.expectedClosing != null ? money(d.expectedClosing) : "—"}</td>
+            <td data-label="Expected"><span>${d.expectedClosing != null ? money(d.expectedClosing) : "—"}${d.withStaff ? `<small>${d.withStaff > 0 ? "after " + money(d.withStaff) + " out with staff" : "with " + money(-d.withStaff) + " back from staff"}</small>` : ""}</span></td>
             <td data-label="Closing">${d.closing ? money(d.closing.amount) : "—"}</td>
             <td data-label="Over/short">${differenceBadge(d.difference) || "—"}</td>
             <td><button type="button" class="ghost-btn cc-row-edit" data-cc-day="${esc(d.date)}">Edit</button></td>

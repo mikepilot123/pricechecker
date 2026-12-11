@@ -10600,3 +10600,43 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
 .orin-inv-preview .oip-totals dt, .orin-inv-preview .oip-totals dd { margin: 0; }
 .orin-inv-preview .oip-balance { font-weight: 700; padding-top: 4px; border-top: 1px solid var(--line, rgba(128,128,128,.25)); }
 .orin-inv-preview .oip-meta { margin: 0; font-size: 12px; opacity: .8; }
+
+/* ---- Accounting → Custom orders and Staff cash (assets/held-money.js) ------- */
+.hm-spend { margin-top: 4px; }
+.hm-spend[hidden] { display: none; }
+.hm-tile-free { border-left: 3px solid var(--price); }
+.hm-tile-free strong { color: var(--price); }
+.hm-tile-held { border-left: 3px solid #b45309; }
+.hm-tile-held strong { color: #b45309; }
+.hm-tile-owed { border-left: 3px solid var(--danger); }
+.hm-tile-owed strong { color: var(--danger); }
+.hm-list { display: grid; gap: 10px; }
+.hm-card { background: var(--card); }
+.hm-card-main { min-width: 0; flex: 1; }
+.hm-card-main > strong { font-weight: 600; }
+.hm-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
+.hm-fig { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #f8fafc; }
+.hm-fig span { font-size: 0.72rem; color: var(--text-dim); }
+.hm-card .hm-fig strong { margin: 0; font: 600 1rem/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
+.hm-fig.is-held { border-color: #f3c78b; background: #fdf3e6; }
+.hm-fig.is-held strong { color: #8a4b0c; }
+.hm-fig.is-free strong { color: var(--price); }
+.hm-fig.is-owed { border-color: #f5b5b0; background: #fdecec; }
+.hm-fig.is-owed strong { color: var(--danger); }
+.hm-sublist { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; font-size: 0.82rem; color: var(--text-dim); }
+.hm-sublist li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hm-sublist li > span { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text); }
+.hm-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 0.78rem; cursor: pointer; }
+.hm-link:hover { text-decoration: underline; }
+.hm-card .ops-row-actions button[disabled] { opacity: 0.45; cursor: not-allowed; }
+.hm-pill-held { background: #fdf3e6; color: #8a4b0c; }
+.hm-pill-owed { background: #fdecec; color: var(--danger); }
+.hm-pill-closed { background: #eef1f5; color: var(--text-dim); }
+.hm-closed { margin-top: 16px; }
+.hm-closed > summary { cursor: pointer; font-weight: 600; color: var(--text-dim); margin-bottom: 10px; }
+.hm-modal { max-width: 560px; }
+@media (max-width: 599.98px) {
+  .hm-card { flex-direction: column; }
+  .hm-card > .acct-pill { order: -1; }
+  .hm-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

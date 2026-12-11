@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap"
         media="print" onload="this.media='all';this.onload=null" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap" /></noscript>
-  <link rel="stylesheet" href="assets/style.css?v=briefing-in-chat-1" />
+  <link rel="stylesheet" href="assets/style.css?v=held-money-1" />
   <!-- Device permissions (assets/device-access.js): apply this browser's last
        known restrictions before first paint, so a restricted device never
        flashes the figures it isn't allowed to see. A signed-in browser with no
@@ -189,6 +189,8 @@
         <button type="button" class="appt-subnav-btn" data-account-panel="expenses" aria-selected="false">Expenses</button>
         <button type="button" class="appt-subnav-btn active" data-account-panel="overview" aria-selected="true">Bank account</button>
         <button type="button" class="appt-subnav-btn" data-account-panel="cashCount" aria-selected="false">Cash count</button>
+        <button type="button" class="appt-subnav-btn" data-account-panel="customOrders" aria-selected="false">Custom orders</button>
+        <button type="button" class="appt-subnav-btn" data-account-panel="staffCash" aria-selected="false">Staff cash</button>
         <button type="button" class="appt-subnav-btn" data-account-panel="forecast" aria-selected="false">Forecast &amp; profit</button>
       </div>
       <!-- Master device only (Settings → Devices): repairs with no expense recorded yet. -->
@@ -526,6 +528,8 @@
       <button type="button" class="appt-subnav-btn" data-account-panel="expenses" role="tab" aria-selected="false">Expenses</button>
       <button type="button" class="appt-subnav-btn active" data-account-panel="overview" role="tab" aria-selected="true">Bank account</button>
       <button type="button" class="appt-subnav-btn" data-account-panel="cashCount" role="tab" aria-selected="false">Cash count</button>
+      <button type="button" class="appt-subnav-btn" data-account-panel="customOrders" role="tab" aria-selected="false">Custom orders</button>
+      <button type="button" class="appt-subnav-btn" data-account-panel="staffCash" role="tab" aria-selected="false">Staff cash</button>
       <button type="button" class="appt-subnav-btn" data-account-panel="forecast" role="tab" aria-selected="false">Forecast &amp; profit</button>
     </div>
     <!-- ---------- Bank account balance ---------- -->
@@ -565,6 +569,26 @@
         </article>
       </div>
 
+      <!-- What can actually be spent: Cash on hand less what's held for custom
+           orders and what's out with staff (lib/held-money.js). -->
+      <div class="acct-tiles hm-spend" id="acctSpend" hidden>
+        <article class="acct-tile hm-tile-free">
+          <p class="dashboard-eyebrow">Cash you can spend</p>
+          <strong id="spendCash">$0.00</strong>
+          <small id="spendCashSub"></small>
+        </article>
+        <article class="acct-tile hm-tile-held acct-tile-clickable" data-go-panel="customOrders" role="button" tabindex="0" aria-label="Open custom orders">
+          <p class="dashboard-eyebrow">Held for custom orders</p>
+          <strong id="spendHeld">$0.00</strong>
+          <small id="spendHeldSub">Can't be spent</small>
+        </article>
+        <article class="acct-tile hm-tile-held acct-tile-clickable" data-go-panel="staffCash" role="button" tabindex="0" aria-label="Open staff cash">
+          <p class="dashboard-eyebrow">Change to collect</p>
+          <strong id="spendStaff">$0.00</strong>
+          <small id="spendStaffSub">Cash out with staff</small>
+        </article>
+      </div>
+
       <!-- Expenses come out of Cash on hand (lib/expenses.js). Older expenses
            recorded before that are brought in only when someone presses Sync now. -->
       <div id="expenseCashSync" class="expense-cash-sync" hidden></div>
@@ -596,6 +620,14 @@
         <p id="bankTransactionCount" class="result-count"></p>
         <div id="bankTransactionList" class="ops-list" aria-live="polite"></div>
       </section>
+    </section>
+
+    <!-- ---------- Money held for custom orders, and cash given to staff (assets/held-money.js; server lib/held-money.js) ---------- -->
+    <section class="appt-panel" data-account-panel-section="customOrders" hidden>
+      <div id="customOrdersMount" aria-live="polite"></div>
+    </section>
+    <section class="appt-panel" data-account-panel-section="staffCash" hidden>
+      <div id="staffCashMount" aria-live="polite"></div>
     </section>
 
     <!-- ---------- Opening and end-of-day cash counts (assets/cash-count.js; server lib/cash-counts.js) ---------- -->
@@ -3136,9 +3168,10 @@
   <script defer src="assets/parts-checker.js?v=parts-checker-12"></script>
   <script defer src="assets/diagnostics.js?v=no-fix-collect-1"></script>
   <script defer src="assets/prices-admin.js?v=all-columns-1"></script>
-  <script defer src="assets/account.js?v=cash-count-1"></script>
+  <script defer src="assets/account.js?v=held-money-1"></script>
   <script defer src="assets/forecast.js?v=forecast-export-1"></script>
-  <script defer src="assets/cash-count.js?v=cash-count-2"></script>
+  <script defer src="assets/cash-count.js?v=held-money-1"></script>
+  <script defer src="assets/held-money.js?v=held-money-1"></script>
   <script defer src="assets/sorin-intelligence.js?v=sorin-name-1"></script>
   <script defer src="assets/orin.js?v=ready-email-2"></script>
   <script defer src="assets/predictive.js?v=business-intelligence-1"></script>
