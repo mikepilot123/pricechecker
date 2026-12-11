@@ -17,7 +17,7 @@
    The prices/intake API and Google Sheet are never touched here — those go
    straight to the network and have their own localStorage fallbacks. */
 
-const VERSION = "ready-email-2";
+const VERSION = "held-money-1";
 const CACHE = `rpc-shell-${VERSION}`;
 
 // How long any single network request may take before we stop waiting and
@@ -55,6 +55,7 @@ const SHELL = [
   "./assets/diagnostics.js",
   "./assets/prices-admin.js",
   "./assets/account.js",
+  "./assets/held-money.js",
   "./assets/forecast.js",
   "./assets/predictive.js",
   "./assets/orin.js",

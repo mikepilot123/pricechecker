@@ -206,6 +206,35 @@
     };
   }
 
+  // What can actually be spent (lib/held-money.js): Cash on hand less what's
+  // held for custom orders and what's out with staff; the bank balance less
+  // what's held there. Only from the server — the offline cache can't know.
+  function renderSpendable(summary) {
+    const strip = $("acctSpend");
+    const held = summary.held;
+    if (!strip) return;
+    strip.hidden = !held;
+    if (!held) return;
+    const setText = (id, value) => { const element = $(id); if (element) element.textContent = value; };
+    const cash = Number(summary.cash?.balance || 0);
+    const inDrawer = cash - held.withStaff;
+    const free = inDrawer - held.heldCash;
+    setText("spendCash", money(free));
+    $("spendCash")?.classList.toggle("money-negative", free < 0);
+    setText("spendCashSub", held.heldCash || held.withStaff
+      ? `${money(inDrawer)} should be in the drawer${held.heldCash ? `, ${money(held.heldCash)} of it held` : ""}`
+      : "All of Cash on hand");
+    setText("spendHeld", money(held.heldCash + held.heldBank));
+    setText("spendHeldSub", held.openOrders
+      ? [held.heldCash ? `${money(held.heldCash)} cash` : "", held.heldBank ? `${money(held.heldBank)} in the bank` : ""].filter(Boolean).join(" · ") + " — can't be spent"
+      : "No custom orders open");
+    setText("spendStaff", money(held.toCollect));
+    setText("spendStaffSub", held.owedToStaff ? `Staff are owed ${money(held.owedToStaff)}` : held.openAdvances ? "Cash out with staff" : "Nothing out with staff");
+    // The bank side: say what's free when some of it is held.
+    if (held.heldBank) setText("bankBalanceSub", `${money(Number(summary.balance || 0) - held.heldBank)} free · ${money(held.heldBank)} held for custom orders`);
+    if (held.withStaff) setText("cashBalanceSub", `${money(held.withStaff)} of it out with staff`);
+  }
+
   function renderBankAccount() {
     const summary = BANK_SUMMARY || bankSummaryFromCache();
     const cash = summary.cash || { balance: 0, lastActivity: null };
@@ -218,6 +247,7 @@
     setText("cashBalanceSub", cash.lastActivity ? `Last activity ${formatDay(cash.lastActivity)}` : "No activity yet");
     $("bankBalance")?.classList.toggle("money-negative", Number(summary.balance) < 0);
     $("cashBalance")?.classList.toggle("money-negative", Number(cash.balance) < 0);
+    renderSpendable(summary);
     // Same transfer either way, but "Deposit to account" reads right while
     // looking at cash on hand — "Deposit cash to bank" only makes sense from
     // the bank side, where "to bank" isn't already implied by the tab you're on.
