@@ -29,6 +29,7 @@ import { buildBriefing, listReports, saveReport, deleteReport, sendReport, descr
 import { undoChange } from "../lib/orin/undo.js";
 import { liveSuggestions } from "../lib/orin/suggestions.js";
 import { saveExpenseDraft, saveExpenseUpdate } from "../lib/orin/expense-draft.js";
+import { readPartsPdf, savePartsShipment } from "../lib/orin/parts-pdf.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
 import { gmailStatus, authUrl, completeLink, disconnectGmail, saveGoogleCredentials, clearGoogleCredentials } from "../lib/gmail-link.js";
 import { scanSupplierMail, supplierOrders, dismissSupplierOrder } from "../lib/orin/supplier-orders.js";
@@ -428,6 +429,23 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, record });
       } catch (err) {
         return res.status(200).json({ ok: false, error: err.message });
+      }
+    }
+    // A supplier order PDF dropped into the chat (Admin Mode only): read it
+    // for the owner's card, then record the shipment from that card.
+    if (action === "readPartsPdf" || action === "savePartsShipment") {
+      if (ownerOnly()) return;
+      if (hidden.includes("partsOrders")) return res.status(403).json({ ok: false, error: "Parts orders aren't available on this device." });
+      const expensesAllowed = !hidden.includes("accounting") && may(settings.permissions, "addExpenses", role);
+      try {
+        if (action === "readPartsPdf") {
+          const draft = await readPartsPdf({ pdfBase64: body.pdfBase64, fileName: body.fileName, documentUrl: body.documentUrl });
+          return res.status(200).json({ ok: true, draft: { ...draft, expensesAllowed } });
+        }
+        const saved = await savePartsShipment(body.shipment || {}, { allowExpenses: expensesAllowed });
+        return res.status(200).json({ ok: true, saved });
+      } catch (err) {
+        return res.status(200).json({ ok: false, error: err.message || "The PDF couldn't be read." });
       }
     }
     if (action === "saveExpenseUpdate") {

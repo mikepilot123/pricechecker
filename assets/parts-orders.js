@@ -844,8 +844,9 @@
     const paymentStatus = group[0].paymentStatus === "collected" ? "pending" : "collected";
     // Reopening a settled shipment back to "pending" is the only toggle
     // direction that would (re-)create an expense — settling one never does.
-    let shouldSync = true;
-    if (paymentStatus === "pending") {
+    // Shipments recorded from a PDF in Sorin already have an expense per part.
+    let shouldSync = !hasOwnPartExpenses(group);
+    if (shouldSync && paymentStatus === "pending") {
       shouldSync = await confirmCreateExpense({ ...shipmentLabelAndTotalTtd(group), cancellable: true });
       if (shouldSync === null) return; // cancelled — leave the status as it was
     }
@@ -871,9 +872,14 @@
   // second shipment on the same batch) always lands on the same expense
   // instead of piling up duplicates; the linked reminder lives and dies with
   // it via lib/expenses.js's own addExpense/updateExpense.
+  // A shipment Sorin recorded from a supplier PDF (lib/orin/parts-pdf.js) has
+  // its own expense per part, linked to each part's repair — a whole-shipment
+  // expense on top would count the same money twice.
+  const hasOwnPartExpenses = (group) => group.length > 0 && group.every((item) => item.source === "sorin-pdf");
+
   async function syncShipmentExpense(batchId, { createIfMissing = true } = {}) {
     const group = PARTS_ORDERS.filter((item) => (item.batchId || item.id) === batchId);
-    if (!group.length) return;
+    if (!group.length || hasOwnPartExpenses(group)) return;
     expenseSyncedBatchIds.add(batchId);
     const expenseId = "EPO" + batchId;
     const paymentStatus = group[0].paymentStatus || "pending";
