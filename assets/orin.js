@@ -240,7 +240,10 @@
               </div>
               <div id="orinMentionList" role="listbox" aria-label="Sorin references"></div>
             </div>
+            <div class="orin-attachments" id="orinAttachments" hidden></div>
             <div class="orin-input-row">
+              <button type="button" class="ghost-btn orin-attach" id="orinAttach" aria-label="Attach a supplier order PDF" title="Attach a supplier order PDF (Admin Mode)" hidden><svg class="icon"><use href="#i-paperclip"></use></svg></button>
+              <input type="file" id="orinAttachInput" accept="application/pdf,.pdf" hidden />
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to mention, / for shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
@@ -249,6 +252,7 @@
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <div class="orin-composer-tools">
               <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (or type /)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
+              <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinPartsPdfBtn" title="Record a supplier order PDF as a parts shipment (Admin Mode)" hidden><svg class="icon" aria-hidden="true"><use href="#i-receipt"></use></svg>Parts PDF</button>
               <button type="button" class="ghost-btn orin-model-switch" id="orinModelSwitch" aria-haspopup="dialog" hidden>Switch model</button>
               <label class="orin-think" id="orinThinkControl" hidden>
                 <input type="checkbox" role="switch" id="orinThinkHarder" />
@@ -259,6 +263,7 @@
         </div>
       </section>`;
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+    bindPartsPdf();
     // Autocomplete was removed: clear the typing history it kept on this device.
     try { window.indexedDB?.deleteDatabase("sorin-autocomplete"); } catch (_) { /* nothing to clear */ }
     $("orinInput").addEventListener("keydown", (e) => {
@@ -370,6 +375,7 @@
     if (intelBtn) intelBtn.hidden = !status?.intelligenceAllowed;
     if (!status?.intelligenceAllowed) intelligence?.close();
     renderThinkControl();
+    renderPartsPdfControls();
   }
 
   function renderBanner() {
@@ -411,7 +417,7 @@
         <p>${role === "owner"
           ? "Ask about performance, profit, cash, customers, stock or what to do next. I'll show my working and the period I looked at."
           : "Ask about repairs, customers, stock, prices or appointments. For financial analysis, the owner can switch on Admin Mode."}</p>
-        <div class="orin-suggestions"><button type="button" class="orin-chip" data-briefing-open>Today's briefing</button></div>
+        <div class="orin-suggestions"><button type="button" class="orin-chip" data-briefing-open>Today's briefing</button>${partsPdfAvailable() ? `<button type="button" class="orin-chip" data-parts-pdf>Record a parts shipment from a PDF</button>` : ""}</div>
         <div class="orin-live" id="orinLive" hidden></div>
         <div class="orin-suggestions" id="orinStaticChips">${suggestionsFor(role).map((q) => `<button type="button" class="orin-chip" data-suggest="${esc(q)}">${esc(q)}</button>`).join("")}</div>
       </div>`;
@@ -847,8 +853,9 @@
     const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
     const all = quickReplies();
     const hit = (r, field) => words.every((w) => r[field].toLowerCase().includes(w));
-    return [...all.filter((r) => hit(r, "name")), ...all.filter((r) => !hit(r, "name") && hit(r, "text"))]
-      .map((r) => ({ type: "quickReply", name: r.name, text: r.text }));
+    const builtIn = partsPdfAvailable() && words.every((w) => `${PARTS_PDF_SHORTCUT.name} ${PARTS_PDF_SHORTCUT.text}`.toLowerCase().includes(w)) ? [PARTS_PDF_SHORTCUT] : [];
+    return [...builtIn, ...[...all.filter((r) => hit(r, "name")), ...all.filter((r) => !hit(r, "name") && hit(r, "text"))]
+      .map((r) => ({ type: "quickReply", name: r.name, text: r.text }))];
   }
   // "/" at the start of a word in the chat box lists saved shortcuts, like "@" lists references.
   // "#…" is replaced by the shortcut picked. Nothing matching (a repair number like "#123")
@@ -879,6 +886,15 @@
     const at = quickCaret || { start: el.value.length, end: el.value.length };
     const start = Math.min(at.start, el.value.length);
     const end = Math.min(Math.max(at.end, start), el.value.length);
+    if (m.builtIn === "partsPdf") {
+      // Takes the typed "/…" out and asks for the PDF; it's read as soon as it's picked.
+      el.setRangeText("", start, end, "end");
+      quickCaret = null;
+      closeMentionMenu();
+      autosize();
+      openPartsPdfPicker({ auto: true });
+      return;
+    }
     // A space between it and the word before, so it never runs into what's already typed.
     const gap = start > 0 && !/\s/.test(el.value[start - 1]) ? " " : "";
     el.setRangeText(gap + m.text, start, end, "end");
@@ -1048,6 +1064,7 @@
   async function send(textArg, opts = {}) {
     const input = $("orinInput");
     if (dictation) { stopDictation(true); }
+    if (attachedPdf && !opts.voiceMode && !opts.edit && textArg == null) return sendPartsPdf(attachedPdf, input.value.trim());
     const question = String(textArg ?? input.value).trim();
     const spoken = !!opts.voiceMode;
     unlockSpeech();
@@ -1337,6 +1354,13 @@
     const undo = e.target.closest("[data-undo]");
     if (undo) { onUndoClick(undo); return; }
     if (e.target.closest("[data-briefing-open]")) { $("orinThread")?.querySelector(".orin-empty")?.remove(); renderBriefing(); return; }
+    if (e.target.closest("[data-parts-pdf]")) { openPartsPdfPicker({ auto: true }); return; }
+    const goTo = e.target.closest("[data-open-parts-orders], [data-open-expenses]");
+    if (goTo) {
+      if (isDocked()) closeDock();
+      window.RPC_SHOW_VIEW?.(goTo.hasAttribute("data-open-expenses") ? "expenses" : "partsOrders");
+      return;
+    }
     const chip = e.target.closest("[data-suggest]");
     if (chip) { send(chip.dataset.suggest); return; }
     const copy = e.target.closest("[data-copy]");
@@ -2299,6 +2323,250 @@
   }
 
   // ---- Expenses Sorin prepared: nothing is saved until the owner taps Save ----------
+  // ---- Supplier order PDFs → a parts shipment (Admin Mode only) -----------------
+  // A PDF attached in the chat (the paperclip, the "Parts PDF" chip, or the
+  // built-in "/" shortcut) is read on the server (lib/orin/parts-pdf.js) into a
+  // card: every line becomes a parts order in one shipment with the PDF kept
+  // as its document, and each ticked line a Parts expense linked to its repair.
+  // Nothing is saved until Save is pressed on the card.
+  const PARTS_PDF_MAX_BYTES = 2.5 * 1024 * 1024;
+  const PARTS_UPLOAD_URL = ORIN_URL.replace(/\/orin$/, "/parts-order-upload");
+  const PARTS_PDF_SHORTCUT = { type: "quickReply", builtIn: "partsPdf", name: "Record parts shipment from PDF", text: "Attach a supplier order PDF — Sorin adds it to Parts orders as a shipment and turns each part into an expense you can link to a repair." };
+  let attachedPdf = null;
+  let partsPdfAuto = false;
+  const partsPdfAvailable = () => status?.role === "owner" && !!ownerPin() && !window.RPC_DEVICE_ACCESS?.isHidden?.("partsOrders");
+  const fileSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+
+  function renderPartsPdfControls() {
+    const on = partsPdfAvailable();
+    if ($("orinAttach")) $("orinAttach").hidden = !on;
+    if ($("orinPartsPdfBtn")) $("orinPartsPdfBtn").hidden = !on;
+    if (!on && attachedPdf) { attachedPdf = null; renderAttachments(); }
+  }
+  function renderAttachments() {
+    const box = $("orinAttachments");
+    if (!box) return;
+    box.hidden = !attachedPdf;
+    box.innerHTML = attachedPdf ? `<span class="orin-attach-chip"><svg class="icon" aria-hidden="true"><use href="#i-receipt"></use></svg>
+      <span><strong>${esc(attachedPdf.name)}</strong><small>${esc(fileSize(attachedPdf.size))} · press Send to read it as a parts shipment</small></span>
+      <button type="button" data-unattach aria-label="Remove ${esc(attachedPdf.name)}">×</button></span>` : "";
+  }
+  function openPartsPdfPicker({ auto = false } = {}) {
+    if (!partsPdfAvailable()) { window.RPC_TOAST?.("Turn on Admin Mode to send Sorin a PDF."); return; }
+    if (busy) { window.RPC_TOAST?.("Sorin is still answering."); return; }
+    partsPdfAuto = auto;
+    $("orinAttachInput").value = "";
+    $("orinAttachInput").click();
+  }
+  function bindPartsPdf() {
+    $("orinAttach").addEventListener("click", () => openPartsPdfPicker({ auto: false }));
+    $("orinPartsPdfBtn").addEventListener("mousedown", (e) => e.preventDefault());
+    $("orinPartsPdfBtn").addEventListener("click", () => openPartsPdfPicker({ auto: true }));
+    $("orinAttachments").addEventListener("click", (e) => {
+      if (e.target.closest("[data-unattach]")) { attachedPdf = null; renderAttachments(); $("orinInput").focus(); }
+    });
+    $("orinAttachInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) { window.RPC_TOAST?.("Sorin only takes PDF files."); return; }
+      if (file.size > PARTS_PDF_MAX_BYTES) { window.RPC_TOAST?.("That PDF is over 2.5MB — compress or split it, then try again."); return; }
+      if (partsPdfAuto) { partsPdfAuto = false; sendPartsPdf(file, $("orinInput").value.trim()); return; }
+      attachedPdf = file;
+      renderAttachments();
+      $("orinInput").focus();
+    });
+  }
+  function readPdfBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Couldn't read that PDF."));
+      reader.onload = () => resolve(String(reader.result || "").replace(/^data:[^,]*,/, ""));
+      reader.readAsDataURL(file);
+    });
+  }
+  // Keeps the PDF with the shipment (Parts orders shows it). Best effort: if
+  // file storage isn't available the parts are still recorded.
+  async function uploadPartsPdf(file) {
+    const res = await fetch(PARTS_UPLOAD_URL, {
+      method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ pin: credential(), batchId: "sorin-" + Date.now().toString(36), filename: file.name, contentType: "application/pdf", size: file.size }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.uploadUrl) throw new Error(data.error || "Upload unavailable");
+    const put = await fetch(data.uploadUrl, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: file });
+    if (!put.ok) throw new Error("Upload failed");
+    return data.url || "";
+  }
+
+  async function sendPartsPdf(file, note = "") {
+    if (!partsPdfAvailable()) { window.RPC_TOAST?.("Turn on Admin Mode to send Sorin a PDF."); return { raw: "", error: "Admin Mode is off." }; }
+    if (busy) return { raw: "", error: "Sorin is still answering." };
+    attachedPdf = null;
+    renderAttachments();
+    const input = $("orinInput");
+    input.value = "";
+    autosize();
+    window.RPC_DRAFTS?.clearInput("orinInput");
+    const mentioned = takeMentions() || [];
+    const userText = note || "Record this parts shipment";
+    const userEl = addUserMessage(userText, { mentions: mentioned });
+    userEl.querySelector(".orin-user-foot")?.remove(); // a re-send needs the file again
+    userEl.querySelector(".orin-user-text").insertAdjacentHTML("afterend", `<p class="orin-attach-line"><svg class="icon" aria-hidden="true"><use href="#i-receipt"></use></svg>${esc(file.name)} · ${esc(fileSize(file.size))}</p>`);
+    const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Reading ${esc(file.name)}…</span></p>`, "is-streaming");
+    busy = new AbortController();
+    $("orinSend").disabled = true;
+    try {
+      const [pdfBase64, documentUrl] = await Promise.all([readPdfBase64(file), uploadPartsPdf(file).catch(() => "")]);
+      const { draft } = await post({ action: "readPartsPdf", pdfBase64, fileName: file.name, documentUrl });
+      answerEl.classList.remove("is-streaming");
+      const n = draft.lines.length;
+      const total = draft.lines.reduce((sum, l) => sum + l.quantity * l.unitCost, 0);
+      const intro = n
+        ? `I read **${draft.fileName || file.name}**${draft.vendor ? ` from **${draft.vendor}**` : ""}: ${n} part${n === 1 ? "" : "s"}, US$${total.toFixed(2)} in all${draft.taxAmount ? ` (US$${Number(draft.taxAmount).toFixed(2)} tax split across the parts)` : ""}. Check them below, link each part to its repair, and save — nothing is recorded until you do.`
+        : `I couldn't find any parts in **${draft.fileName || file.name}**. Add them below and save, or try another PDF.`;
+      answerEl.innerHTML = `<div class="orin-body">${renderMarkdown(intro)}</div>`;
+      answerEl.appendChild(partsShipmentCard(draft, { mentioned, userText: `${userText} [PDF: ${file.name}]` }));
+      return { raw: intro };
+    } catch (err) {
+      answerEl.classList.remove("is-streaming");
+      answerEl.innerHTML = `<p class="orin-error">${esc(err.message || "The PDF couldn't be read.")}</p><div class="orin-suggestions"><button type="button" class="orin-chip" data-parts-pdf>Try another PDF</button></div>`;
+      return { raw: "", error: err.message };
+    } finally {
+      busy = null;
+      $("orinSend").disabled = false;
+    }
+  }
+
+  function partsShipmentCard(draft, { mentioned = [], userText = "" } = {}) {
+    const repairs = draft.repairs || [];
+    const byId = new Map(repairs.map((r) => [r.id, r]));
+    const mentionedIds = mentioned.filter((m) => m.type === "repair" && m.id).map((m) => String(m.id));
+    // A repair the owner @-mentioned is their pick; a suggestion is only a hint.
+    const preset = mentionedIds.length === 1 ? mentionedIds[0] : "";
+    const label = (r) => `#${r.id} · ${r.customer || "No name"} — ${r.device || "Device"}${r.repair ? ` (${r.repair})` : ""} · ${r.status}`;
+    const opt = (id, picked) => `<option value="${esc(id)}" ${id === picked ? "selected" : ""}>${esc(byId.get(id) ? label(byId.get(id)) : "#" + id)}</option>`;
+    const repairSelect = (line) => {
+      const picked = line.ticketId ?? preset;
+      const top = [...new Set([...mentionedIds, ...(line.suggested || [])])];
+      const rest = repairs.filter((r) => !top.includes(r.id)).map((r) => r.id);
+      return `<span class="select-wrap"><select class="text-input select-input" data-pp="ticketId" aria-label="Repair this part is for">
+        <option value="">No repair</option>
+        ${top.length ? `<optgroup label="${mentionedIds.length ? "Mentioned / suggested" : "Suggested — looks like it's for"}">${top.map((id) => opt(id, picked)).join("")}</optgroup>` : ""}
+        <optgroup label="Open repairs">${rest.map((id) => opt(id, picked)).join("")}</optgroup>
+      </select></span>`;
+    };
+    const card = document.createElement("div");
+    card.className = "orin-expense-card orin-parts-card";
+    let lines = draft.lines.length ? draft.lines.map((l) => ({ ...l })) : [{ part: "", quantity: 1, unitCost: 0, suggested: [] }];
+    const allowExpenses = draft.expensesAllowed !== false;
+    const rowHtml = (l, i) => `<div class="orin-parts-row" data-pp-row="${i}">
+        <label class="orin-parts-part"><span>Part</span><input class="text-input" data-pp="part" maxlength="300" value="${esc(l.part)}" placeholder="Part description" /></label>
+        <label><span>Qty</span><input class="text-input" type="number" min="1" step="1" data-pp="quantity" value="${esc(l.quantity)}" /></label>
+        <label><span>Unit cost</span><input class="text-input" type="number" min="0" step="0.01" data-pp="unitCost" value="${esc(l.unitCost)}" /></label>
+        <label class="orin-parts-repair"><span>Repair${l.suggested?.length && !mentionedIds.length ? ` <em class="orin-parts-hint">suggestion available</em>` : ""}</span>${repairSelect(l)}</label>
+        <label class="orin-parts-exp"><input type="checkbox" data-pp="expense" ${allowExpenses && l.expense !== false ? "checked" : ""} ${allowExpenses ? "" : "disabled"} /><span>Expense <small data-pp-ttd></small></span></label>
+        <button type="button" class="ghost-btn orin-parts-remove" data-pp-remove aria-label="Remove this part">×</button>
+      </div>`;
+    card.innerHTML = `
+      <p class="field-label">Parts shipment — waiting for your confirmation</p>
+      <div class="orin-expense-grid">
+        <label class="orin-expense-wide"><span>Shipment name</span><input class="text-input" data-ps="shipmentName" maxlength="160" value="${esc(draft.shipmentName)}" /></label>
+        <label><span>Supplier</span><input class="text-input" data-ps="vendor" maxlength="120" value="${esc(draft.vendor)}" placeholder="Supplier" /></label>
+        <label><span>Ordered on</span><input class="text-input" type="date" data-ps="orderedOn" value="${esc(draft.orderedOn)}" /></label>
+        <label><span>Prices are in</span><span class="select-wrap"><select class="text-input select-input" data-ps="currency"><option value="USD" selected>US$</option><option value="TTD">TT$</option></select></span></label>
+        <label data-ps-rate-wrap><span>US$1 = TT$</span><input class="text-input" type="number" min="0.01" step="0.01" data-ps="rate" value="${esc(draft.rate)}" /></label>
+      </div>
+      <div class="orin-parts-rows" data-pp-rows></div>
+      <button type="button" class="ghost-btn orin-parts-add" data-pp-add>+ Add a part</button>
+      <p class="orin-parts-total" data-pp-total></p>
+      <p class="orin-fine">Saving adds these to Parts orders as one shipment${draft.documentUrl ? " with the PDF attached" : ""}. Each ticked part becomes a Parts expense in TT$ (it comes off Cash on hand, like any expense) linked to its repair; linked repairs that hadn't got this far move to Part Ordered.${allowExpenses ? "" : " Expenses aren't available on this device, so only the parts are recorded."}</p>
+      <p class="orin-error" data-pp-error hidden></p>
+      <div class="orin-note-actions"><button type="button" class="ghost-btn" data-pp-cancel>Discard</button><button type="button" class="primary-btn" data-pp-save>Save shipment</button></div>`;
+    const rowsEl = card.querySelector("[data-pp-rows]");
+    const read = () => {
+      card.querySelectorAll("[data-pp-row]").forEach((row) => {
+        const l = lines[Number(row.dataset.ppRow)];
+        if (!l) return;
+        const v = (k) => row.querySelector(`[data-pp="${k}"]`);
+        l.part = v("part").value;
+        l.quantity = Math.max(1, Math.round(Number(v("quantity").value) || 1));
+        l.unitCost = Math.max(0, Number(v("unitCost").value) || 0);
+        l.ticketId = v("ticketId").value;
+        l.expense = v("expense").checked;
+      });
+    };
+    const head = () => {
+      const q = (k) => card.querySelector(`[data-ps="${k}"]`);
+      return { shipmentName: q("shipmentName").value.trim(), vendor: q("vendor").value.trim(), orderedOn: q("orderedOn").value, currency: q("currency").value, rate: Number(q("rate").value) || 0 };
+    };
+    const totals = () => {
+      read();
+      const h = head();
+      const rate = h.currency === "TTD" ? 1 : h.rate || 0;
+      const cur = h.currency === "TTD" ? "TT$" : "US$";
+      card.querySelector("[data-ps-rate-wrap]").hidden = h.currency === "TTD";
+      let order = 0;
+      let exp = 0;
+      let expN = 0;
+      card.querySelectorAll("[data-pp-row]").forEach((row) => {
+        const l = lines[Number(row.dataset.ppRow)];
+        const lineTotal = l.quantity * l.unitCost;
+        order += lineTotal;
+        const ttd = Math.round(lineTotal * rate * 100) / 100;
+        row.querySelector("[data-pp-ttd]").textContent = l.expense && ttd > 0 ? `TT$${ttd.toFixed(2)}` : "";
+        if (l.expense && ttd > 0) { exp += ttd; expN += 1; }
+      });
+      card.querySelector("[data-pp-total]").textContent = `${lines.length} part${lines.length === 1 ? "" : "s"} · order ${cur}${order.toFixed(2)}${expN ? ` · ${expN} expense${expN === 1 ? "" : "s"} TT$${exp.toFixed(2)}` : ""}`;
+    };
+    const renderRows = () => { rowsEl.innerHTML = lines.map(rowHtml).join(""); totals(); };
+    renderRows();
+    card.addEventListener("input", totals);
+    card.addEventListener("change", totals);
+    card.querySelector("[data-pp-add]").onclick = () => { read(); lines.push({ part: "", quantity: 1, unitCost: 0, suggested: [], ticketId: preset }); renderRows(); rowsEl.querySelector("[data-pp-row]:last-child [data-pp=part]")?.focus(); };
+    rowsEl.addEventListener("click", (e) => {
+      const rm = e.target.closest("[data-pp-remove]");
+      if (!rm) return;
+      read();
+      lines.splice(Number(rm.closest("[data-pp-row]").dataset.ppRow), 1);
+      if (!lines.length) lines.push({ part: "", quantity: 1, unitCost: 0, suggested: [] });
+      renderRows();
+    });
+    card.querySelector("[data-pp-cancel]").onclick = () => { card.outerHTML = `<p class="orin-note">Shipment discarded — nothing was saved.</p>`; };
+    card.querySelector("[data-pp-save]").onclick = async () => {
+      read();
+      const err = card.querySelector("[data-pp-error]");
+      const btn = card.querySelector("[data-pp-save]");
+      const h = head();
+      const keep = lines.filter((l) => l.part.trim());
+      err.hidden = true;
+      if (!keep.length) { err.textContent = "Add at least one part with a description."; err.hidden = false; return; }
+      btn.disabled = true;
+      btn.textContent = "Saving…";
+      try {
+        const { saved } = await post({ action: "savePartsShipment", shipment: { batchId: draft.batchId, documentUrl: draft.documentUrl, ...h, lines: keep.map(({ part, quantity, unitCost, ticketId, expense }) => ({ part: part.trim(), quantity, unitCost, ticketId: ticketId || "", expense: allowExpenses && expense })) } });
+        const cur = saved.currency === "TTD" ? "TT$" : "US$";
+        const linked = [...new Set(saved.parts.map((p) => p.ticketId).filter(Boolean))];
+        const receipt = `✓ Shipment “${saved.shipmentName}” saved to Parts orders: ${saved.parts.length} part${saved.parts.length === 1 ? "" : "s"}, ${cur}${Number(saved.totalOrder).toFixed(2)}${saved.documentUrl ? ", PDF attached" : ""}.`
+          + (saved.expenses.length ? ` ${saved.expenses.length} expense${saved.expenses.length === 1 ? "" : "s"} recorded (TT$${Number(saved.expensesTotal).toFixed(2)}).` : " No expenses recorded.")
+          + (linked.length ? ` Linked to repair${linked.length === 1 ? "" : "s"} ${linked.map((id) => "#" + id).join(", ")}.` : "")
+          + (saved.repairsMarkedPartOrdered.length ? ` ${saved.repairsMarkedPartOrdered.map((id) => "#" + id).join(", ")} moved to Part Ordered.` : "");
+        card.outerHTML = `<p class="orin-note-saved">${esc(receipt)}</p><div class="orin-suggestions"><button type="button" class="orin-chip" data-open-parts-orders>Open Parts orders</button>${saved.expenses.length ? `<button type="button" class="orin-chip" data-open-expenses>Open Expenses</button>` : ""}</div>`;
+        window.RPC_TOAST?.("Parts shipment saved.", { tone: "success" });
+        sorinChanged(["partsOrders", "expenses", "tickets"]);
+        // Kept in the conversation like any other turn.
+        post({ action: "liveSave", conversationId, user: userText, assistant: receipt, model: "parts-pdf" })
+          .then((r) => { if (r.conversationId) conversationId = r.conversationId; loadConversations(); }).catch(() => {});
+      } catch (e) {
+        err.textContent = e.message || "The shipment couldn't be saved.";
+        err.hidden = false;
+        btn.disabled = false;
+        btn.textContent = "Save shipment";
+      }
+    };
+    return card;
+  }
+
   function expenseCard(d) {
     const card = document.createElement("div");
     card.className = "orin-expense-card";

@@ -9922,6 +9922,39 @@ body.orin-vm-open { overflow: hidden; }
 .orin-expense-card .orin-error[hidden] { display: none; }
 @media (max-width: 480px) { .orin-expense-grid { grid-template-columns: 1fr; } .orin-expense-wide { grid-column: auto; } }
 
+/* Sorin: a supplier order PDF → parts shipment (Admin Mode) */
+.orin-attach { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+.orin-attach .icon { width: 20px; height: 20px; }
+.orin-attach[hidden], .orin-attachments[hidden], #orinPartsPdfBtn[hidden] { display: none; }
+.orin-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.orin-attach-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 6px 6px 10px; border: 1px solid var(--orin); border-radius: 12px; background: var(--orin-soft); color: var(--orin-ink); font-size: 0.82rem; }
+.orin-attach-chip > span { display: grid; min-width: 0; }
+.orin-attach-chip strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orin-attach-chip small { color: var(--text-dim); }
+.orin-attach-chip .icon { width: 18px; height: 18px; flex: none; }
+.orin-attach-chip button { border: 0; background: none; font-size: 1.1rem; line-height: 1; padding: 2px 6px; cursor: pointer; color: inherit; }
+.orin-attach-line { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 0.8rem; opacity: 0.85; }
+.orin-attach-line .icon { width: 14px; height: 14px; }
+.orin-parts-card .orin-expense-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.orin-parts-card .orin-expense-wide { grid-column: span 2; }
+.orin-parts-card [hidden] { display: none !important; }
+.orin-parts-rows { display: grid; gap: 8px; }
+.orin-parts-row { display: grid; grid-template-columns: minmax(0, 2.2fr) 64px 96px minmax(0, 2fr) auto auto; gap: 8px; align-items: end; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; }
+.orin-parts-row label { display: grid; gap: 3px; font-size: 0.78rem; color: var(--text-dim); min-width: 0; }
+.orin-parts-row select { width: 100%; }
+.orin-parts-hint { font-style: normal; color: var(--orin-ink); font-weight: 600; }
+.orin-parts-exp { display: flex !important; align-items: center; gap: 6px; min-height: 40px; white-space: nowrap; }
+.orin-parts-exp span { display: grid; }
+.orin-parts-exp small { color: var(--text); font-variant-numeric: tabular-nums; }
+.orin-parts-remove { min-height: 40px; padding: 0 10px; }
+.orin-parts-add { justify-self: start; }
+.orin-parts-total { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .orin-parts-card .orin-expense-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .orin-parts-row { grid-template-columns: 1fr 1fr; }
+  .orin-parts-part, .orin-parts-repair { grid-column: 1 / -1; }
+}
+
 /* Expenses: the repair an expense was spent on, with that repair's spend and profit */
 .expense-repair-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: var(--bg-soft); font-size: 0.86rem; }
 .expense-repair-link .link-btn { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent, #2f5bd3); cursor: pointer; text-align: left; }
