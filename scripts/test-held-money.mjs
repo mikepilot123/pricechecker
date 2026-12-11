@@ -1,5 +1,5 @@
 // Accounting → Custom orders and Staff cash (lib/held-money.js) against
-// PGlite: money held for a custom order and what's free to spend, cash given
+// PGlite: money set aside for custom orders and what's free to spend, cash given
 // to staff and the change to collect back, and how both show in the Bank
 // account summary and the cash count.
 import { registerHooks } from "node:module";
@@ -49,82 +49,113 @@ await ok({ action: "addBankTransaction", kind: "deposit", accountType: "cash", a
 await ok({ action: "addBankTransaction", kind: "deposit", accountType: "bank", amount: 5000, category: "Opening" });
 
 let order;
-await test("a custom order's payment goes into Cash on hand and is held, not free to spend", async () => {
+const orderMoney = async () => (await ok({ action: "listCustomOrders" })).money;
+
+await test("a custom order sets money aside without touching Cash on hand or the bank", async () => {
+  // Older clients still send accountType / recordPayment: they're ignored.
   order = (await ok({ action: "addCustomOrder", requestId: "o1", customer: "Anita Singh", item: "MacBook Air A2337 screen", amount: 1800, accountType: "cash", recordPayment: true })).order;
   assert.equal(order.held, 1800);
-  assert.equal(order.recordedPayment, true);
+  assert.equal(order.recordedPayment, false);
   const s = await summary();
-  assert.equal(s.cash.balance, 2800, "the payment is in Cash on hand");
-  assert.equal(s.held.heldCash, 1800);
-  assert.equal(s.held.heldBank, 0);
+  assert.equal(s.cash.balance, 1000, "Cash on hand is unchanged");
+  assert.equal(s.balance, 5000, "the bank is unchanged");
+  assert.equal(s.held.allocated, 1800);
+  assert.equal(s.held.openOrders, 1);
+  const m = await orderMoney();
+  assert.equal(m.available, 6000);
+  assert.equal(m.allocated, 1800);
+  assert.equal(m.canSpend, 4200, "cash + bank less what's set aside");
   // Saving the same form twice (a retry) records it once.
-  await ok({ action: "addCustomOrder", requestId: "o1", customer: "Anita Singh", item: "MacBook Air A2337 screen", amount: 1800, accountType: "cash", recordPayment: true });
-  assert.equal((await summary()).cash.balance, 2800);
-  assert.equal((await ok({ action: "listCustomOrders" })).orders.length, 1);
+  await ok({ action: "addCustomOrder", requestId: "o1", customer: "Anita Singh", item: "MacBook Air A2337 screen", amount: 1800 });
+  const list = await ok({ action: "listCustomOrders" });
+  assert.equal(list.orders.length, 1);
+  assert.equal(list.totals.open, 1);
+  assert.equal(list.totals.collected, 1800);
 });
 
-await test("a payment already taken on the repair isn't added again", async () => {
-  const bank = (await ok({ action: "addCustomOrder", customer: "Ravi", item: "Galaxy Fold hinge", amount: 600, accountType: "bank", recordPayment: false })).order;
-  const s = await summary();
-  assert.equal(s.balance, 5000, "nothing new in the bank");
-  assert.equal(s.held.heldBank, 600);
-  await ok({ action: "deleteCustomOrder", id: bank.id });
-  assert.equal((await summary()).held.heldBank, 0);
-});
-
-await test("paying the supplier spends from the held money and comes off Cash on hand", async () => {
+await test("a supplier payment is tracked on the order, and not logged anywhere else unless asked", async () => {
   order = (await ok({ action: "payCustomOrderSupplier", id: order.id, requestId: "p1", amount: 1250, vendor: "Laptop Parts Ltd" })).order;
   assert.equal(order.spent, 1250);
   assert.equal(order.held, 550);
-  assert.equal(order.expenses.length, 1);
+  assert.equal(order.payments.length, 1);
+  await ok({ action: "payCustomOrderSupplier", id: order.id, requestId: "p1", amount: 1250, vendor: "Laptop Parts Ltd" });
+  assert.equal((await ok({ action: "listCustomOrders" })).orders[0].spent, 1250, "a retry counts once");
+  assert.equal((await summary()).cash.balance, 1000);
+  const { expenses } = await ok({ action: "listExpenses" });
+  assert.ok(!expenses.some((e) => e.vendor === "Laptop Parts Ltd"), "not an expense");
+  assert.equal((await orderMoney()).canSpend, 5450);
+});
+
+await test("a supplier payment can also be logged under Expenses, from cash or the bank", async () => {
+  order = (await ok({ action: "payCustomOrderSupplier", id: order.id, requestId: "p2", amount: 100, vendor: "Courier", recordAs: "cash" })).order;
+  order = (await ok({ action: "payCustomOrderSupplier", id: order.id, requestId: "p3", amount: 50, vendor: "Online store", recordAs: "bank" })).order;
+  assert.equal(order.spent, 1400);
+  assert.equal(order.held, 400);
+  assert.equal(order.payments.length, 3);
+  assert.equal(order.expenses.length, 2);
   const s = await summary();
-  assert.equal(s.cash.balance, 1550);
-  assert.equal(s.held.heldCash, 550);
+  assert.equal(s.cash.balance, 900);
+  assert.equal(s.balance, 4950);
   const { expenses } = await ok({ action: "listExpenses" });
-  const expense = expenses.find((e) => e.vendor === "Laptop Parts Ltd");
-  assert.ok(expense, "the supplier payment is an expense");
-  assert.equal(expense.category, "Parts");
-  assert.match(expense.notes, /Custom order for Anita Singh/);
+  const courier = expenses.find((e) => e.vendor === "Courier");
+  assert.equal(courier.category, "Parts");
+  assert.match(courier.notes, /Custom order for Anita Singh/);
+  // What's free is the same either way: the money was already set aside.
+  assert.equal((await orderMoney()).canSpend, 900 + 4950 - 400);
 });
 
-await test("a refund can't be more than what's still held", async () => {
-  await fails({ action: "refundCustomOrder", id: order.id, amount: 600 }, /Only \$550\.00 is still held/);
+await test("refunds come off what's set aside, and entries can be removed", async () => {
+  await fails({ action: "refundCustomOrder", id: order.id, amount: 401 }, /Only \$400\.00 is still set aside/);
   order = (await ok({ action: "refundCustomOrder", id: order.id, requestId: "r1", amount: 50 })).order;
-  assert.equal(order.refunded, 50);
-  assert.equal(order.held, 500);
-  assert.equal((await summary()).cash.balance, 1500);
-  // A retried refund isn't paid twice.
   await ok({ action: "refundCustomOrder", id: order.id, requestId: "r1", amount: 50 });
-  assert.equal((await summary()).cash.balance, 1500);
-  const { expenses } = await ok({ action: "listExpenses" });
-  assert.ok(!expenses.some((e) => /refund/i.test(e.vendor)), "a refund isn't an expense");
+  order = (await ok({ action: "listCustomOrders" })).orders[0];
+  assert.equal(order.refunded, 50, "a retried refund counts once");
+  assert.equal(order.held, 350);
+  assert.equal((await summary()).cash.balance, 900, "a refund doesn't touch Cash on hand");
+  order = (await ok({ action: "removeCustomOrderEntry", id: order.id, entryId: "p1" })).order;
+  assert.equal(order.held, 1600);
+  const logged = order.payments.find((p) => p.kind === "expense");
+  await fails({ action: "removeCustomOrderEntry", id: order.id, entryId: logged.id }, /under Expenses/);
+  order = (await ok({ action: "removeCustomOrderEntry", id: order.id, entryId: "r1" })).order;
+  assert.equal(order.held, 1650);
+  order = (await ok({ action: "refundCustomOrder", id: order.id, requestId: "r2", amount: 50 })).order;
+  assert.equal(order.held, 1600);
 });
 
-await test("closing the order frees what's left; reopening holds it again", async () => {
+await test("closing the order frees what's left; reopening sets it aside again", async () => {
   order = (await ok({ action: "closeCustomOrder", id: order.id })).order;
   assert.equal(order.status, "closed");
   assert.equal(order.held, 0);
-  assert.equal(order.released, 500);
-  assert.equal((await summary()).held.heldCash, 0);
+  assert.equal(order.released, 1600);
+  assert.equal((await summary()).held.allocated, 0);
   await fails({ action: "payCustomOrderSupplier", id: order.id, amount: 10, vendor: "X" }, /closed/);
   order = (await ok({ action: "reopenCustomOrder", id: order.id })).order;
-  assert.equal(order.held, 500);
+  assert.equal(order.held, 1600);
 });
 
-await test("editing the amount moves the payment it recorded; deleting removes it", async () => {
+await test("editing and deleting an order changes only what's set aside", async () => {
   order = (await ok({ action: "updateCustomOrder", id: order.id, amount: 2000 })).order;
-  assert.equal(order.held, 700);
-  assert.equal((await summary()).cash.balance, 1700);
+  assert.equal(order.held, 1800);
   await ok({ action: "deleteCustomOrder", id: order.id });
   const s = await summary();
-  // 1000 float − 1250 supplier + 0 payment (removed) − 50 refund = −300
-  assert.equal(s.cash.balance, -300);
-  assert.equal(s.held.heldCash, 0);
+  assert.equal(s.held.allocated, 0);
+  assert.equal(s.cash.balance, 900, "expenses already logged stay");
+});
+
+await test("an older order that added its payment to Cash on hand keeps it in step", async () => {
+  const tx = (await ok({ action: "addBankTransaction", kind: "deposit", accountType: "cash", amount: 300, category: "Old — Custom order payment" })).transaction;
+  await db.exec(`INSERT INTO custom_orders (id, customer, item, account_type, amount, deposit_tx_id) VALUES ('CO_old', 'Old', 'Part', 'cash', 300, '${tx.id}')`);
+  assert.equal((await summary()).cash.balance, 1200);
+  const old = (await ok({ action: "updateCustomOrder", id: "CO_old", amount: 400 })).order;
+  assert.equal(old.recordedPayment, true);
+  assert.equal((await summary()).cash.balance, 1300);
+  await ok({ action: "deleteCustomOrder", id: "CO_old" });
+  assert.equal((await summary()).cash.balance, 900);
 });
 
 let advance;
 await test("cash given to staff is change to collect, and out of the drawer", async () => {
-  await ok({ action: "addBankTransaction", kind: "deposit", accountType: "cash", amount: 2300, category: "Top up" }); // cash 2000
+  await ok({ action: "addBankTransaction", kind: "deposit", accountType: "cash", amount: 1100, category: "Top up" }); // cash 2000
   advance = (await ok({ action: "addCashAdvance", requestId: "a1", person: "Marcus", amount: 500, purpose: "Parts run" })).advance;
   assert.equal(advance.outstanding, 500);
   assert.equal(advance.status, "open");
@@ -224,6 +255,37 @@ await test("the cash count expects less in the drawer while cash is out with sta
   d = await day();
   assert.equal(d.withStaff, 0);
   assert.equal(d.expectedClosing, before.expectedClosing - 150);
+});
+
+await test("repairs waiting on parts are suggested, and any open repair can be linked", async () => {
+  await db.exec(`INSERT INTO tickets (id, customer_name, phone, device, issues, status, amount_paid, repair_cost) VALUES
+    ('TRCV1', 'Kavita Ramdeen', '868 555 0101', 'iPhone 13', '["Screen Replacement"]', 'Received', 0, 900),
+    ('TPTO1', 'Joel Baptiste', '868 555 0102', 'MacBook Pro', '["Battery Replacement"]', 'Part to be Ordered', 500, 1500),
+    ('TPOR1', 'Amy Chen', '868 555 0103', 'iPad Air', '[]', 'Part Ordered', 0, 0),
+    ('TPRG1', 'Dev Persad', '868 555 0104', 'Pixel 7', '[]', 'In Progress', 0, 0),
+    ('TDONE', 'Old Done', '', 'iPhone X', '[]', 'Picked Up', 0, 0)`);
+  let { repairs } = await ok({ action: "listCustomOrderRepairs" });
+  const ids = (list) => list.map((r) => r.id).sort();
+  assert.deepEqual(ids(repairs.filter((r) => r.suggested)), ["TPOR1", "TPTO1", "TRCV1"]);
+  assert.ok(repairs.some((r) => r.id === "TPRG1" && !r.suggested), "other open repairs can still be linked");
+  assert.ok(!repairs.some((r) => r.id === "TDONE"), "finished repairs aren't offered");
+  const pto = repairs.find((r) => r.id === "TPTO1");
+  assert.equal(pto.customer, "Joel Baptiste");
+  assert.equal(pto.paid, 500);
+  // Once it has a custom order, it's no longer suggested.
+  const linked = (await ok({ action: "addCustomOrder", customer: pto.customer, item: "MacBook Pro battery", amount: 500, ticketId: "TPTO1" })).order;
+  assert.equal(linked.ticketId, "TPTO1");
+  ({ repairs } = await ok({ action: "listCustomOrderRepairs" }));
+  assert.deepEqual(ids(repairs.filter((r) => r.suggested)), ["TPOR1", "TRCV1"]);
+  assert.equal(repairs.find((r) => r.id === "TPTO1").hasOrder, true);
+  // "Not a custom order" hides one; undo brings it back.
+  await ok({ action: "dismissCustomOrderSuggestion", ticketId: "TRCV1" });
+  ({ repairs } = await ok({ action: "listCustomOrderRepairs" }));
+  assert.deepEqual(ids(repairs.filter((r) => r.suggested)), ["TPOR1"]);
+  await ok({ action: "dismissCustomOrderSuggestion", ticketId: "TRCV1", undo: true });
+  ({ repairs } = await ok({ action: "listCustomOrderRepairs" }));
+  assert.deepEqual(ids(repairs.filter((r) => r.suggested)), ["TPOR1", "TRCV1"]);
+  await ok({ action: "deleteCustomOrder", id: linked.id });
 });
 
 await test("bad input is refused in plain words", async () => {

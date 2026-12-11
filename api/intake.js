@@ -72,6 +72,9 @@ const SECTION_GUARDED_ACTIONS = {
   deleteCashCount: ["accounting"],
   // Accounting → Custom orders and Staff cash (lib/held-money.js).
   listCustomOrders: ["accounting"],
+  listCustomOrderRepairs: ["accounting"],
+  dismissCustomOrderSuggestion: ["accounting"],
+  removeCustomOrderEntry: ["accounting"],
   addCustomOrder: ["accounting"],
   updateCustomOrder: ["accounting"],
   deleteCustomOrder: ["accounting"],
@@ -487,12 +490,14 @@ export default async function handler(req, res) {
     // Accounting → Custom orders (money held for a customer's order) and
     // Staff cash (cash handed to staff, and the change to collect back).
     if (action === "listCustomOrders") return res.status(200).json({ ok: true, ...(await heldMoney.listCustomOrders()) });
+    if (action === "listCustomOrderRepairs") return res.status(200).json({ ok: true, repairs: await heldMoney.customOrderRepairs() });
+    if (action === "dismissCustomOrderSuggestion") return res.status(200).json({ ok: true, ...(await heldMoney.dismissCustomOrderSuggestion(body)) });
     if (action === "listCashAdvances") return res.status(200).json({ ok: true, ...(await heldMoney.listCashAdvances()) });
     if (action === "listUnlinkedCashExpenses") return res.status(200).json({ ok: true, expenses: await heldMoney.unlinkedCashExpenses() });
     const orderWrites = {
       addCustomOrder: heldMoney.addCustomOrder, updateCustomOrder: heldMoney.updateCustomOrder,
       payCustomOrderSupplier: heldMoney.payCustomOrderSupplier, refundCustomOrder: heldMoney.refundCustomOrder,
-      closeCustomOrder: heldMoney.closeCustomOrder, reopenCustomOrder: heldMoney.reopenCustomOrder,
+      closeCustomOrder: heldMoney.closeCustomOrder, reopenCustomOrder: heldMoney.reopenCustomOrder, removeCustomOrderEntry: heldMoney.removeCustomOrderEntry,
     };
     if (Object.hasOwn(orderWrites, action)) return res.status(200).json({ ok: true, order: await orderWrites[action](body) });
     if (action === "deleteCustomOrder") return res.status(200).json({ ok: true, deletedId: await heldMoney.deleteCustomOrder(body) });

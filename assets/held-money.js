@@ -55,6 +55,7 @@
 
   // ---- Data --------------------------------------------------------------------
   let ORDERS = null;
+  let REPAIRS = null; // open repairs, for suggestions and linking an order to one
   let ADVANCES = null;
   const loading = {};
 
@@ -63,7 +64,14 @@
     if (window.RPC_DEVICE_ACCESS?.isHidden?.("accounting")) return Promise.resolve();
     loading[which] = (async () => {
       try {
-        if (which === "orders") ORDERS = await api({ action: "listCustomOrders" });
+        if (which === "orders") {
+          const [orders, repairs] = await Promise.all([
+            api({ action: "listCustomOrders" }),
+            api({ action: "listCustomOrderRepairs" }).catch(() => null),
+          ]);
+          ORDERS = orders;
+          if (repairs) REPAIRS = repairs.repairs || [];
+        }
         else ADVANCES = await api({ action: "listCashAdvances" });
       } catch (err) {
         if (!/HTTP 403/.test(err.message)) toast(`Couldn't load ${which === "orders" ? "custom orders" : "staff cash"}: ${err.message}`);
@@ -123,7 +131,24 @@
     el.addEventListener("click", (e) => { if (e.target === el || e.target.closest("[data-hm-close]")) closeForm(); });
     el.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeForm(); } });
     el.querySelector("#hmForm").addEventListener("submit", (e) => { e.preventDefault(); submitForm(); });
-    el.addEventListener("change", () => formState?.onChange?.(readForm()));
+    el.addEventListener("change", (e) => { if (e.target.id === "hmF_ticketId") showLinkedRepair(); formState?.onChange?.(readForm()); });
+    el.addEventListener("input", (e) => {
+      if (e.target.id === "hmRepairSearch") renderRepairResults();
+      if (e.target.id === "hmF_ticketId") showLinkedRepair();
+    });
+    el.addEventListener("click", (e) => {
+      const pick = e.target.closest("[data-hm-pick-repair]");
+      if (pick) { e.preventDefault(); return linkRepair(pick.dataset.hmPickRepair); }
+      if (e.target.closest("[data-hm-unlink-repair]")) { e.preventDefault(); return linkRepair(""); }
+    });
+    el.addEventListener("keydown", (e) => {
+      // Enter in the repair search picks the first match instead of saving the form.
+      if (e.key === "Enter" && e.target.id === "hmRepairSearch") {
+        e.preventDefault();
+        const first = $("hmRepairResults")?.querySelector("[data-hm-pick-repair]");
+        if (first) linkRepair(first.dataset.hmPickRepair);
+      }
+    });
     return el;
   }
   function fieldHtml(f) {
@@ -135,6 +160,20 @@
         <span><strong data-hm-label="${f.name}">${esc(f.label)}</strong>${f.hint ? `<small data-hm-hint="${f.name}">${esc(f.hint)}</small>` : ""}</span></label></div>`;
     }
     let input;
+    if (f.type === "repair") {
+      // A search over open repairs; the chosen repair # sits in a plain text
+      // input (kept visually hidden) so it saves and restores like any field.
+      return `<div class="form-field form-field-full hm-repair-field">
+        <label class="field-label" for="hmRepairSearch">${esc(f.label)}${opt}</label>
+        <input id="${id}" name="${f.name}" class="hm-hidden-input" type="text" tabindex="-1" aria-hidden="true" value="${esc(f.value ?? "")}" />
+        <div class="hm-repair-linked" id="hmRepairLinked" hidden></div>
+        <div id="hmRepairPicker">
+          <input id="hmRepairSearch" class="text-input" type="search" autocomplete="off" placeholder="Search by name, phone, device or repair #" />
+          <div class="hm-repair-results" id="hmRepairResults" role="listbox"></div>
+        </div>
+        ${f.hint ? `<p class="field-hint" data-hm-hint="${f.name}">${esc(f.hint)}</p>` : ""}
+      </div>`;
+    }
     if (f.type === "select") {
       input = `<span class="select-wrap"><select id="${id}" name="${f.name}" class="text-input select-input">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(f.value ?? "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span>`;
     } else if (f.type === "textarea") {
@@ -159,8 +198,12 @@
     $("hmSave").disabled = false;
     $("hmError").hidden = true;
     el.hidden = false;
+    if ($("hmF_ticketId")) { showLinkedRepair(); renderRepairResults(); }
     formState.onChange?.(readForm());
-    setTimeout(() => el.querySelector("input:not([type=checkbox]),select,textarea")?.focus(), 30);
+    setTimeout(() => {
+      if (state.focus && $(state.focus)) return $(state.focus).focus();
+      el.querySelector("input:not([type=checkbox]):not(.hm-hidden-input):not([type=search]),select,textarea")?.focus();
+    }, 30);
   }
   function closeForm() { const el = $("hmModal"); if (el) el.hidden = true; formState = null; }
   function readForm() {
@@ -168,6 +211,7 @@
     for (const f of formState?.fields || []) {
       const el = $("hmF_" + f.name);
       if (!el) continue;
+      if (f.type === "repair") { out[f.name] = el.value.trim(); continue; }
       out[f.name] = f.type === "checkbox" ? el.checked : el.value.trim();
     }
     return out;
@@ -193,7 +237,6 @@
     }
   }
   const setHint = (name, text) => { const el = document.querySelector(`[data-hm-hint="${name}"]`); if (el) el.textContent = text; };
-  const setLabel = (name, text) => { const el = document.querySelector(`[data-hm-label="${name}"]`); if (el) el.textContent = text; };
 
   async function act(payload, done) {
     try {
@@ -203,24 +246,151 @@
     } catch (err) { toast(err.message); }
   }
 
+  // ---- Repairs: suggestions and linking ---------------------------------------
+  const repairById = (id) => (REPAIRS || []).find((r) => r.id === id);
+  const repairTitle = (r) => [r.customer, r.device].filter(Boolean).join(" — ") || "Repair";
+  const repairItem = (r) => [r.device, r.repair].filter(Boolean).join(" — ");
+  const repairLink = (id) => `<button type="button" class="hm-link" data-open-repair="${esc(id)}">Repair #${esc(id)}</button>`;
+  const digits = (s) => String(s || "").replace(/\D/g, "");
+
+  function repairMatches(query) {
+    const list = REPAIRS || [];
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return list.filter((r) => r.suggested).slice(0, 6);
+    return list.filter((r) => {
+      const hay = `${r.id} ${r.customer} ${r.device} ${r.repair} ${r.status} ${r.phone} ${digits(r.phone)}`.toLowerCase();
+      return words.every((w) => hay.includes(w.replace(/^#/, "")) || (digits(w).length >= 3 && digits(r.phone).includes(digits(w))));
+    }).slice(0, 8);
+  }
+
+  function repairOption(r) {
+    return `<button type="button" class="hm-repair-option" role="option" data-hm-pick-repair="${esc(r.id)}">
+      <strong>${esc(repairTitle(r))}</strong>
+      <small>#${esc(r.id)}${r.repair ? ` · ${esc(r.repair)}` : ""} · ${esc(r.status)}${r.paid ? ` · ${money(r.paid)} paid` : ""}${r.hasOrder ? " · has a custom order" : ""}</small>
+    </button>`;
+  }
+
+  function renderRepairResults() {
+    const box = $("hmRepairResults");
+    if (!box) return;
+    const query = ($("hmRepairSearch")?.value || "").trim();
+    if (!REPAIRS) { box.innerHTML = `<p class="cc-fine">Loading repairs…</p>`; return; }
+    const found = repairMatches(query);
+    const id = query.replace(/^#/, "").toUpperCase();
+    const typedId = /^[A-Z0-9-]{4,}$/.test(id) && !found.some((r) => r.id === id);
+    box.innerHTML = (query ? "" : found.length ? `<p class="hm-repair-results-head">Waiting on parts</p>` : "")
+      + found.map(repairOption).join("")
+      + (typedId ? `<button type="button" class="hm-repair-option" data-hm-pick-repair="${esc(id)}"><strong>Use repair #${esc(id)}</strong><small>Not in the open repairs list</small></button>` : "")
+      + (query && !found.length && !typedId ? `<p class="cc-fine">No open repair matches — fill the customer in below instead.</p>` : "");
+  }
+
+  function showLinkedRepair() {
+    const id = ($("hmF_ticketId")?.value || "").trim();
+    const linked = $("hmRepairLinked");
+    if (!linked) return;
+    const r = id ? repairById(id) : null;
+    linked.hidden = !id;
+    $("hmRepairPicker").hidden = !!id;
+    linked.innerHTML = id ? `<div><strong>${esc(r ? repairTitle(r) : `Repair #${id}`)}</strong>
+        <small>#${esc(id)}${r?.repair ? ` · ${esc(r.repair)}` : ""}${r ? ` · ${esc(r.status)}` : ""}${r?.paid ? ` · ${money(r.paid)} paid on the repair` : ""}</small></div>
+      <button type="button" class="ghost-btn" data-hm-unlink-repair>Change</button>` : "";
+  }
+
+  // Linking a repair fills in what the form already knows about it. Fields the
+  // previous link filled (or left empty) follow; anything typed by hand stays.
+  function linkRepair(id) {
+    const input = $("hmF_ticketId");
+    if (!input || !formState) return;
+    input.value = id;
+    const r = id ? repairById(id) : null;
+    const auto = formState.auto || {};
+    const next = r ? { customer: r.customer, item: repairItem(r), amount: r.paid > 0 ? String(r.paid) : "" } : {};
+    for (const name of ["customer", "item", "amount"]) {
+      const el = $("hmF_" + name);
+      if (!el) continue;
+      if (!el.value.trim() || el.value.trim() === (auto[name] || "")) el.value = next[name] || "";
+    }
+    formState.auto = next;
+    if (!id && $("hmRepairSearch")) $("hmRepairSearch").value = "";
+    showLinkedRepair();
+    renderRepairResults();
+    input.dispatchEvent(new Event("input", { bubbles: true })); // keeps the saved draft current
+    formState.onChange?.(readForm());
+    if (!id) setTimeout(() => $("hmRepairSearch")?.focus(), 0);
+    else if (!$("hmF_amount")?.value) setTimeout(() => $("hmF_amount")?.focus(), 0);
+  }
+
+  const SUGGEST_SHOWN = 5;
+  function suggestionRow(r) {
+    return `<article class="ops-row hm-suggestion" data-suggest="${esc(r.id)}">
+      <div class="hm-card-main">
+        <strong>${esc(repairTitle(r))}</strong>
+        <p>${repairLink(r.id)}${r.repair ? ` · ${esc(r.repair)}` : ""}${r.paid ? ` · ${money(r.paid)} paid` : ""}</p>
+        <div class="ops-row-actions">
+          <button type="button" data-suggest-act="hold">Hold money for this</button>
+          <button type="button" data-suggest-act="dismiss">Not a custom order</button>
+        </div>
+      </div>
+      <span class="acct-pill">${esc(r.status)}</span>
+    </article>`;
+  }
+  function renderSuggestions() {
+    const list = (REPAIRS || []).filter((r) => r.suggested);
+    if (!list.length) return "";
+    const first = list.slice(0, SUGGEST_SHOWN);
+    const rest = list.slice(SUGGEST_SHOWN);
+    return `<section class="acct-section hm-suggestions">
+      <h3>Suggested from repairs <span class="hm-count">${list.length}</span></h3>
+      <p class="cc-fine">Repairs that are Received, Part to be Ordered or Part Ordered with no custom order yet.</p>
+      <div class="hm-list">${first.map(suggestionRow).join("")}</div>
+      ${rest.length ? `<details class="hm-closed"><summary>Show ${rest.length} more</summary><div class="hm-list">${rest.map(suggestionRow).join("")}</div></details>` : ""}
+    </section>`;
+  }
+
+  async function suggestionAction(id, what) {
+    const r = repairById(id);
+    if (!r) return;
+    if (what === "hold") return newOrder(r);
+    if (what === "dismiss") {
+      r.suggested = false;
+      renderOrders();
+      try {
+        await api({ action: "dismissCustomOrderSuggestion", ticketId: id });
+        toast(`Repair #${id} won't be suggested again.`, { tone: "success" });
+      } catch (err) {
+        r.suggested = true;
+        renderOrders();
+        toast(err.message);
+      }
+    }
+  }
+
   // ---- Custom orders -------------------------------------------------------------
   const orderById = (id) => ORDERS?.orders.find((o) => o.id === id);
   const via = (type) => (type === "bank" ? "bank transfer" : "cash");
 
+  function entryRow(o, e, what) {
+    const removable = o.status === "held" && e.kind !== "expense";
+    const label = what === "refund" ? `Refunded${e.notes ? ` — ${e.notes}` : ""}` : `${e.vendor || "Supplier"}${e.kind === "expense" ? " (in Expenses)" : ""}`;
+    return `<li>${esc(dayLabel(e.date))} · ${esc(label)} <span>${money(e.amount)}</span>
+      ${removable ? `<button type="button" class="hm-link" data-order-act="removeEntry" data-entry="${esc(e.id)}">Remove</button>` : ""}</li>`;
+  }
+
   function orderCard(o) {
     const open = o.status === "held";
+    const entries = [...o.payments.map((e) => entryRow(o, e, "pay")), ...o.refunds.map((e) => entryRow(o, e, "refund"))];
     return `<article class="ops-row hm-card${open ? "" : " is-complete"}" data-order="${esc(o.id)}">
       <div class="hm-card-main">
         <strong>${esc(o.customer)} — ${esc(o.item)}</strong>
-        <p>Paid ${money(o.amount)} by ${via(o.accountType)} · ${esc(dayLabel(o.receivedAt))}${o.ticketId ? ` · Repair #${esc(o.ticketId)}` : ""}${o.recordedPayment ? "" : " · payment taken on the repair"}</p>
+        <p>Collected ${money(o.amount)} · ${esc(dayLabel(o.receivedAt))}${o.ticketId ? ` · ${repairLink(o.ticketId)}` : ""}</p>
         ${o.notes ? `<small>${esc(o.notes)}</small>` : ""}
         <div class="hm-figs">
-          ${figure("Paid", money(o.amount))}
-          ${figure("Spent on supplier", money(o.spent))}
+          ${figure("Collected", money(o.amount))}
+          ${figure("Paid to supplier", money(o.spent))}
           ${o.refunded ? figure("Refunded", money(o.refunded)) : ""}
-          ${open ? figure("Held — can't spend", money(o.held), "is-held") : figure("Freed when closed", money(o.released), "is-free")}
+          ${open ? figure("Set aside — don't spend", money(o.held), "is-held") : figure("Freed when closed", money(o.released), "is-free")}
         </div>
-        ${o.expenses.length ? `<ul class="hm-sublist">${o.expenses.map((e) => `<li>${esc(dayLabel(e.date))} · ${esc(e.vendor || "Supplier")} <span>${money(e.amount)}</span></li>`).join("")}</ul>` : ""}
+        ${entries.length ? `<ul class="hm-sublist">${entries.join("")}</ul>` : ""}
         <div class="ops-row-actions">
           ${open ? `<button type="button" data-order-act="pay">Pay supplier</button>
             <button type="button" data-order-act="refund" ${o.held > 0 ? "" : "disabled"}>Refund</button>
@@ -230,68 +400,83 @@
           <button type="button" class="danger-text" data-order-act="delete">Delete</button>
         </div>
       </div>
-      <span class="acct-pill ${open ? "hm-pill-held" : "hm-pill-closed"}">${open ? "Held" : "Closed"}</span>
+      <span class="acct-pill ${open ? "hm-pill-held" : "hm-pill-closed"}">${open ? "Set aside" : "Closed"}</span>
     </article>`;
   }
 
   function renderOrders() {
     const mount = $("customOrdersMount");
     if (!mount) return;
-    const t = ORDERS?.totals || { open: 0, heldCash: 0, heldBank: 0 };
+    const t = ORDERS?.totals || { open: 0, allocated: 0, collected: 0, spent: 0, refunded: 0 };
+    const m = ORDERS?.money;
     const orders = ORDERS?.orders || [];
     const open = orders.filter((o) => o.status === "held");
     const closed = orders.filter((o) => o.status !== "held");
+    const moneyLine = m ? [
+      `Cash on hand ${money(m.inDrawer)}${m.withStaff > 0 ? ` (after ${money(m.withStaff)} out with staff)` : ""}`,
+      `bank ${money(m.bank)}`,
+      `less ${money(m.allocated)} set aside`,
+    ].join(" + ").replace(" + less", " − ") : "";
     mount.innerHTML = `
       <div class="leads-heading-row">
-        <div><p class="dashboard-eyebrow">Custom orders</p><h2>Money held for custom orders</h2></div>
+        <div><p class="dashboard-eyebrow">Custom orders</p><h2>Money set aside for custom orders</h2></div>
         <button type="button" class="primary-btn" data-order-new><svg class="icon"><use href="#i-plus"></use></svg>New custom order</button>
       </div>
-      <p class="cc-intro">When a customer pays up front for a custom order, record it here. That money is held for the order and can't be spent on anything else until it's paid to the supplier, refunded, or the order is done.</p>
+      <p class="cc-intro">Record what a customer pays toward a custom order. It's set aside for that order until it's paid to the supplier, refunded, or the order is done. This page only tracks it — it doesn't add anything to Cash on hand or the bank.</p>
       <div class="acct-tiles">
-        ${tile("Held in cash", money(t.heldCash), "Part of Cash on hand — don't spend", "hm-tile-held")}
-        ${tile("Held in the bank", money(t.heldBank), "Part of the bank balance — don't spend", "hm-tile-held")}
+        ${tile("Set aside for orders", money(t.allocated), t.open ? `Collected ${money(t.collected)}, ${money(t.spent)} paid to suppliers${t.refunded ? `, ${money(t.refunded)} refunded` : ""}` : "Nothing set aside", "hm-tile-held")}
         ${tile("Open orders", String(t.open), t.open === 1 ? "1 order waiting" : `${t.open} orders waiting`)}
+        ${m ? tile("You can actually spend", money(m.canSpend), moneyLine, m.canSpend < 0 ? "hm-tile-owed" : "hm-tile-free") : ""}
       </div>
+      ${m && m.canSpend < 0 ? `<p class="field-error">The money on record is ${money(-m.canSpend)} short of what's set aside for orders.</p>` : ""}
+      ${renderSuggestions()}
       <section class="acct-section">
         ${!ORDERS ? `<p class="cc-fine">Loading custom orders…</p>`
           : open.length ? `<div class="hm-list">${open.map(orderCard).join("")}</div>`
-          : `<p class="ops-empty">No custom orders holding money right now.</p>`}
+          : `<p class="ops-empty">No custom orders open right now.</p>`}
         ${closed.length ? `<details class="hm-closed"><summary>Closed orders (${closed.length})</summary><div class="hm-list">${closed.map(orderCard).join("")}</div></details>` : ""}
       </section>`;
   }
 
   function orderFields(o) {
     return [
+      { name: "ticketId", label: "Repair it's for", type: "repair", value: o?.ticketId, optional: true,
+        hint: o ? "" : "Pick the repair and the customer's details fill in — or leave it and type them below." },
       { name: "customer", label: "Customer", value: o?.customer, full: true },
       { name: "item", label: "What's being ordered", value: o?.item, placeholder: "e.g. MacBook Air A2337 screen", full: true },
-      { name: "amount", label: "Amount the customer paid (TTD)", type: "money", value: o?.amount },
-      { name: "accountType", label: "Paid by", type: "select", value: o?.accountType || "cash", options: [["cash", "Cash"], ["bank", "Bank transfer"]] },
-      { name: "receivedAt", label: "Paid on", type: "date", value: o ? o.receivedAt.slice(0, 10) : localDay(), max: localDay() },
-      { name: "ticketId", label: "Repair #", value: o?.ticketId, optional: true, placeholder: "Link the repair it's for" },
-      ...(o ? [] : [{ name: "recordPayment", label: "Add this payment to Cash on hand now", type: "checkbox", value: true,
-        hint: "Untick it if you already took this payment on the repair, so it isn't counted twice." }]),
+      { name: "amount", label: "Amount to set aside (TTD)", type: "money", value: o?.amount, hint: o ? "" : "What the customer paid toward the order." },
+      { name: "receivedAt", label: "Collected on", type: "date", value: o ? o.receivedAt.slice(0, 10) : localDay(), max: localDay() },
       { name: "notes", label: "Notes", type: "textarea", optional: true, full: true, value: o?.notes },
     ];
   }
 
-  function newOrder() {
+  function newOrder(repair) {
     openForm({
       eyebrow: "Custom orders", title: "New custom order", submit: "Hold this money",
       fields: orderFields(null),
-      onChange: (v) => setLabel("recordPayment", v.accountType === "bank" ? "Add this payment to the bank balance now" : "Add this payment to Cash on hand now"),
+      focus: repair ? (repair.paid > 0 ? "hmF_item" : "hmF_amount") : "hmRepairSearch",
       onSubmit: (v, requestId) => api({ action: "addCustomOrder", requestId, ...v, receivedAt: whenFor(v.receivedAt) }),
-      done: "Custom order saved — its money is held.",
+      done: "Custom order saved — its money is set aside.",
     });
+    if (repair) linkRepair(repair.id);
   }
 
-  function orderAction(id, what) {
+  function orderAction(id, what, btn) {
     const o = orderById(id);
     if (!o) return;
     const name = `${o.customer} — ${o.item}`;
+    if (what === "removeEntry") {
+      const entryId = btn?.dataset.entry;
+      const entry = [...o.payments, ...o.refunds].find((e) => e.id === entryId);
+      if (entry && confirm(`Remove this ${money(entry.amount)} ${o.refunds.includes(entry) ? "refund" : "supplier payment"} from the order?`)) {
+        act({ action: "removeCustomOrderEntry", id, entryId }, "Removed.");
+      }
+      return;
+    }
     if (what === "edit") {
       return openForm({
         eyebrow: "Custom orders", title: "Edit custom order",
-        intro: o.recordedPayment ? `The payment this order added to ${o.accountType === "bank" ? "the bank" : "Cash on hand"} changes with it.` : "",
+        intro: o.recordedPayment ? `This older order also added its payment to ${o.accountType === "bank" ? "the bank" : "Cash on hand"}; that record changes with it.` : "",
         fields: orderFields(o),
         onSubmit: (v) => api({ action: "updateCustomOrder", id, ...v, receivedAt: v.receivedAt === o.receivedAt.slice(0, 10) ? undefined : (whenFor(v.receivedAt) || new Date().toISOString()) }),
         done: "Custom order updated.",
@@ -300,13 +485,16 @@
     if (what === "pay") {
       return openForm({
         eyebrow: name, title: "Pay the supplier", submit: "Record payment",
-        intro: o.accountType === "bank"
-          ? "Recorded as a bank withdrawal (and an expense), spent from the money held for this order."
-          : "Recorded as an expense paid from Cash on hand, spent from the money held for this order.",
+        intro: `Comes out of the ${money(o.held)} set aside for this order.`,
         fields: [
           { name: "vendor", label: "Supplier", full: true },
           { name: "amount", label: "Amount paid (TTD)", type: "money", value: o.held || "" },
           { name: "date", label: "Paid on", type: "date", value: localDay(), max: localDay() },
+          { name: "recordAs", label: "Also log it under Expenses?", type: "select", value: "", full: true, options: [
+            ["", "No — just track it on this order"],
+            ["cash", "Yes — paid from Cash on hand"],
+            ["bank", "Yes — paid from the bank"],
+          ], hint: "Logging it also takes it off Cash on hand or the bank balance." },
           { name: "notes", label: "Notes", type: "textarea", optional: true, full: true, placeholder: "e.g. order or invoice number" },
         ],
         onSubmit: (v, requestId) => api({ action: "payCustomOrderSupplier", id, requestId, ...v, date: whenFor(v.date) }),
@@ -316,7 +504,7 @@
     if (what === "refund") {
       return openForm({
         eyebrow: name, title: "Refund the customer", submit: "Record refund",
-        intro: `Gives money back out of ${o.accountType === "bank" ? "the bank" : "Cash on hand"}. ${money(o.held)} is still held for this order.`,
+        intro: `${money(o.held)} is still set aside for this order. The refund comes off that.`,
         fields: [
           { name: "amount", label: "Refund (TTD)", type: "money", value: o.held },
           { name: "date", label: "Refunded on", type: "date", value: localDay(), max: localDay() },
@@ -328,15 +516,15 @@
     }
     if (what === "close") {
       const msg = o.held > 0
-        ? `Mark this order done?\n\n${money(o.held)} hasn't been spent or refunded. It stops being held and becomes money you can spend.`
+        ? `Mark this order done?\n\n${money(o.held)} hasn't been paid out or refunded. It stops being set aside and becomes money you can spend.`
         : "Mark this order done?";
       if (confirm(msg)) act({ action: "closeCustomOrder", id }, "Order closed.");
       return;
     }
-    if (what === "reopen") return act({ action: "reopenCustomOrder", id }, "Order reopened — its money is held again.");
+    if (what === "reopen") return act({ action: "reopenCustomOrder", id }, "Order reopened — its money is set aside again.");
     if (what === "delete") {
       const msg = `Delete the custom order for ${o.customer}?` + (o.recordedPayment ? `\n\nThis also takes the ${money(o.amount)} payment it added back off ${o.accountType === "bank" ? "the bank balance" : "Cash on hand"}.` : "")
-        + (o.expenses.length ? "\n\nSupplier payments already recorded stay under Expenses." : "");
+        + (o.expenses.length ? "\n\nSupplier payments logged under Expenses stay there." : "");
       if (confirm(msg)) act({ action: "deleteCustomOrder", id }, "Custom order deleted.");
     }
   }
@@ -502,9 +690,13 @@
     const go = e.target.closest("[data-go-panel]");
     if (go) return goPanel(go);
     if (e.target.closest("[data-order-new]")) return newOrder();
+    const openRepair = e.target.closest("[data-open-repair]");
+    if (openRepair) return window.RPC_OPEN_TICKET_BY_ID?.(openRepair.dataset.openRepair);
+    const suggestBtn = e.target.closest("[data-suggest-act]");
+    if (suggestBtn) return suggestionAction(suggestBtn.closest("[data-suggest]")?.dataset.suggest, suggestBtn.dataset.suggestAct);
     if (e.target.closest("[data-advance-new]")) return newAdvance();
     const orderBtn = e.target.closest("[data-order-act]");
-    if (orderBtn) return orderAction(orderBtn.closest("[data-order]")?.dataset.order, orderBtn.dataset.orderAct);
+    if (orderBtn) return orderAction(orderBtn.closest("[data-order]")?.dataset.order, orderBtn.dataset.orderAct, orderBtn);
     const advanceBtn = e.target.closest("[data-advance-act]");
     if (advanceBtn) return advanceAction(advanceBtn.closest("[data-advance]")?.dataset.advance, advanceBtn.dataset.advanceAct, advanceBtn);
   });

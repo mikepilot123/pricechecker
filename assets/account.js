@@ -216,22 +216,24 @@
     strip.hidden = !held;
     if (!held) return;
     const setText = (id, value) => { const element = $(id); if (element) element.textContent = value; };
+    // Cash on hand (less change still out with staff) plus the bank, less
+    // what's set aside for open custom orders, is what can actually be spent.
     const cash = Number(summary.cash?.balance || 0);
+    const bank = Number(summary.balance || 0);
     const inDrawer = cash - held.withStaff;
-    const free = inDrawer - held.heldCash;
+    const allocated = Number(held.allocated || 0);
+    const free = inDrawer + bank - allocated;
     setText("spendCash", money(free));
     $("spendCash")?.classList.toggle("money-negative", free < 0);
-    setText("spendCashSub", held.heldCash || held.withStaff
-      ? `${money(inDrawer)} should be in the drawer${held.heldCash ? `, ${money(held.heldCash)} of it held` : ""}`
-      : "All of Cash on hand");
-    setText("spendHeld", money(held.heldCash + held.heldBank));
+    setText("spendCashSub", allocated
+      ? `${money(inDrawer + bank)} on hand and in the bank, less ${money(allocated)} for orders`
+      : "Cash on hand and the bank together");
+    setText("spendHeld", money(allocated));
     setText("spendHeldSub", held.openOrders
-      ? [held.heldCash ? `${money(held.heldCash)} cash` : "", held.heldBank ? `${money(held.heldBank)} in the bank` : ""].filter(Boolean).join(" · ") + " — can't be spent"
+      ? `${held.openOrders} open order${held.openOrders === 1 ? "" : "s"} — don't spend`
       : "No custom orders open");
     setText("spendStaff", money(held.toCollect));
     setText("spendStaffSub", held.owedToStaff ? `Staff are owed ${money(held.owedToStaff)}` : held.openAdvances ? "Cash out with staff" : "Nothing out with staff");
-    // The bank side: say what's free when some of it is held.
-    if (held.heldBank) setText("bankBalanceSub", `${money(Number(summary.balance || 0) - held.heldBank)} free · ${money(held.heldBank)} held for custom orders`);
     if (held.withStaff) setText("cashBalanceSub", `${money(held.withStaff)} of it out with staff`);
   }
 
