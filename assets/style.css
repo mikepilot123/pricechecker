@@ -10635,9 +10635,28 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
 .hm-closed { margin-top: 16px; }
 .hm-closed > summary { cursor: pointer; font-weight: 600; color: var(--text-dim); margin-bottom: 10px; }
 .hm-modal { max-width: 560px; }
+.hm-suggestions h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font-size: 1rem; }
+.hm-count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: #fdf3e6; color: #8a4b0c; font-size: 0.75rem; font-weight: 700; }
+.hm-suggestions .cc-fine { margin: 0 0 10px; }
+.hm-suggestion { background: var(--card); border-style: dashed; }
+.hm-suggestion .hm-card-main > p { margin: 2px 0 0; font-size: 0.85rem; color: var(--text-dim); }
+.hm-hidden-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; opacity: 0; pointer-events: none; }
+.hm-repair-field { position: relative; }
+.hm-repair-field [hidden] { display: none !important; }
+.hm-repair-linked { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #b7d4f5; border-radius: var(--radius-md); background: #eef5fd; }
+.hm-repair-linked > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.hm-repair-linked small, .hm-repair-option small { color: var(--text-dim); font-size: 0.78rem; }
+.hm-repair-linked .ghost-btn { flex: none; }
+.hm-repair-results { display: grid; gap: 4px; margin-top: 6px; max-height: 260px; overflow-y: auto; }
+.hm-repair-results:empty { display: none; }
+.hm-repair-results-head { margin: 2px 0 0; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-dim); }
+.hm-repair-option { display: grid; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+.hm-repair-option:hover, .hm-repair-option:focus-visible { border-color: var(--accent); background: #f5f9fe; }
+.hm-repair-option strong { font-weight: 600; font-size: 0.9rem; }
 @media (max-width: 599.98px) {
   .hm-card { flex-direction: column; }
-  .hm-card > .acct-pill { order: -1; }
+  .hm-card > .acct-pill, .hm-suggestion > .acct-pill { order: -1; }
+  .hm-suggestion { flex-direction: column; }
   .hm-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 

@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap"
         media="print" onload="this.media='all';this.onload=null" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap" /></noscript>
-  <link rel="stylesheet" href="assets/style.css?v=drafts-1" />
+  <link rel="stylesheet" href="assets/style.css?v=custom-orders-2" />
   <!-- Device permissions (assets/device-access.js): apply this browser's last
        known restrictions before first paint, so a restricted device never
        flashes the figures it isn't allowed to see. A signed-in browser with no
@@ -573,14 +573,14 @@
            orders and what's out with staff (lib/held-money.js). -->
       <div class="acct-tiles hm-spend" id="acctSpend" hidden>
         <article class="acct-tile hm-tile-free">
-          <p class="dashboard-eyebrow">Cash you can spend</p>
+          <p class="dashboard-eyebrow">Money you can spend</p>
           <strong id="spendCash">$0.00</strong>
           <small id="spendCashSub"></small>
         </article>
         <article class="acct-tile hm-tile-held acct-tile-clickable" data-go-panel="customOrders" role="button" tabindex="0" aria-label="Open custom orders">
-          <p class="dashboard-eyebrow">Held for custom orders</p>
+          <p class="dashboard-eyebrow">Set aside for custom orders</p>
           <strong id="spendHeld">$0.00</strong>
-          <small id="spendHeldSub">Can't be spent</small>
+          <small id="spendHeldSub">Don't spend</small>
         </article>
         <article class="acct-tile hm-tile-held acct-tile-clickable" data-go-panel="staffCash" role="button" tabindex="0" aria-label="Open staff cash">
           <p class="dashboard-eyebrow">Change to collect</p>
@@ -3168,10 +3168,10 @@
   <script defer src="assets/parts-checker.js?v=parts-checker-12"></script>
   <script defer src="assets/diagnostics.js?v=no-fix-collect-1"></script>
   <script defer src="assets/prices-admin.js?v=all-columns-1"></script>
-  <script defer src="assets/account.js?v=held-money-1"></script>
+  <script defer src="assets/account.js?v=custom-orders-2"></script>
   <script defer src="assets/forecast.js?v=forecast-export-1"></script>
   <script defer src="assets/cash-count.js?v=held-money-1"></script>
-  <script defer src="assets/held-money.js?v=held-money-1"></script>
+  <script defer src="assets/held-money.js?v=custom-orders-2"></script>
   <script defer src="assets/form-drafts.js?v=drafts-1"></script>
   <script defer src="assets/sorin-intelligence.js?v=sorin-name-1"></script>
   <script defer src="assets/orin.js?v=drafts-1"></script>
