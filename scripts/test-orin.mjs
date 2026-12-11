@@ -840,6 +840,33 @@ await test("a long answer that hits the length limit carries on instead of stopp
   assert.ok(script.length >= 1 && script.length <= 2, "one answer and three continuations (plus the title), then it stops");
 });
 
+await test("Admin Mode timing out mid-conversation keeps the conversation: unlock and carry on with its context", async () => {
+  script = [{ tools: [{ name: "log_expense", input: { amount: 420, vendor: "Mobile Sentrix (ctx test)", category: "Parts" } }] }, { text: "Saved TT$420 to Mobile Sentrix (Parts, today). Is that Mobilesentrix or MobileSentrix US?" }];
+  const first = await call(orinApi, { action: "ask", question: "log an expense of 420 to mobile sentrix for parts", ownerPin: "9876" }, ownerCredential);
+  const id = first.events.find((e) => e.type === "done").conversationId;
+  // The same device, Admin Mode now off (the owner PIN timed out): the conversation isn't lost or shown to staff.
+  const staff = await call(orinApi, { action: "ask", question: "Mobilesentrix", conversationId: id }, ownerCredential);
+  const error = staff.events.find((e) => e.type === "error");
+  assert.equal(error?.code, "needsAdminMode", JSON.stringify(staff.events));
+  assert.match(error.message, /Turn Admin Mode back on/);
+  // Another device still just gets "not found", with no hint the conversation exists.
+  const other = (await call(orinApi, { action: "ask", question: "Mobilesentrix", conversationId: id }, staffCredential)).events.find((e) => e.type === "error");
+  assert.equal(other.code, undefined);
+  assert.match(other.message, /Conversation not found/);
+  // Back in Admin Mode: the same conversation carries on, with the earlier answer and the expense it logged.
+  seen.length = 0;
+  script = [{ text: "Updated." }];
+  const again = await call(orinApi, { action: "ask", question: "Mobilesentrix", conversationId: id, ownerPin: "9876" }, ownerCredential);
+  assert.equal(again.events.find((e) => e.type === "done")?.conversationId, id);
+  const sent = JSON.stringify(seen.at(-1).messages);
+  assert.match(sent, /Is that Mobilesentrix or MobileSentrix US\?/);
+  assert.match(sent, /expense E[^ ]+ — Mobile Sentrix \(ctx test\) · 420/);
+  // Continuing a cut-off answer on OpenRouter/OpenAI really gets the extra room (they cap output at 2000 otherwise).
+  const { createOpenRouterSession } = await import("../lib/orin/providers/openrouter.js");
+  assert.equal(createOpenRouterSession({ system: "", tools: [], history: [], limits: { maxTokens: 8000 } }).maxTokens, 2000);
+  assert.equal(createOpenRouterSession({ system: "", tools: [], history: [], limits: { maxTokens: 8000, outputCap: 8000 } }).maxTokens, 8000);
+});
+
 await test("endpoint: streams an answer; conversations are private to device and role", async () => {
   script = [{ text: "Hello from Sorin." }];
   const asked = await call(orinApi, { action: "ask", question: "hi", ownerPin: "9876" }, ownerCredential);
@@ -872,7 +899,9 @@ await test("endpoint: switching to Admin Mode carries on the staff conversation;
   assert.equal((await call(orinApi, { action: "conversation", id }, ownerCredential)).status, 404);
   script = [{ text: "x" }];
   const staffAgain = await call(orinApi, { action: "ask", question: "and now?", conversationId: id }, ownerCredential);
-  assert.match(staffAgain.events.find((e) => e.type === "error").message, /Conversation not found/);
+  const staffError = staffAgain.events.find((e) => e.type === "error");
+  assert.equal(staffError.code, "needsAdminMode", "the app asks for Admin Mode instead of losing the conversation");
+  assert.doesNotMatch(staffError.message, /record 2 expenses/, "nothing from the conversation is shown to staff");
   // Another device's staff conversation stays out of reach of this owner.
   script = [{ text: "Staff only." }];
   const other = (await call(orinApi, { action: "ask", question: "hello" }, staffCredential)).events.find((e) => e.type === "done").conversationId;

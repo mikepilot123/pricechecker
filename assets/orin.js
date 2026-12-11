@@ -29,6 +29,9 @@
   }
   window.RPC_CURRENT_OWNER_PIN = ownerPin;
   const setOwnerPin = (pin) => (pin ? store.set(LS_OWNER_PIN, JSON.stringify({ pin, at: Date.now() })) : store.remove(LS_OWNER_PIN));
+  // Admin Mode lasts 12 hours from the last time it was used, not from when it was
+  // unlocked — so it doesn't switch off in the middle of a conversation.
+  const keepOwnerPin = () => { const pin = ownerPin(); if (pin) setOwnerPin(pin); };
 
   const TOOL_LABELS = {
     search_repairs: "Searching repairs", get_repair: "Reading the repair", work_in_progress: "Checking work in progress",
@@ -100,6 +103,7 @@
     try { data = await res.json(); } catch (_) { /* not JSON */ }
     if (data.ownerPinRejected) { setOwnerPin(""); throw new Error("The owner PIN was rejected — Admin Mode is off."); }
     if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+    if (payload.ownerPin === undefined) keepOwnerPin();
     return data;
   }
 
@@ -1107,14 +1111,14 @@
           if (!line.trim()) continue;
           const event = JSON.parse(line);
           if (event.type === "meta") {
-            if (event.userMessageId) userEl.dataset.msgId = event.userMessageId; meta = event; conversationId = event.conversationId; working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
+            if (event.userMessageId) userEl.dataset.msgId = event.userMessageId; meta = event; conversationId = event.conversationId; keepOwnerPin(); working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { toolsRun.add(event.name); working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "expenseDraft" || event.type === "changeDraft") drafts.push(event);
           else if (event.type === "undo") undos.push(event.undo);
           else if (event.type === "done") meta = { ...meta, ...event };
-          else if (event.type === "error") throw new Error(event.message);
+          else if (event.type === "error") throw Object.assign(new Error(event.message), { code: event.code });
         }
       }
       paint();
@@ -1147,6 +1151,18 @@
         answerEl.insertAdjacentHTML("beforeend", `<p class="orin-note">Stopped.</p>`);
       } else {
         if (raw) paint();
+        // Admin Mode timed out between two messages: the conversation is kept. Unlock and
+        // the same message is sent again in it, so nothing is lost.
+        if (err.code === "needsAdminMode" && conversationId) {
+          answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">Admin Mode switched off on this device, and this conversation needs it. Turn it back on to carry on — your message will be sent again.</p><div class="orin-suggestions"><button type="button" class="orin-chip" data-admin-resume>Turn on Admin Mode and continue</button></div>`);
+          answerEl.querySelector("[data-admin-resume]").onclick = async () => {
+            if (!(await unlockOwner())) return;
+            userEl.remove();
+            answerEl.remove();
+            send(question);
+          };
+          return { raw: "", error: err.message };
+        }
         // The conversation went away (deleted, or from another mode): the next question starts a new one.
         const lost = /^Conversation not found/.test(err.message || "") && conversationId;
         if (lost) { conversationId = ""; loadConversations(); }
@@ -2597,6 +2613,20 @@
       dialog.showModal();
     } catch (err) { window.RPC_TOAST?.(err.message); }
     finally { trigger.disabled = false; }
+  }
+
+  // Asks for the owner PIN; true once Admin Mode is on.
+  async function unlockOwner() {
+    if (status && !status.ownerPinSet) { await createOwnerPin(); return status?.role === "owner"; }
+    const pin = prompt("Owner PIN — unlocks Admin Mode on this device for 12 hours:");
+    if (!pin) return false;
+    setOwnerPin(pin.trim());
+    await refreshStatus();
+    window.dispatchEvent(new Event("rpc-owner-mode-change"));
+    if (status?.role !== "owner") { window.RPC_TOAST?.("Wrong owner PIN."); return false; }
+    renderThinkControl();
+    loadConversations();
+    return true;
   }
 
   async function toggleOwner() {
