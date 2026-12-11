@@ -303,7 +303,7 @@ await test("Sorin sees what the portal shows: a repair's contact details, price,
 
 await test("notes: Sorin adds a labelled note only when asked, at most 3 per question", async () => {
   await reset();
-  const { listTicketNotes } = await import("../lib/tickets.js");
+  const { addTicket, listTicketNotes } = await import("../lib/tickets.js");
   const notesOn = async (id) => (await listTicketNotes(id)).map((n) => n.note);
   const before = (await notesOn(r4.id)).length;
 
@@ -2114,7 +2114,7 @@ await test("live voice: an unavailable model falls back to the next; a rejected 
 });
 
 await test("live voice: tool calls run with chat's permissions and note rules; turns are saved", async () => {
-  const { listTicketNotes } = await import("../lib/tickets.js");
+  const { addTicket, listTicketNotes } = await import("../lib/tickets.js");
   const before = (await listTicketNotes(r2.id)).length;
   const r = await call(orinApi, { action: "liveTool", heard: "what's going on with the samsung", calls: [
     { id: "c1", name: "get_repair", args: { id: r2.id } },
@@ -2158,7 +2158,7 @@ await test("Gemini: invented repair numbers are caught and the answer is asked a
 });
 
 await test("save as note: by repair number or customer + device; asks which when several match", async () => {
-  const { listTicketNotes } = await import("../lib/tickets.js");
+  const { addTicket, listTicketNotes } = await import("../lib/tickets.js");
   const byId = await call(orinApi, { action: "saveNote", repair: "#" + r1.id, note: "**Screen** ordered from Ainsley." }, staffCredential);
   assert.equal(byId.payload.ok, true, byId.payload.error);
   assert.equal(byId.payload.repair.id, r1.id);
@@ -2498,7 +2498,7 @@ await test("edit tools respect their catalog levels; invoice previews validate w
     assert.equal(visible("employee", "owner"), false, tool.name);
     assert.equal(visible("employee", "everyone"), !(permissionDef(tool.perm).ownerOnly || tool.access.owner), tool.name);
     const result = await runTool(tool.name, {}, { ...ownerCtx, perms: { [tool.perm]: "owner" } });
-    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : ["draft_repair_payment", "draft_checkin"].includes(tool.name) ? /Invalid input/ : /didn.t ask for a change/);
+    assert.match(result.content, tool.name === "draft_invoice" ? /Give at least one line/ : tool.name === "draft_invoice_email" ? /invoice: Invalid input/ : ["draft_repair_payment", "draft_checkin", "draft_ready_email"].includes(tool.name) ? /Invalid input/ : /didn.t ask for a change/);
   }
   assert.equal(config.may({ editExpenses: false }, "editWithdrawals", "owner"), false);
 });
@@ -2811,6 +2811,56 @@ await test("invoice preview: the card shows the whole invoice, guesses go back a
   const tampered = { ...stale, payload: JSON.stringify({ ...JSON.parse(stale.payload), details: { ...JSON.parse(stale.payload).details, total: 999 } }) };
   assert.equal((await save(tampered)).payload.ok, false, "an edited preview doesn't verify");
   assert.ok(await getInvoiceById(created.payload.record.id));
+});
+
+await test("ready email: Sorin prepares the 'device repaired' email, the person taps Send, and it goes out once", async () => {
+  const { saveSender, dryRunOutbox } = await import("../lib/email.js");
+  const { addTicket, listTicketNotes } = await import("../lib/tickets.js");
+  process.env.EMAIL_DRY_RUN = "1";
+  await db.exec("DELETE FROM email_accounts");
+  const ctx = { ...ownerCtx, hidden: [], changeIntent: true, perms: { emailReady: "owner" } };
+  const draftOf = async (input, c = ctx) => runTool("draft_ready_email", input, c);
+  const save = (draft) => call(orinApi, { action: "saveMoneyChange", ownerPin: "9876", draft }, ownerCredential);
+  const ticket = await addTicket({ customerName: "Ready Fake (test)", phone: "8680008822", email: "readyfake@example.test", device: "iPad 9th Gen", issues: "Screen Cracked / Broken", repairCost: 800 });
+  await db.query("UPDATE tickets SET status = 'Repaired', amount_paid = 300 WHERE id = $1", [ticket.id]);
+
+  // No mailbox linked yet: says where to add one.
+  assert.match((await draftOf({ repair: ticket.id })).content, /Settings → Email/);
+  await saveSender({ fromEmail: "shop@example.test", fromName: "JQ Electronics", host: "smtp.example.test", port: 465, password: "app-pass", isDefault: true });
+
+  const sent0 = dryRunOutbox.length;
+  const r = await draftOf({ repair: ticket.id });
+  assert.equal(r.isError, false, r.content);
+  const draft = JSON.parse(r.content).changeDraft;
+  assert.equal(draft.button, "Send email");
+  const card = draft.lines.join("\n");
+  assert.match(card, new RegExp(`Repair #${ticket.id} · Ready Fake \\(test\\) · iPad 9th Gen · Repaired`));
+  assert.match(card, /To readyfake@example\.test/);
+  assert.match(card, /Subject: Your iPad 9th Gen is ready for collection/);
+  assert.match(card, /Great news! Your iPad 9th Gen has been repaired/);
+  assert.match(card, /remaining balance is TTD \$500\.00/);
+  assert.equal(dryRunOutbox.length, sent0, "a draft sends nothing");
+
+  // Confirm: one email, a note on the repair; tapping again doesn't send it twice.
+  const first = await save(draft);
+  assert.equal(first.payload.ok, true, first.payload.error);
+  assert.match(first.payload.record.message, /sent to readyfake@example\.test/);
+  assert.equal(dryRunOutbox.length, sent0 + 1);
+  assert.ok((await listTicketNotes(ticket.id)).some((n) => /^Ready-for-collection email sent to readyfake@example\.test/.test(n.note)));
+  const again = await save(draft);
+  assert.equal(again.payload.ok, true);
+  assert.equal(dryRunOutbox.length, sent0 + 1, "sent once");
+  assert.match(JSON.parse((await draftOf({ repair: ticket.id })).content).changeDraft.lines.join("\n"), /Already emailed before/);
+
+  // Staff can send it too; a given address wins; a repair with no address asks for one; permission off hides it.
+  const staff = JSON.parse((await draftOf({ repair: ticket.id, to: "other@example.test" }, { ...staffCtx, perms: { emailReady: "everyone" } })).content).changeDraft;
+  assert.match(staff.lines.join("\n"), /To other@example\.test/);
+  const noMail = await addTicket({ customerName: "No Mail Ready (test)", phone: "8680008823", device: "iPhone 12", issues: "Battery", repairCost: 300 });
+  assert.match((await draftOf({ repair: noMail.id })).content, /no email address/);
+  assert.match((await draftOf({ repair: "NOPE999" })).content, /no repair #NOPE999/);
+  assert.ok(!toolsFor({ ...ctx, perms: { emailReady: "off" } }).some((t) => t.name === "draft_ready_email"));
+  assert.equal((await save({ ...draft, payload: draft.payload.replace("readyfake@example.test", "evil@example.test") })).payload.ok, false, "a changed address doesn't verify");
+  await db.query("DELETE FROM tickets WHERE id = ANY($1)", [[ticket.id, noMail.id]]);
 });
 
 await test("Intelligence requires signed owner access and honors device visibility", async () => {
