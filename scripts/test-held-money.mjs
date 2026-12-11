@@ -257,6 +257,34 @@ await test("the cash count expects less in the drawer while cash is out with sta
   assert.equal(d.expectedClosing, before.expectedClosing - 150);
 });
 
+await test("what can be spent goes by the last cash count once the drawer is counted", async () => {
+  const spendNow = async () => (await ok({ action: "listCashCounts" })).spend;
+  // Today has an opening count (above): the drawer is what should be in it now.
+  const todayRow = (await ok({ action: "listCashCounts" })).days.find((d) => d.isToday);
+  let sp = await spendNow();
+  assert.equal(sp.source, "count");
+  assert.equal(sp.drawer.count.kind, "opening");
+  assert.equal(sp.inDrawer, todayRow.expectedClosing);
+  // A closing count replaces it.
+  await ok({ action: "saveCashCount", date: today, kind: "closing", amount: 777 });
+  sp = await spendNow();
+  assert.equal(sp.drawer.count.kind, "closing");
+  assert.equal(sp.inDrawer, 777);
+  // Cash taken after the closing count is still in the drawer.
+  await new Promise((r) => setTimeout(r, 5));
+  await ok({ action: "addBankTransaction", kind: "deposit", accountType: "cash", amount: 23, category: "Late payment" });
+  sp = await spendNow();
+  assert.equal(sp.inDrawer, 800);
+  // Money set aside for orders comes off it, the bank adds to it; every page agrees.
+  const o = (await ok({ action: "addCustomOrder", customer: "Count test", item: "Part", amount: 300 })).order;
+  sp = await spendNow();
+  assert.equal(sp.allocated, 300);
+  assert.equal(sp.canSpend, Math.round((800 + sp.bank - 300) * 100) / 100);
+  assert.deepEqual((await ok({ action: "listCustomOrders" })).money, sp);
+  assert.deepEqual((await summary()).held.spend, sp);
+  await ok({ action: "deleteCustomOrder", id: o.id });
+});
+
 await test("repairs waiting on parts are suggested, and any open repair can be linked", async () => {
   await db.exec(`INSERT INTO tickets (id, customer_name, phone, device, issues, status, amount_paid, repair_cost) VALUES
     ('TRCV1', 'Kavita Ramdeen', '868 555 0101', 'iPhone 13', '["Screen Replacement"]', 'Received', 0, 900),

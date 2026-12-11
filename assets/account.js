@@ -206,9 +206,8 @@
     };
   }
 
-  // What can actually be spent (lib/held-money.js): Cash on hand less what's
-  // held for custom orders and what's out with staff; the bank balance less
-  // what's held there. Only from the server — the offline cache can't know.
+  // What can actually be spent, set aside for custom orders and out with
+  // staff (lib/held-money.js). Only from the server — the offline cache can't know.
   function renderSpendable(summary) {
     const strip = $("acctSpend");
     const held = summary.held;
@@ -216,18 +215,17 @@
     strip.hidden = !held;
     if (!held) return;
     const setText = (id, value) => { const element = $(id); if (element) element.textContent = value; };
-    // Cash on hand (less change still out with staff) plus the bank, less
-    // what's set aside for open custom orders, is what can actually be spent.
-    const cash = Number(summary.cash?.balance || 0);
-    const bank = Number(summary.balance || 0);
-    const inDrawer = cash - held.withStaff;
+    // The drawer (by the last cash count, or the Cash on hand records before
+    // the first count) plus the bank, less what's set aside for open custom
+    // orders, is what can actually be spent (lib/held-money.js spendableMoney).
+    const spend = held.spend || {};
     const allocated = Number(held.allocated || 0);
-    const free = inDrawer + bank - allocated;
+    const inDrawer = Number(spend.inDrawer ?? (Number(summary.cash?.balance || 0) - held.withStaff));
+    const free = spend.canSpend != null ? Number(spend.canSpend) : inDrawer + Number(summary.balance || 0) - allocated;
     setText("spendCash", money(free));
     $("spendCash")?.classList.toggle("money-negative", free < 0);
-    setText("spendCashSub", allocated
-      ? `${money(inDrawer + bank)} on hand and in the bank, less ${money(allocated)} for orders`
-      : "Cash on hand and the bank together");
+    const drawer = typeof window.RPC_DRAWER_LABEL === "function" ? window.RPC_DRAWER_LABEL(spend) : "Cash on hand";
+    setText("spendCashSub", `${drawer} ${money(inDrawer)} + bank ${money(Number(summary.balance || 0))}${allocated ? ` − ${money(allocated)} for orders` : ""}`);
     setText("spendHeld", money(allocated));
     setText("spendHeldSub", held.openOrders
       ? `${held.openOrders} open order${held.openOrders === 1 ? "" : "s"} — don't spend`

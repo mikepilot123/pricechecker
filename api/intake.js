@@ -479,7 +479,11 @@ export default async function handler(req, res) {
     }
     // Accounting → Cash count: opening and end-of-day counts of the cash drawer.
     if (action === "listCashCounts") {
-      return res.status(200).json({ ok: true, ...(await cashCountDays({ from: body.from, to: body.to, days: body.days })) });
+      const [counts, spend] = await Promise.all([
+        cashCountDays({ from: body.from, to: body.to, days: body.days }),
+        heldMoney.spendableMoney(),
+      ]);
+      return res.status(200).json({ ok: true, ...counts, spend });
     }
     if (action === "saveCashCount") {
       return res.status(200).json({ ok: true, day: await saveCashCount(body) });
