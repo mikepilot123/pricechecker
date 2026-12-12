@@ -41,6 +41,7 @@ import * as heldMoney from "../lib/held-money.js";
 import { listBankTransactions, bankAccountSummary, addBankTransaction, updateBankTransaction, deleteBankTransaction, addCashDepositToBank, depositRepairPayment, refundRepairPayment } from "../lib/bank-transactions.js";
 import { listPartsOrders, addPartsOrder, updatePartsOrder, deletePartsOrder, renamePartsShipment, setPartsShipmentPaymentStatus } from "../lib/parts-orders.js";
 import { extractPartsFromPdf } from "../lib/parts-order-extraction.js";
+import { scrubTicket, scrubTickets, scrubPartsOrder, scrubPartsOrders, stripSupplierFields } from "../lib/supplier-privacy.js";
 import { ensureSchema, blockWritesOnReadOnlyDeployment } from "../lib/db.js";
 import { recordSaveFailure, listSaveFailures, isReadAction } from "../lib/save-failures.js";
 import { listPartsChecks, countPartsChecks, recordPartsCheck, partsCheckOverview, getSupplierCost, setSupplierCost } from "../lib/parts-check.js";
@@ -153,6 +154,17 @@ export default async function handler(req, res) {
     if (deviceId && !/^list/.test(action) && !BACKUP_READ_ACTIONS.has(action) && await isBackupDevice(deviceId)) {
       return res.status(403).json({ ok: false, error: "The backup device is read-only." });
     }
+    // Supplier details (who we paid, how much) only go to devices that can see
+    // Accounting (lib/supplier-privacy.js). Looked up once, only when needed.
+    let accountingHiddenMemo;
+    const accountingHidden = async () => {
+      if (accountingHiddenMemo === undefined) {
+        const hidden = await effectiveHidden(deviceId, { managed: !!(await ownerPinSource()), userAgent: req.headers["user-agent"] });
+        accountingHiddenMemo = hidden.includes("accounting");
+      }
+      return accountingHiddenMemo;
+    };
+    const forDevice = async (value, scrub) => ((await accountingHidden()) ? scrub(value) : value);
     const guardedSections = SECTION_GUARDED_ACTIONS[action];
     if (guardedSections) {
       const hidden = await effectiveHidden(deviceId, { managed: !!(await ownerPinSource()), userAgent: req.headers["user-agent"] });
@@ -213,7 +225,7 @@ export default async function handler(req, res) {
     }
     if (action === "list") {
       const tickets = await listTickets({ includeDeleted: !!body.includeDeleted });
-      return res.status(200).json({ ok: true, tickets, version: await ticketsVersion() });
+      return res.status(200).json({ ok: true, tickets: await forDevice(tickets, scrubTickets), version: await ticketsVersion() });
     }
     // The app's once-a-minute "anything new?" check (assets/intake.js).
     if (action === "ticketsVersion") {
@@ -226,7 +238,7 @@ export default async function handler(req, res) {
       const accountDeposit = created && body.depositToAccount
         ? await depositForRepair(ticket, body.paymentMethod, Number(ticket.amountPaid) || 0)
         : null;
-      return res.status(200).json({ ok: true, ticket, accountDeposit, ...(created ? {} : { alreadySaved: true }) });
+      return res.status(200).json({ ok: true, ticket: await forDevice(ticket, scrubTicket), accountDeposit, ...(created ? {} : { alreadySaved: true }) });
     }
     if (action === "update") {
       const before = body.depositToAccount ? await getTicketById(body.id) : null;
@@ -252,11 +264,11 @@ export default async function handler(req, res) {
           invoiceSync = { changed: false, error: String(syncError?.message || syncError) };
         }
       }
-      return res.status(200).json({ ok: true, ticket, invoiceSync, accountDeposit });
+      return res.status(200).json({ ok: true, ticket: await forDevice(ticket, scrubTicket), invoiceSync, accountDeposit });
     }
     if (action === "claimWarranty") {
       const { ticket, original } = await claimWarranty(body);
-      return res.status(200).json({ ok: true, ticket, original });
+      return res.status(200).json({ ok: true, ticket: await forDevice(ticket, scrubTicket), original: await forDevice(original, scrubTicket) });
     }
     if (action === "refund") {
       const { ticket, refund } = await refundTicket(body);
@@ -282,7 +294,7 @@ export default async function handler(req, res) {
       } catch (syncError) {
         invoiceSync = { changed: false, error: String(syncError?.message || syncError) };
       }
-      return res.status(200).json({ ok: true, ticket, refund, accountWithdrawal, invoiceSync });
+      return res.status(200).json({ ok: true, ticket: await forDevice(ticket, scrubTicket), refund, accountWithdrawal, invoiceSync });
     }
     if (action === "delete") {
       return res.status(200).json({ ok: true, deletedId: await deleteTicket(body) });
@@ -296,7 +308,7 @@ export default async function handler(req, res) {
     }
     if (action === "restoreBackup") {
       const { restoredCount, backup, tickets } = await restoreBackup(body);
-      return res.status(200).json({ ok: true, restoredCount, backup, tickets });
+      return res.status(200).json({ ok: true, restoredCount, backup, tickets: await forDevice(tickets, scrubTickets) });
     }
     if (action === "listTechnicians") {
       return res.status(200).json({ ok: true, technicians: await listTechnicians() });
@@ -371,19 +383,28 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, deletedId: await deleteExpense(body) });
     }
     if (action === "listPartsOrders") {
-      return res.status(200).json({ ok: true, partsOrders: await listPartsOrders() });
+      return res.status(200).json({ ok: true, partsOrders: await forDevice(await listPartsOrders(), scrubPartsOrders) });
     }
     if (action === "addPartsOrder") {
-      return res.status(200).json({ ok: true, partsOrder: await addPartsOrder(body) });
+      if (await accountingHidden()) stripSupplierFields(body);
+      return res.status(200).json({ ok: true, partsOrder: await forDevice(await addPartsOrder(body), scrubPartsOrder) });
     }
     if (action === "updatePartsOrder") {
-      return res.status(200).json({ ok: true, partsOrder: await updatePartsOrder(body) });
+      // Without Accounting the supplier and cost can't be seen, so they can't
+      // be changed either: what's stored is kept.
+      if (await accountingHidden()) stripSupplierFields(body);
+      return res.status(200).json({ ok: true, partsOrder: await forDevice(await updatePartsOrder(body), scrubPartsOrder) });
     }
     if (action === "deletePartsOrder") {
       return res.status(200).json({ ok: true, deletedId: await deletePartsOrder(body) });
     }
     if (action === "renamePartsShipment") {
       return res.status(200).json({ ok: true, shipment: await renamePartsShipment(body) });
+    }
+    // Collecting a shipment's cost back, or reading a supplier invoice, is
+    // money and supplier detail: Accounting must be visible on this device.
+    if ((action === "setPartsShipmentPaymentStatus" || action === "extractPartsOrderPdf") && await accountingHidden()) {
+      return res.status(403).json({ ok: false, error: "This device doesn't have access to supplier costs. Ask the owner to allow Accounting in Settings → Devices." });
     }
     if (action === "setPartsShipmentPaymentStatus") {
       return res.status(200).json({ ok: true, shipment: await setPartsShipmentPaymentStatus(body) });

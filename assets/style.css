@@ -10703,3 +10703,13 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
 .rpc-draft-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rpc-draft-row > span { flex: 1; min-width: 0; font-size: 0.88rem; }
 .rpc-draft-row button { padding: 6px 12px; font-size: 0.82rem; }
+
+/* Parts orders on a device with Accounting hidden: no supplier or cost
+   details (assets/parts-orders.js costsHidden, lib/supplier-privacy.js). */
+.parts-costs-hidden #view-partsOrders th[data-col="vendor"],
+.parts-costs-hidden #view-partsOrders th[data-col="cost"],
+.parts-costs-hidden #view-partsOrders td[data-label="Vendor"],
+.parts-costs-hidden #view-partsOrders td[data-label="Cost"],
+.parts-costs-hidden #partsOrderUploadBtn,
+.parts-costs-hidden #partsOrderXlsxUploadBtn,
+.parts-costs-hidden .parts-cost-field { display: none !important; }

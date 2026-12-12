@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap"
         media="print" onload="this.media='all';this.onload=null" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700;800&display=swap" /></noscript>
-  <link rel="stylesheet" href="assets/style.css?v=spend-count-2" />
+  <link rel="stylesheet" href="assets/style.css?v=supplier-hidden-1" />
   <!-- Device permissions (assets/device-access.js): apply this browser's last
        known restrictions before first paint, so a restricted device never
        flashes the figures it isn't allowed to see. A signed-in browser with no
@@ -747,11 +747,11 @@
           <thead>
             <tr>
               <th>Part</th>
-              <th>Vendor</th>
+              <th data-col="vendor">Vendor</th>
               <th>Status</th>
               <th>Destination</th>
               <th class="num">Qty</th>
-              <th class="num">Cost</th>
+              <th class="num" data-col="cost">Cost</th>
               <th>Ordered</th>
               <th class="inventory-adjust-col">Actions</th>
             </tr>
@@ -945,7 +945,7 @@
               <label class="field-label" for="partsOrderPart">Part</label>
               <input id="partsOrderPart" class="text-input" placeholder="e.g. iPhone 13 screen (soft)" required />
             </div>
-            <div class="form-field">
+            <div class="form-field parts-cost-field">
               <label class="field-label" for="partsOrderVendor">Vendor</label>
               <input id="partsOrderVendor" class="text-input" list="partsOrderVendorOptions" placeholder="e.g. iFixit Supply Co." />
               <datalist id="partsOrderVendorOptions"></datalist>
@@ -963,7 +963,7 @@
               <label class="field-label" for="partsOrderQuantity">Quantity</label>
               <input id="partsOrderQuantity" class="text-input" type="number" min="1" step="1" value="1" required />
             </div>
-            <div class="form-field">
+            <div class="form-field parts-cost-field">
               <label class="field-label" for="partsOrderUnitCost">Unit cost</label>
               <input id="partsOrderUnitCost" class="text-input" type="number" min="0" step="0.01" placeholder="0.00" />
             </div>
@@ -3180,7 +3180,7 @@
   <script defer src="assets/orin-bar.js?v=speed-1"></script>
   <script defer src="assets/intel.js?v=ci-followup-list-1"></script>
   <script defer src="assets/parts-order-xlsx.js?v=pdf-text-extract-1"></script>
-  <script defer src="assets/parts-orders.js?v=parts-pdf-1"></script>
+  <script defer src="assets/parts-orders.js?v=supplier-hidden-1"></script>
   <script defer src="assets/restock.js?v=restock-tab-1"></script>
 </body>
 </html>
