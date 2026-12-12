@@ -242,10 +242,10 @@
             </div>
             <div class="orin-attachments" id="orinAttachments" hidden></div>
             <div class="orin-input-row">
-              <button type="button" class="ghost-btn orin-attach" id="orinAttach" aria-label="Attach a supplier order PDF" title="Attach a supplier order PDF (Admin Mode)" hidden><svg class="icon"><use href="#i-paperclip"></use></svg></button>
-              <input type="file" id="orinAttachInput" accept="application/pdf,.pdf" hidden />
               <textarea id="orinInput" class="text-input" rows="1" maxlength="4000" placeholder="Ask Sorin — @ to mention, / for shortcuts" aria-autocomplete="list" aria-controls="orinMentionList"></textarea>
               <button type="button" class="ghost-btn orin-mic" id="orinMic" aria-label="Start dictation" title="Start dictation" aria-pressed="false" hidden><svg class="icon"><use href="#i-mic"></use></svg></button>
+              <button type="button" class="ghost-btn orin-attach" id="orinAttach" aria-label="Attach a supplier order PDF" title="Attach a supplier order PDF (Admin Mode)" hidden><svg class="icon"><use href="#i-paperclip"></use></svg></button>
+              <input type="file" id="orinAttachInput" accept="application/pdf,.pdf" hidden />
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
