@@ -343,13 +343,17 @@
       <span class="acct-pill">${esc(r.status)}</span>
     </article>`;
   }
+  // Custom orders and the repairs suggested for one are two tabs, so the
+  // orders themselves aren't pushed below a long list of suggestions.
+  let orderTab = "orders";
+  const suggestedRepairs = () => (REPAIRS || []).filter((r) => r.suggested);
   function renderSuggestions() {
-    const list = (REPAIRS || []).filter((r) => r.suggested);
-    if (!list.length) return "";
+    const list = suggestedRepairs();
+    if (!REPAIRS) return `<p class="cc-fine">Loading repairs…</p>`;
+    if (!list.length) return `<p class="ops-empty">No repairs to suggest right now. Repairs that are Received, Part to be Ordered or Part Ordered show here until they have a custom order.</p>`;
     const first = list.slice(0, SUGGEST_SHOWN);
     const rest = list.slice(SUGGEST_SHOWN);
     return `<section class="acct-section hm-suggestions">
-      <h3>Suggested from repairs <span class="hm-count">${list.length}</span></h3>
       <p class="cc-fine">Repairs that are Received, Part to be Ordered or Part Ordered with no custom order yet.</p>
       <div class="hm-list">${first.map(suggestionRow).join("")}</div>
       ${rest.length ? `<details class="hm-closed"><summary>Show ${rest.length} more</summary><div class="hm-list">${rest.map(suggestionRow).join("")}</div></details>` : ""}
@@ -435,13 +439,16 @@
       </div>
       ${m && m.source !== "count" ? `<p class="cc-fine hm-count-nudge">This uses the Cash on hand records. <button type="button" class="hm-link" data-go-panel="cashCount">Count the drawer</button> and it will go by the cash actually there.</p>` : ""}
       ${m && m.canSpend < 0 ? `<p class="field-error">The money on record is ${money(-m.canSpend)} short of what's set aside for orders.</p>` : ""}
-      ${renderSuggestions()}
-      <section class="acct-section">
+      <div class="filter-chips hm-tabs" role="tablist" aria-label="Custom orders">
+        <button type="button" class="chip${orderTab === "orders" ? " active" : ""}" role="tab" aria-selected="${orderTab === "orders"}" data-order-tab="orders">Custom orders <span class="chip-count">${open.length}</span></button>
+        <button type="button" class="chip${orderTab === "suggested" ? " active" : ""}" role="tab" aria-selected="${orderTab === "suggested"}" data-order-tab="suggested">Suggested from repairs <span class="chip-count">${REPAIRS ? suggestedRepairs().length : "…"}</span></button>
+      </div>
+      ${orderTab === "suggested" ? renderSuggestions() : `<section class="acct-section">
         ${!ORDERS ? `<p class="cc-fine">Loading custom orders…</p>`
           : open.length ? `<div class="hm-list">${open.map(orderCard).join("")}</div>`
-          : `<p class="ops-empty">No custom orders open right now.</p>`}
+          : `<p class="ops-empty">No custom orders open right now.${suggestedRepairs().length ? ` <button type="button" class="hm-link" data-order-tab="suggested">See ${suggestedRepairs().length} suggested from repairs</button>` : ""}</p>`}
         ${closed.length ? `<details class="hm-closed"><summary>Closed orders (${closed.length})</summary><div class="hm-list">${closed.map(orderCard).join("")}</div></details>` : ""}
-      </section>`;
+      </section>`}`;
   }
 
   function orderFields(o) {
@@ -696,6 +703,8 @@
     const go = e.target.closest("[data-go-panel]");
     if (go) return goPanel(go);
     if (e.target.closest("[data-order-new]")) return newOrder();
+    const tabBtn = e.target.closest("[data-order-tab]");
+    if (tabBtn) { orderTab = tabBtn.dataset.orderTab; renderOrders(); $("customOrdersMount")?.querySelector(`[data-order-tab="${orderTab}"].chip`)?.focus(); return; }
     const openRepair = e.target.closest("[data-open-repair]");
     if (openRepair) return window.RPC_OPEN_TICKET_BY_ID?.(openRepair.dataset.openRepair);
     const suggestBtn = e.target.closest("[data-suggest-act]");
