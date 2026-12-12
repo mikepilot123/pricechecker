@@ -10668,6 +10668,8 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
 .hm-closed { margin-top: 16px; }
 .hm-closed > summary { cursor: pointer; font-weight: 600; color: var(--text-dim); margin-bottom: 10px; }
 .hm-modal { max-width: 560px; }
+.cc-spend { margin: 16px 0 4px; }
+.hm-count-nudge { margin: 8px 0 0; }
 .hm-suggestions h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font-size: 1rem; }
 .hm-count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: #fdf3e6; color: #8a4b0c; font-size: 0.75rem; font-weight: 700; }
 .hm-suggestions .cc-fine { margin: 0 0 10px; }

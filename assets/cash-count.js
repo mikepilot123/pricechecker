@@ -87,6 +87,25 @@
     return loading;
   }
 
+  // The counted drawer feeds "You can actually spend": drawer + bank, less
+  // what's set aside for custom orders (lib/held-money.js spendableMoney).
+  function spendStrip(sp) {
+    if (!sp) return "";
+    const c = sp.drawer?.count;
+    const since = sp.drawer && (sp.drawer.cashIn || sp.drawer.cashOut || sp.drawer.withStaff)
+      ? ` ${[sp.drawer.cashIn ? `+ ${money(sp.drawer.cashIn)} in` : "", sp.drawer.cashOut ? `− ${money(sp.drawer.cashOut)} out` : "", sp.drawer.withStaff ? `${sp.drawer.withStaff > 0 ? "−" : "+"} ${money(Math.abs(sp.drawer.withStaff))} staff` : ""].filter(Boolean).join(" ")} since`
+      : "";
+    const drawerSub = c
+      ? `Counted ${money(c.amount)} ${c.kind === "opening" ? "at opening" : "at close"}${c.date === DATA.today ? " today" : `, ${dayLabel(c.date)}`}${since}`
+      : "Not counted yet — from the Cash on hand records";
+    const tile = (label, value, sub, cls = "", attrs = "") => `<article class="acct-tile ${cls}" ${attrs}><p class="dashboard-eyebrow">${esc(label)}</p><strong>${value}</strong><small>${esc(sub)}</small></article>`;
+    return `<div class="acct-tiles cc-spend">
+      ${tile("Drawer now", money(sp.inDrawer), drawerSub)}
+      ${tile("Set aside for custom orders", money(sp.allocated), sp.openOrders ? `${sp.openOrders} open order${sp.openOrders === 1 ? "" : "s"} — don't spend` : "No custom orders open", "hm-tile-held acct-tile-clickable", `data-go-panel="customOrders" role="button" tabindex="0"`)}
+      ${tile("You can actually spend", money(sp.canSpend), `Drawer + bank ${money(sp.bank)} − ${money(sp.allocated)} set aside`, sp.canSpend < 0 ? "hm-tile-owed" : "hm-tile-free")}
+    </div>`;
+  }
+
   function render() {
     const mount = $("cashCountMount");
     if (!mount) return;
@@ -129,6 +148,8 @@
                <button type="button" class="${today.opening ? "primary-btn" : "ghost-btn"}" data-cc-count="closing" data-cc-date="${esc(today.date)}">Count closing cash</button>`}
         </article>
       </div>
+
+      ${spendStrip(DATA.spend)}
 
       <div class="acct-tiles cc-tiles">
         <article class="acct-tile"><p class="dashboard-eyebrow">Over/short · last 30 days</p><strong class="${s.totalDifference < 0 ? "cc-neg" : ""}">${money(s.totalDifference)}</strong><small>${s.daysClosed} day${s.daysClosed === 1 ? "" : "s"} counted at close</small></article>
@@ -321,7 +342,8 @@
         ? (Math.abs(day.difference) < 0.005 ? "Closing count saved — the drawer balances." : `Closing count saved — ${day.difference < 0 ? "short" : "over"} by ${money(Math.abs(day.difference))}.`)
         : `${kind === "opening" ? "Opening" : "Closing"} count saved.`;
       toast(note, { tone: "success" });
-      await load();
+      // The count moves "You can actually spend" on the other Accounting pages too.
+      if (typeof window.RPC_ACCOUNT_REFRESH === "function") window.RPC_ACCOUNT_REFRESH(); else await load();
     } catch (e) {
       err.textContent = e.message;
       err.hidden = false;
@@ -337,7 +359,8 @@
       await api({ action: "deleteCashCount", date, kind });
       closeModal();
       toast("Count removed.", { tone: "success" });
-      await load();
+      // The count moves "You can actually spend" on the other Accounting pages too.
+      if (typeof window.RPC_ACCOUNT_REFRESH === "function") window.RPC_ACCOUNT_REFRESH(); else await load();
     } catch (e) { $("ccError").textContent = e.message; $("ccError").hidden = false; }
   }
 

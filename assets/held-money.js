@@ -246,6 +246,15 @@
     } catch (err) { toast(err.message); }
   }
 
+  // "Drawer (counted Fri closing)" or "Cash on hand", for the spendable figure.
+  function drawerLabel(m) {
+    const c = m.drawer?.count;
+    if (!c) return "Cash on hand";
+    const when = c.date === localDay() ? "today" : dayLabel(c.date);
+    return `Drawer (counted ${when}${c.kind === "opening" ? " at opening" : " at close"})`;
+  }
+  window.RPC_DRAWER_LABEL = drawerLabel;
+
   // ---- Repairs: suggestions and linking ---------------------------------------
   const repairById = (id) => (REPAIRS || []).find((r) => r.id === id);
   const repairTitle = (r) => [r.customer, r.device].filter(Boolean).join(" — ") || "Repair";
@@ -412,11 +421,7 @@
     const orders = ORDERS?.orders || [];
     const open = orders.filter((o) => o.status === "held");
     const closed = orders.filter((o) => o.status !== "held");
-    const moneyLine = m ? [
-      `Cash on hand ${money(m.inDrawer)}${m.withStaff > 0 ? ` (after ${money(m.withStaff)} out with staff)` : ""}`,
-      `bank ${money(m.bank)}`,
-      `less ${money(m.allocated)} set aside`,
-    ].join(" + ").replace(" + less", " − ") : "";
+    const moneyLine = m ? `${drawerLabel(m)} ${money(m.inDrawer)} + bank ${money(m.bank)} − ${money(m.allocated)} set aside` : "";
     mount.innerHTML = `
       <div class="leads-heading-row">
         <div><p class="dashboard-eyebrow">Custom orders</p><h2>Money set aside for custom orders</h2></div>
@@ -428,6 +433,7 @@
         ${tile("Open orders", String(t.open), t.open === 1 ? "1 order waiting" : `${t.open} orders waiting`)}
         ${m ? tile("You can actually spend", money(m.canSpend), moneyLine, m.canSpend < 0 ? "hm-tile-owed" : "hm-tile-free") : ""}
       </div>
+      ${m && m.source !== "count" ? `<p class="cc-fine hm-count-nudge">This uses the Cash on hand records. <button type="button" class="hm-link" data-go-panel="cashCount">Count the drawer</button> and it will go by the cash actually there.</p>` : ""}
       ${m && m.canSpend < 0 ? `<p class="field-error">The money on record is ${money(-m.canSpend)} short of what's set aside for orders.</p>` : ""}
       ${renderSuggestions()}
       <section class="acct-section">
