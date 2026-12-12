@@ -63,6 +63,10 @@
       .replace(/"/g, "&quot;");
   }
 
+  // Supplier and cost details are accounting information: on a device with
+  // Accounting hidden the server leaves them out (lib/supplier-privacy.js) and
+  // this page hides their columns, totals, payment buttons and PDF import.
+  const costsHidden = () => !!window.RPC_DEVICE_ACCESS?.isHidden?.("accounting");
   function money(value) {
     return "$" + Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
@@ -219,11 +223,11 @@
     if (!box) return;
     const openStatuses = new Set(["ordered", "backordered"]);
     const open = PARTS_ORDERS.filter((item) => openStatuses.has(item.status));
-    const openTotal = open.reduce((sum, item) => sum + item.totalCost, 0);
+    const openTotal = open.reduce((sum, item) => sum + (item.totalCost || 0), 0);
     const arrived = PARTS_ORDERS.filter((item) => item.status === "arrived").length;
     box.innerHTML = [
       summaryTile("Orders", PARTS_ORDERS.length),
-      summaryTile("Open cost", money(openTotal)),
+      costsHidden() ? "" : summaryTile("Open cost", money(openTotal)),
       summaryTile("Pending", open.length, open.length ? "warn" : ""),
       summaryTile("Arrived", arrived),
     ].join("");
@@ -355,7 +359,7 @@
       <td data-label="Actions">
         <div class="parts-order-actions">
           ${canAdvance ? `<button type="button" class="parts-order-arrived-btn" data-parts-arrived="${esc(item.id)}">Mark arrived</button>` : ""}
-          ${!grouped ? paymentStatusButtonHtml(item.batchId || item.id, item.paymentStatus) : ""}
+          ${!grouped && !costsHidden() ? paymentStatusButtonHtml(item.batchId || item.id, item.paymentStatus) : ""}
           <div class="parts-order-icon-actions">
             ${!grouped && item.sourceDocumentUrl ? `<a class="icon-btn ghost-btn" href="${esc(item.sourceDocumentUrl)}" target="_blank" rel="noopener" title="View order PDF" aria-label="View order PDF"><svg class="icon"><use href="#i-receipt"></use></svg></a>` : ""}
             <button type="button" class="icon-btn ghost-btn" data-parts-edit="${esc(item.id)}" title="Edit part or status" aria-label="Edit part or status"><svg class="icon"><use href="#i-pencil"></use></svg></button>
@@ -409,7 +413,7 @@
     // part's own description rather than a bare "Shipment" label, so there's
     // still something to tell shipments apart by before anyone renames one.
     const shipmentName = group.find((i) => i.shipmentName)?.shipmentName || vendor || group[0].part || "Shipment";
-    const total = group.reduce((sum, i) => sum + i.totalCost, 0);
+    const total = group.reduce((sum, i) => sum + (i.totalCost || 0), 0);
     const pdfUrl = group.find((i) => i.sourceDocumentUrl)?.sourceDocumentUrl || null;
     const pending = group.filter((i) => i.status !== "arrived" && i.status !== "cancelled");
     return `<tr class="parts-order-shipment-header">
@@ -420,11 +424,11 @@
             <svg class="icon"><use href="#i-receipt"></use></svg>
             <span>
               <strong>${esc(shipmentName)}</strong>
-              <small>${group.length} part${group.length === 1 ? "" : "s"} · ${money(total)} · ${esc(formatDate(group[0].orderedAt))}</small>
+              <small>${group.length} part${group.length === 1 ? "" : "s"}${costsHidden() ? "" : ` · ${money(total)}`} · ${esc(formatDate(group[0].orderedAt))}</small>
             </span>
           </button>
           <div class="parts-order-shipment-actions">
-            ${paymentStatusButtonHtml(batchId, group[0].paymentStatus)}
+            ${costsHidden() ? "" : paymentStatusButtonHtml(batchId, group[0].paymentStatus)}
             <button type="button" class="icon-btn ghost-btn" data-parts-rename-shipment="${esc(batchId)}" title="Rename shipment" aria-label="Rename shipment"><svg class="icon"><use href="#i-pencil"></use></svg></button>
             ${pdfUrl ? `<a class="icon-btn ghost-btn" href="${esc(pdfUrl)}" target="_blank" rel="noopener" title="View order PDF" aria-label="View order PDF"><svg class="icon"><use href="#i-receipt"></use></svg></a>` : ""}
             ${pending.length
@@ -439,6 +443,7 @@
   function renderPartsOrders() {
     const list = $("partsOrderList");
     if (!list) return;
+    document.body.classList.toggle("parts-costs-hidden", costsHidden());
     renderStatusChips();
     renderSummary();
     const visible = filteredPartsOrders();
@@ -483,7 +488,7 @@
     $("partsOrderVendor").value = item ? item.vendor : "";
     $("partsOrderStatus").value = item ? item.status : "ordered";
     $("partsOrderQuantity").value = item ? item.quantity : 1;
-    $("partsOrderUnitCost").value = item ? item.unitCost.toFixed(2) : "";
+    $("partsOrderUnitCost").value = item && item.unitCost != null ? Number(item.unitCost).toFixed(2) : "";
     $("partsOrderCustomerName").value = item ? item.customerName : "";
     $("partsOrderCustomerPhone").value = item ? item.customerPhone : "";
     $("partsOrderNotes").value = item ? item.notes : "";
@@ -678,10 +683,10 @@
       action: editingId ? "updatePartsOrder" : "addPartsOrder",
       id: editingId || undefined,
       part: $("partsOrderPart").value.trim(),
-      vendor: $("partsOrderVendor").value.trim(),
+      vendor: costsHidden() ? undefined : $("partsOrderVendor").value.trim(),
       status: $("partsOrderStatus").value,
       quantity: $("partsOrderQuantity").value,
-      unitCost: $("partsOrderUnitCost").value || 0,
+      unitCost: costsHidden() ? undefined : $("partsOrderUnitCost").value || 0,
       customerName: $("partsOrderCustomerName").value.trim(),
       customerPhone: $("partsOrderCustomerPhone").value.trim(),
       ticketId: $("partsOrderTicketId").value || "",
