@@ -10713,3 +10713,4 @@ button.ag-option-title:hover { text-decoration: underline; text-decoration-color
 .parts-costs-hidden #partsOrderUploadBtn,
 .parts-costs-hidden #partsOrderXlsxUploadBtn,
 .parts-costs-hidden .parts-cost-field { display: none !important; }
+.hm-tabs { margin: 18px 0 6px; }
