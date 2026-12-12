@@ -1638,8 +1638,12 @@
         const m = /^\[([^\]]+)\]\s*(.*)$/.exec(line);
         return { when: m ? m[1] : "", msg: m ? m[2] : line };
       })
+      // What we paid a supplier is accounting information: devices with
+      // Accounting hidden don't see those lines in the repair's updates.
+      .filter(({ msg }) => !(window.RPC_DEVICE_ACCESS?.isHidden?.("accounting") && isSupplierCostLine(msg)))
       .reverse();
   }
+  const isSupplierCostLine = (msg) => /^Parts check:\s*(paid|nothing spent)/i.test(msg) || /\b(supplier cost|recorded on Expenses)\b/i.test(msg);
 
   // Internal note log, keyed by ticket id. Cached here so the badge count can
   // include notes already fetched without refetching on every render.
