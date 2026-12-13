@@ -206,6 +206,15 @@ await test("forecast chat carries context forward and only revises the figure wh
   const owner = (payload) => call(orinApi, { horizon: "thisWeek", basis: "invoiced", ownerPin: "9876", ...payload }, ownerCredential);
   const { forecast: base } = (await owner({ action: "forecast" })).payload;
   const { from, to } = base.period;
+  const shiftDay = (offset) => new Date(Date.parse(from + "T12:00:00Z") + offset * 86400000).toISOString().slice(0, 10);
+  const previousWeek = { from: shiftDay(-7), to: shiftDay(-1) };
+  await db.query(`INSERT INTO predictive_forecasts (basis, period_from, period_to, cutoff, model_version, generated_at, prediction)
+    VALUES ('invoiced', $1, $2, $3, 'review-test', $4, '{"figure":14000}'),
+           ('invoiced', $1, $2, $1, 'review-test', $5, '{"figure":99999}')`,
+  [previousWeek.from, previousWeek.to, shiftDay(-8), shiftDay(-8) + "T12:00:00Z", previousWeek.from + "T12:00:00Z"]);
+  const loaded = (await owner({ action: "forecast" })).payload;
+  assert.equal(loaded.comparisons.lastWeek.forecast, 14000, "the page sees the automatic forecast");
+  assert.equal(loaded.comparisons.lastWeek.difference, loaded.comparisons.lastWeek.actual - 14000);
   const request = { action: "forecastReview", period: { from, to } };
   const seen = [];
   const replies = [
@@ -231,6 +240,11 @@ await test("forecast chat carries context forward and only revises the figure wh
   assert.equal(second.review.figure, base.forecast.figure);
   assert.equal(second.review.low, base.forecast.low);
   assert.equal(second.review.model, "claude-sonnet-5-5");
+  const lastWeek = seen[1].evidence.shopData.savedForecastComparisons.lastWeek;
+  assert.equal(lastWeek.forecast, 14000, "uses the saved pre-week prediction");
+  assert.equal(lastWeek.status, "complete");
+  assert.equal(lastWeek.actual, base.weekly.at(-1).total);
+  assert.equal(lastWeek.difference, lastWeek.actual - 14000);
   assert.equal(seen[1].evidence.shopData.salesMeasure, "Sales invoiced");
   assert.equal(seen[1].evidence.shopData.period.from, from);
   assert.equal(seen[1].evidence.earlierDiscussion[0].answer, first.answer);
@@ -242,6 +256,7 @@ await test("forecast chat carries context forward and only revises the figure wh
   assert.match((await owner({ ...request, message: "   " })).payload.error, /Enter a message/);
   assert.equal((await call(orinApi, { ...request, message: question }, staffCredential)).status, 403);
   assert.equal(seen.length, 3, "invalid and unauthorized requests never call a model");
+  await db.exec("DELETE FROM predictive_forecasts WHERE model_version = 'review-test'");
   fc.setForecastSessionFactory(null);
 });
 
@@ -369,7 +384,68 @@ await test("the existing daily job can assess forecasts and deduplicate risk sna
     assert.ok(result.payload.briefing.sections.some((section) => section.key === "predictive"));
     const staff = await call(orinApi, { action: "briefing" }, staffCredential);
     assert.ok(!staff.payload.briefing.sections.some((section) => section.key === "predictive"));
+    const now = new Date();
+    const sunday = new Date(fc.todayLocal(now) + "T12:00:00Z");
+    sunday.setUTCDate(sunday.getUTCDate() + (7 - sunday.getUTCDay()));
+    const sundayRun = await runPredictiveMaintenance({ now: sunday });
+    assert.equal(sundayRun.failures, 0);
+    const next = fc.resolveHorizon("nextWeek", fc.todayLocal(sunday));
+    const saved = await db.query("SELECT basis FROM predictive_forecasts WHERE period_from = $1 AND period_to = $2 ORDER BY basis", [next.from, next.to]);
+    assert.ok(saved.rows.some(row => row.basis === "invoiced"));
+    assert.ok(saved.rows.some(row => row.basis === "repairs"));
+    const followingMonday = fc.addDays(next.to, 1);
+    const { lastWeek } = await fc.savedForecastComparisons({ basis: "invoiced", period: next, today: followingMonday });
+    assert.equal(lastWeek.source, "automatic forecast");
+    assert.equal(lastWeek.status, "complete");
+    assert.equal(lastWeek.difference, lastWeek.actual - lastWeek.forecast);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+await test("cash plan reconciles protected funding, future obligations, and pending settlements", async () => {
+  const owner = (body) => call(orinApi, { ...body, ownerPin: "9876" }, ownerCredential);
+  const tomorrow = fc.addDays(today, 1);
+  assert.equal((await call(orinApi,{action:"cashIntelligence"},staffCredential)).status,403);
+  assert.equal((await call(orinApi,{action:"saveCashPlan"},staffCredential)).status,403);
+  assert.equal((await runTool("get_cash_recovery_plan",{}, {role:"employee",hidden:[]})).isError,true);
+  await db.query("INSERT INTO custom_orders(id,item,amount) VALUES ('fund-test','Pixel screen',650)");
+  await db.query("INSERT INTO card_payments(id,taken_at,settles_at,gross,fee) VALUES ('pending-test',now(),now()+interval '1 day',500,20)");
+  const save=async (kind,id,value)=>{
+    const result=await owner({action:"saveCashPlan",input:{kind,id,value}});
+    assert.equal(result.payload.ok,true,result.payload.error);
+  };
+  await save("settings","default",{days:14,reserve:500});
+  await save("obligation","payroll-test",{label:"Salaries",next:tomorrow,amount:2500,cadence:30,flexible:false});
+  await config.saveOrinSettings({supplierMail:{rate:7.2}});
+  await save("funding","fund-test",{usd:100,supplierFeesUsd:0,shipping:24,duty:20,processing:0,contingency:0,price:1300,due:tomorrow});
+  const first=(await owner({action:"cashIntelligence",days:7})).payload;
+  assert.equal(first.ok,true,first.error);
+  const f=first.flow;
+  assert.equal(f.pendingCards,480);
+  assert.equal(f.unrestricted,f.actual.liquid-650);
+  assert.equal(f.funding.orders.find(o=>o.id==="fund-test").quote.landed,764);
+  assert.equal(f.funding.additionalCapital,114);
+  assert.equal(f.daily[0].scheduledOut,2614);
+  assert.equal(f.safeToSpend,0);
+  assert.ok(f.financialRisks.some(r=>r.code==="reserve_gap"));
+  const result=(await owner({action:"predictiveScenario",days:7,scenario:{inventory:250,fxIncreasePercent:10}})).payload;
+  assert.equal(result.ok,true,result.error);
+  assert.equal(result.scenario.estimatedCashDelta,-322);
+  assert.equal(result.scenario.rows[0].revised,f.daily[0].expected-322);
+  await db.query("UPDATE bank_transactions SET amount=amount+100 WHERE id='PI-IN-1'");
+  assert.equal((await owner({action:"cashIntelligence",days:7})).payload.flow.unrestricted,f.unrestricted+100);
+});
+
+await test("cash assumptions, recurring expenses and incremental recovery use reproducible calculations", async () => {
+  const {expensePatterns,obligationTimeline,recovery,project}=await import("../lib/financial/core.js");
+  const entries=["2026-01-31","2026-02-28","2026-03-31"].map((day,id)=>({id,day,amount:950,category:"Rent",vendor:"Landlord"}));
+  const patterns=expensePatterns(entries,"2026-04-02");
+  assert.deepEqual(patterns.candidates.map(c=>[c.amount,c.cadence,c.next,c.mandatory]),[[950,30,"2026-04-30",true]]);
+  assert.equal(obligationTimeline([{next:"2026-01-31",cadence:30}],"2026-02-01","2026-04-01")[1].day,"2026-03-31");
+  const day="2026-04-03";
+  const model=project({opening:5000,reserve:500,historyReady:true,daily:[{day,expectedIn:600,expectedOut:200,highIn:800,highOut:250,lowOut:180}],confirmed:[],obligations:[{day,amount:4000}]});
+  assert.equal(model.safe,500);
+  assert.equal(model.lowest,1000);
+  assert.equal(recovery([{day,amount:1000,probability:0.8,kind:"Recover receivable"}],model.rows,250,day).remainingGap,50);
 });
 
 console.log(`\nforecast: ${passed} passed`);

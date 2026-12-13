@@ -534,6 +534,40 @@
       </section>`;
   }
 
+  function weeklyForecastResults(fc) {
+    const comparisons = data.comparisons;
+    if (!comparisons) return "";
+    const periods = [
+      ["Last week", comparisons.lastWeek],
+      ["This week", comparisons.thisWeek],
+      ["Next week", comparisons.nextWeek],
+    ];
+    const detail = ({ forecast, actual, difference, status }) => {
+      if (forecast == null) return status === "upcoming" ? "No forecast saved yet" : "No forecast was saved before the week began";
+      if (status === "upcoming") return "Sales tracking starts Monday";
+      if (status !== "complete" && difference === 0) return "Forecast reached so far";
+      if (status !== "complete") return difference > 0
+        ? `${money(difference)} above forecast so far`
+        : `${money(-difference)} left to reach the forecast`;
+      if (difference === 0) return "Hit the forecast exactly";
+      return difference > 0 ? `Beat the forecast by ${money(difference)}` : `Fell short by ${money(-difference)}`;
+    };
+    return `
+      <section class="fc-section">
+        <div class="leads-heading-row"><div><p class="dashboard-eyebrow">${esc(fc.basisLabel)}</p><h3>Weekly forecast vs actual</h3></div></div>
+        <div class="ops-list">
+          ${periods.map(([label, row]) => `
+            <article class="ops-row">
+              <div>
+                <strong>${label} · ${esc(row.from)} – ${esc(row.to)}</strong>
+                <p>${row.forecast == null ? "" : `Forecast ${money(row.forecast)} · `}${row.actual == null ? "" : `${row.status === "complete" ? "Final sales" : "Sales so far"} ${money(row.actual)}`}</p>
+                <small>${esc(detail(row))}${row.savedAt ? ` · ${esc(row.source)} saved ${esc(shortDate(row.savedAt))}` : ""}</small>
+              </div>
+            </article>`).join("")}
+        </div>
+      </section>`;
+  }
+
   function confirmedList() {
     const list = data.confirmed || [];
     if (!list.length) return "";
@@ -608,6 +642,7 @@
         <div class="fc-grid">
           ${forecastCard(fc)}${sorinCard(fc)}${confirmCard(fc)}
         </div>
+        ${weeklyForecastResults(fc)}
         ${forecastBreakdown(fc)}
         ${profitCard(fc)}
         ${monthsTable(fc)}

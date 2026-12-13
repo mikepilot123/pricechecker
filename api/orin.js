@@ -1,3 +1,5 @@
+import { allocationPlan } from "../lib/financial/allocation.js";
+import { cashOutcomes, savePlanInput } from "../lib/financial/repair-hub.js";
 import { timingSafeEqual } from "node:crypto";
 import { actOnFinding, intelligenceAllowed, readIntelligence, runIntelligence, saveIntelligenceSettings, unreadIntelligenceCount } from "../lib/orin/intelligence.js";
 import { getInvoiceById } from "../lib/invoices.js";
@@ -33,7 +35,7 @@ import { readPartsPdf, savePartsShipment } from "../lib/orin/parts-pdf.js";
 import { getCiSettings, ciAllowed } from "../lib/ci/store.js";
 import { gmailStatus, authUrl, completeLink, disconnectGmail, saveGoogleCredentials, clearGoogleCredentials } from "../lib/gmail-link.js";
 import { scanSupplierMail, supplierOrders, dismissSupplierOrder } from "../lib/orin/supplier-orders.js";
-import { salesForecast, reviewForecast, confirmForecast, deleteConfirmedForecast, listConfirmedForecasts, saveForecastVintage, todayLocal } from "../lib/orin/forecast.js";
+import { salesForecast, reviewForecast, confirmForecast, deleteConfirmedForecast, listConfirmedForecasts, savedForecastComparisons, saveForecastVintage, todayLocal } from "../lib/orin/forecast.js";
 import { predictiveOverview, runPredictiveMaintenance } from "../lib/predictive/monitor.js";
 import { auditPredictionAction, dailyRiskSnapshot, savePredictiveSettings } from "../lib/predictive/store.js";
 import { cashFlowForecast, financialScenario } from "../lib/predictive/finance.js";
@@ -61,11 +63,15 @@ export default async function handler(req, res) {
     if (!expected || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
       return res.status(403).json({ ok: false });
     }
-    if (isReadOnlyDeployment() || orinDisabledByEnvironment()) return res.status(200).json({ ok: true, skipped: true });
+    if (isReadOnlyDeployment()) return res.status(200).json({ ok: true, skipped: true });
     try {
       await ensureSchema();
-      await runIntelligence();
-      return res.status(200).json({ ok: true });
+      const checks=await Promise.allSettled([
+        runPredictiveMaintenance(),
+        ...(orinDisabledByEnvironment() ? [] : [runIntelligence()]),
+      ]);
+      const ok=checks.every(check=>check.status==="fulfilled" && !check.value?.failures);
+      return res.status(ok?200:500).json({ok});
     } catch (err) {
       console.error("Sorin intelligence scheduled run failed:", err?.message || err);
       return res.status(500).json({ ok: false });
@@ -230,17 +236,26 @@ export default async function handler(req, res) {
 
     const switchedOff = orinDisabledByEnvironment() || !settings.enabled || settings.disabledDevices.includes(deviceId);
 
-    if (["predictiveOverview", "savePredictiveSettings", "predictiveScenario", "predictiveRestock"].includes(action)) {
+    if (["cashIntelligence","saveCashPlan","cashAllocation","predictiveOverview", "savePredictiveSettings", "predictiveScenario", "predictiveRestock"].includes(action)) {
       if (ownerOnly()) return;
-      const section = action === "predictiveRestock" ? "partsOrders" : "accounting";
+      const section = ["predictiveRestock","cashAllocation"].includes(action) ? "partsOrders" : "accounting";
       if (hidden.includes(section) || hidden.includes("accounting")) return res.status(403).json({ ok: false, error: "This device cannot access these analytics." });
       try {
+        if (action === "cashAllocation") return res.status(200).json({ok:true,allocation:await allocationPlan({days:body.days})});
+        if (action === "cashIntelligence") {
+          const [flow,accuracy]=await Promise.all([cashFlowForecast({days:body.days}),cashOutcomes()]);
+          return res.status(200).json({ok:true,flow,accuracy});
+        }
+        if (action === "saveCashPlan") {
+          await savePlanInput(body.input,deviceId);
+          return res.status(200).json({ok:true});
+        }
         if (action === "savePredictiveSettings") return res.status(200).json({ ok: true, settings: await savePredictiveSettings(body.settings, deviceId) });
         if (action === "predictiveScenario") return res.status(200).json({ ok: true, scenario: financialScenario(await cashFlowForecast({ days: body.days }), body.scenario) });
         if (action === "predictiveRestock") return res.status(200).json({ ok: true, restock: await inventoryDemandForecast({ days: body.days }) });
         return res.status(200).json({ ok: true, ...(await predictiveOverview({ basis: body.basis, ctx })) });
       } catch (err) {
-        return res.status(200).json({ ok: false, error: action === "predictiveScenario" ? String(err?.message || err) : "Predictive intelligence is temporarily unavailable." });
+        return res.status(200).json({ ok: false, error: ["predictiveScenario","saveCashPlan"].includes(action) ? String(err?.issues?.[0]?.message || err?.message || err) : "Predictive intelligence is temporarily unavailable." });
       }
     }
 
@@ -255,7 +270,8 @@ export default async function handler(req, res) {
       if (action === "forecast") {
         const [forecast, confirmed] = await Promise.all([salesForecast({ horizon, basis }), listConfirmedForecasts()]);
         try { await saveForecastVintage(forecast); } catch (err) { console.warn("Forecast snapshot failed:", err?.message || err); }
-        return res.status(200).json({ ok: true, forecast, confirmed, sorin: { available: !switchedOff && hasApiKey(settings), provider: settings.provider, models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] } } });
+        const comparisons = await savedForecastComparisons(forecast);
+        return res.status(200).json({ ok: true, forecast, confirmed, comparisons, sorin: { available: !switchedOff && hasApiKey(settings), provider: settings.provider, models: { fast: modelChain(settings, "fast")[0], advanced: modelChain(settings, "advanced")[0] } } });
       }
       if (action === "forecastReview") {
         if (switchedOff) return res.status(200).json({ ok: false, error: "Sorin is switched off. The owner can turn it on in Sorin settings." });

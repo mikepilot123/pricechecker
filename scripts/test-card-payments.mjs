@@ -111,9 +111,15 @@ check("credit is a percentage", computeFee("credit", 450, rates), 18);
 check("credit rounds to whole cents", computeFee("credit", 33.33, rates), 1.33);
 
 section("A Friday and Saturday's takings");
-const credit450 = await addCardPayment({ takenAt: "2026-09-04T16:10:00-04:00", gross: 450, cardType: "credit", customer: "Anisa", receiptRef: "R-4412" });
-const debit180 = await addCardPayment({ takenAt: "2026-09-04T17:02:00-04:00", gross: 180, cardType: "debit", customer: "Ravi" });
-const debit95 = await addCardPayment({ takenAt: "2026-09-05T11:20:00-04:00", gross: 95, cardType: "debit", business: "hj" });
+// Choose a future Friday in the shop so pending state is independent of the test date.
+const friday = new Date();
+friday.setUTCDate(friday.getUTCDate() + 7 + (5 - friday.getUTCDay() + 7) % 7);
+const fridayDate = friday.toISOString().slice(0, 10);
+friday.setUTCDate(friday.getUTCDate() + 1);
+const saturdayDate = friday.toISOString().slice(0, 10);
+const credit450 = await addCardPayment({ takenAt: `${fridayDate}T16:10:00-04:00`, gross: 450, cardType: "credit", customer: "Anisa", receiptRef: "R-4412" });
+const debit180 = await addCardPayment({ takenAt: `${fridayDate}T17:02:00-04:00`, gross: 180, cardType: "debit", customer: "Ravi" });
+const debit95 = await addCardPayment({ takenAt: `${saturdayDate}T11:20:00-04:00`, gross: 95, cardType: "debit", business: "hj" });
 check("credit 450 -> fee 18, net 432", [credit450.fee, credit450.net], [18, 432]);
 check("debit 180 -> fee 0.75, net 179.25", [debit180.fee, debit180.net], [0.75, 179.25]);
 check("all three settle on the same Monday", new Set([credit450, debit180, debit95].map((p) => p.settlesAt)).size, 1);
@@ -126,7 +132,7 @@ check("owed 0, pending 705.50", [summary.owed, summary.pending], [0, 705.5]);
 check("and no reminder raised yet", (await reminderRows()).length, 0);
 
 section("Monday morning, the money has landed");
-await sql`UPDATE card_payments SET settles_at = now() - interval '2 hours'`;
+await sql`UPDATE card_payments SET settles_at = now() - interval '2 hours', taken_at = now() - interval '3 minutes'`;
 await syncTakingsReminder();
 summary = await accountSummary();
 check("owed is the full net", summary.owed, 705.5);
@@ -138,7 +144,7 @@ check("reminder names the amount", [raised[0].title, Number(raised[0].amount), r
 
 section("Recording the payout");
 const payout = await addPayout({
-  paidAt: "2026-09-07T09:30:00-04:00", method: "Bank transfer", reference: "TT88213",
+  method: "Bank transfer", reference: "TT88213",
   paymentIds: [credit450.id, debit180.id, debit95.id],
 });
 check("amount is computed from the payments, not the form", payout.amount, 705.5);
