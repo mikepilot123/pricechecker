@@ -431,6 +431,14 @@ await test("cash plan reconciles protected funding, future obligations, and pend
   assert.equal(result.ok,true,result.error);
   assert.equal(result.scenario.estimatedCashDelta,-322);
   assert.equal(result.scenario.rows[0].revised,f.daily[0].expected-322);
+  // A monthly obligation already in the spending history is removed from the
+  // baseline (2,500 × 12 / 365 a day) so the dated payment is not double counted.
+  assert.equal(f.baseline.coveredDaily,82.19);
+  assert.ok(f.history.length>0 && f.history.at(-1).balance===f.unrestricted, "past balances meet today's figure");
+  await save("obligation","payroll-test",{label:"Salaries",next:tomorrow,amount:2500,cadence:30,flexible:false,inHistory:false});
+  const fresh=(await owner({action:"cashIntelligence",days:7})).payload.flow;
+  assert.equal(fresh.baseline.coveredDaily,0);
+  assert.ok(fresh.daily[1].outflow>f.daily[1].outflow, "a new cost leaves the baseline untouched");
   await db.query("UPDATE bank_transactions SET amount=amount+100 WHERE id='PI-IN-1'");
   assert.equal((await owner({action:"cashIntelligence",days:7})).payload.flow.unrestricted,f.unrestricted+100);
 });
@@ -442,10 +450,37 @@ await test("cash assumptions, recurring expenses and incremental recovery use re
   assert.deepEqual(patterns.candidates.map(c=>[c.amount,c.cadence,c.next,c.mandatory]),[[950,30,"2026-04-30",true]]);
   assert.equal(obligationTimeline([{next:"2026-01-31",cadence:30}],"2026-02-01","2026-04-01")[1].day,"2026-03-31");
   const day="2026-04-03";
-  const model=project({opening:5000,reserve:500,historyReady:true,daily:[{day,expectedIn:600,expectedOut:200,highIn:800,highOut:250,lowOut:180}],confirmed:[],obligations:[{day,amount:4000}]});
-  assert.equal(model.safe,500);
-  assert.equal(model.lowest,1000);
+  // A confirmed obligation is paid on top of routine spending; the caller has
+  // already removed any part of it that sits in the historical baseline.
+  const model=project({opening:5000,reserve:500,historyReady:true,daily:[{day,expectedIn:600,lowIn:450,expectedOut:200,highIn:800,highOut:250,lowOut:180}],confirmed:[],obligations:[{day,amount:4000,flexible:true}]});
+  assert.equal(model.rows[0].conservative,5000+450-250-4000);
+  assert.equal(model.rows[0].expected,5000+600-200-4000);
+  assert.equal(model.rows[0].optimistic,5000+800-180-4000);
+  assert.equal(model.rows[0].deferrable,4000);
+  assert.equal(model.lowest,1200);
+  assert.equal(model.safe,700);
+  assert.equal(model.belowReserve,null);
+  // Future-dated ledger entries still replace the overlapping baseline.
+  const ledger=project({opening:1000,reserve:500,historyReady:true,daily:[{day,expectedIn:0,expectedOut:200,highIn:0,highOut:250,lowOut:180}],confirmed:[{day,inflow:0,outflow:600}],obligations:[]});
+  assert.equal(ledger.rows[0].expected,400);
+  assert.equal(ledger.belowReserve,day);
   assert.equal(recovery([{day,amount:1000,probability:0.8,kind:"Recover receivable"}],model.rows,250,day).remainingGap,50);
+  // History ends yesterday: day 1 of a cash projection is tomorrow, and a
+  // weekday that never takes money is forecast low (shrunk toward even).
+  const {projectedFlow}=await import("../lib/predictive/finance.js");
+  const len=84, closed=(len+1)%7;
+  const takings=Array.from({length:len},(_,i)=>i%7===closed?0:100);
+  const flow=projectedFlow(takings,14,[]);
+  assert.equal(flow.daily.length,14);
+  assert.ok(flow.daily[0]<flow.daily[1]/3, "tomorrow is the closed weekday");
+  assert.ok(Math.abs(flow.daily[7]-flow.daily[0])<0.01, "the pattern repeats weekly");
+  assert.ok(Math.abs(flow.estimate-1200)<60, "two weeks of six 100 days");
+  const masked=projectedFlow(takings,14,Array.from({length:14},(_,i)=>i%7!==0));
+  assert.equal(masked.daily[0],0);
+  const {dailyShare}=await import("../lib/financial/core.js");
+  assert.equal(Math.round(dailyShare({amount:3650,cadence:30})*100)/100,120);
+  assert.equal(dailyShare({amount:700,cadence:7}),100);
+  assert.equal(dailyShare({amount:700,cadence:0}),0);
 });
 
 console.log(`\nforecast: ${passed} passed`);
