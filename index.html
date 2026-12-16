@@ -444,9 +444,9 @@
             </div>
           </div>
           <div class="form-field form-field-full">
-            <label class="field-label">Issues *</label>
+            <label class="field-label">Invoice Notes *</label>
             <button type="button" id="openApptIssueModal" class="issue-select-btn">
-              <span id="apptIssueSelectLabel">Select issues…</span>
+              <span id="apptIssueSelectLabel">Select invoice notes…</span>
               <svg class="icon issue-select-chevron"><use href="#i-chevron-down"></use></svg>
             </button>
             <div id="apptIssueSummary" class="issue-tags issue-tags-readonly"></div>
@@ -2855,12 +2855,12 @@
   <div id="apptIssueModal" class="modal-backdrop" hidden>
     <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="apptIssueModalTitle">
       <div class="modal-header">
-        <h3 id="apptIssueModalTitle">Select issues</h3>
+        <h3 id="apptIssueModalTitle">Select invoice notes</h3>
         <button type="button" id="closeApptIssueModal" class="modal-close" aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
       </div>
       <div class="modal-body">
         <div id="apptIssueTags" class="issue-tags"></div>
-        <input id="apptIssueOther" class="text-input issue-other-input" hidden placeholder="Describe the other issue" />
+        <input id="apptIssueOther" class="text-input issue-other-input" hidden placeholder="Describe the repair — this prints on the customer's invoice" />
       </div>
       <div class="modal-footer">
         <button type="button" id="apptIssueModalDone" class="primary-btn">Done</button>
@@ -3079,9 +3079,9 @@
                 </div>
               </div>
               <div class="form-field form-field-full">
-                <label class="field-label">Issues</label>
+                <label class="field-label">Invoice Notes</label>
                 <button type="button" id="openLeadIssueModal" class="issue-select-btn">
-                  <span id="leadIssueSelectLabel">Select issues…</span>
+                  <span id="leadIssueSelectLabel">Select invoice notes…</span>
                   <svg class="icon issue-select-chevron"><use href="#i-chevron-down"></use></svg>
                 </button>
                 <div id="leadIssueSummary" class="issue-tags issue-tags-readonly"></div>
@@ -3135,12 +3135,12 @@
   <div id="leadIssueModal" class="modal-backdrop" hidden>
     <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="leadIssueModalTitle">
       <div class="modal-header">
-        <h3 id="leadIssueModalTitle">Select issues</h3>
+        <h3 id="leadIssueModalTitle">Select invoice notes</h3>
         <button type="button" id="closeLeadIssueModal" class="modal-close" aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
       </div>
       <div class="modal-body">
         <div id="leadIssueTags" class="issue-tags"></div>
-        <input id="leadIssueOther" class="text-input issue-other-input" hidden placeholder="Describe the other issue" />
+        <input id="leadIssueOther" class="text-input issue-other-input" hidden placeholder="Describe the repair — this prints on the customer's invoice" />
       </div>
       <div class="modal-footer">
         <button type="button" id="leadIssueModalDone" class="primary-btn">Done</button>

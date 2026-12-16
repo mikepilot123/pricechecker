@@ -7888,7 +7888,7 @@
       modal.innerHTML = `
         <div class="modal-panel issues-popup-panel" role="dialog" aria-modal="true" aria-labelledby="issuesPopupTitle">
           <div class="modal-header">
-            <div><p class="modal-eyebrow" id="issuesPopupEyebrow"></p><h3 id="issuesPopupTitle">Issues</h3></div>
+            <div><p class="modal-eyebrow" id="issuesPopupEyebrow"></p><h3 id="issuesPopupTitle">Invoice Notes</h3></div>
             <button type="button" class="modal-close" data-issues-popup-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
           </div>
           <div class="modal-body">

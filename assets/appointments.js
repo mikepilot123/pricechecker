@@ -410,7 +410,7 @@
     const btn = $("openApptIssueModal");
     const count = selectedIssues.size;
     const label = $("apptIssueSelectLabel");
-    if (label) label.textContent = count ? `${count} issue${count === 1 ? "" : "s"} selected` : "Select issues…";
+    if (label) label.textContent = count ? `${count} invoice note${count === 1 ? "" : "s"} selected` : "Select invoice notes…";
     btn?.classList.toggle("has-selection", count > 0);
     const summary = $("apptIssueSummary");
     if (summary) summary.innerHTML = count ? issueTagsHtml(str) : "";
