@@ -2628,12 +2628,13 @@
                 <input id="fDeviceColor" class="text-input" type="text" maxlength="80" placeholder="e.g. Midnight Blue" />
               </div>
               <div class="form-field form-field-full">
-                <label class="field-label">Issues *</label>
+                <label class="field-label">Invoice Notes *</label>
                 <button type="button" id="openIssueModal" class="issue-select-btn">
-                  <span id="issueSelectLabel">Select issues…</span>
+                  <span id="issueSelectLabel">Select invoice notes…</span>
                   <svg class="icon issue-select-chevron"><use href="#i-chevron-down"></use></svg>
                 </button>
                 <div id="issueSummary" class="issue-tags issue-tags-readonly"></div>
+                <p class="field-hint">Printed on the customer's invoice.</p>
                 <p id="priceSuggestionInline" class="field-hint price-suggest-inline" hidden></p>
               </div>
               <div class="form-field">
@@ -2661,8 +2662,8 @@
                 <div id="fAccessories" class="accessory-picker" role="group" aria-labelledby="fAccessoriesLabel"></div>
               </div>
               <div class="form-field form-field-full">
-                <label class="field-label" for="fNotes">Notes</label>
-                <textarea id="fNotes" class="text-input" rows="3" placeholder="Extra details (prior repairs, passcode given, etc.)"></textarea>
+                <label class="field-label" for="fNotes">Back Office Notes</label>
+                <textarea id="fNotes" class="text-input" rows="3" placeholder="Shop-only — never shown on the invoice (prior repairs, passcode given, etc.)"></textarea>
               </div>
               <div class="form-field form-field-full">
                 <label class="field-label">Photos, videos &amp; PDFs <span class="field-optional">(optional)</span></label>
@@ -2780,8 +2781,8 @@
           <input id="cEmail" class="text-input" type="email" required autocomplete="email" placeholder="e.g. anita@example.com" />
         </div>
         <div class="form-field" id="cNotesField">
-          <label class="field-label" for="cNotes">Notes</label>
-          <textarea id="cNotes" class="text-input" rows="2" placeholder="Extra details (accessories left, prior repairs, etc.)"></textarea>
+          <label class="field-label" for="cNotes">Back Office Notes</label>
+          <textarea id="cNotes" class="text-input" rows="2" placeholder="Shop-only — never shown on the invoice (accessories left, prior repairs, etc.)"></textarea>
         </div>
         <p id="clientModalError" class="field-error" hidden></p>
       </div>
@@ -2837,12 +2838,12 @@
   <div id="issueModal" class="modal-backdrop" hidden>
     <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="issueModalTitle">
       <div class="modal-header">
-        <h3 id="issueModalTitle">Select issues</h3>
+        <h3 id="issueModalTitle">Select invoice notes</h3>
         <button type="button" id="closeIssueModal" class="modal-close" aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
       </div>
       <div class="modal-body">
         <div id="issueTags" class="issue-tags"></div>
-        <input id="fIssueOther" class="text-input issue-other-input" hidden placeholder="Describe the other issue" />
+        <input id="fIssueOther" class="text-input issue-other-input" hidden placeholder="Describe the repair — this prints on the customer's invoice" />
       </div>
       <div class="modal-footer">
         <button type="button" id="issueModalDone" class="primary-btn">Done</button>

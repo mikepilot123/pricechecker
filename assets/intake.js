@@ -1429,8 +1429,8 @@
     const btn = $("openIssueModal");
     const count = selectedIssues.size;
     $("issueSelectLabel").textContent = count
-      ? `${count} issue${count === 1 ? "" : "s"} selected`
-      : "Select issues…";
+      ? `${count} invoice note${count === 1 ? "" : "s"} selected`
+      : "Select invoice notes…";
     btn.classList.toggle("has-selection", count > 0);
     $("issueSummary").innerHTML = count ? issueTagsHtml(str) : "";
     updateInventoryOptions($("fInventoryItem")?.value || "");
@@ -1726,7 +1726,7 @@
     const longIssueParts = splitIssueParts(ticket.issues).long;
     if (longIssueParts.length) {
       sections.push(`<section class="activity-log-section">
-        <p class="field-label">Issue details</p>
+        <p class="field-label">Invoice note details</p>
         ${longIssueParts.map((p) => `<p class="ticket-detail-notes activity-log-note">${esc(p)}</p>`).join("")}
       </section>`);
     }
@@ -1735,7 +1735,7 @@
     // shown as the oldest entry so nothing that used to be visible here
     // disappears. None of these notes go on the customer's invoice.
     sections.push(`<section class="activity-log-section">
-      <p class="field-label">Notes</p>
+      <p class="field-label">Back Office Notes</p>
       <form id="ticketNoteForm" class="ticket-note-form" autocomplete="off">
         <input id="ticketNoteInput" class="text-input ticket-note-input"
           placeholder="Add a note, then press Enter" aria-label="Add a note" />
@@ -2196,8 +2196,8 @@
   // repair's issues can be corrected after check-in (e.g. once a diagnostic
   // finds the real fault) without reopening the whole edit form.
   function issuesSectionStaticHtml(ticket) {
-    return `<div class="ticket-issues-head"><p class="field-label">Issues</p>
-      <button type="button" class="icon-btn ghost-btn ticket-detail-edit-btn" data-edit-issues aria-label="Edit issues"><svg class="icon"><use href="#i-pencil"></use></svg></button></div>
+    return `<div class="ticket-issues-head"><p class="field-label">Invoice Notes</p>
+      <button type="button" class="icon-btn ghost-btn ticket-detail-edit-btn" data-edit-issues aria-label="Edit invoice notes"><svg class="icon"><use href="#i-pencil"></use></svg></button></div>
       <div class="issue-tags issue-tags-readonly">${issueTagsHtml(ticket.issues)}</div>`;
   }
 
@@ -2262,14 +2262,14 @@
     if (!section || !currentModalTicket) return;
     const { selected, otherText } = parseIssuesString(currentModalTicket.issues);
     issuesEditPriceChoices = {};
-    section.innerHTML = `<p class="field-label">Issues</p>
+    section.innerHTML = `<p class="field-label">Invoice Notes</p>
       <div class="issue-tags">${ISSUES.map((issue) =>
         `<button type="button" class="issue-toggle${selected.has(issue) ? " active" : ""}" data-issue-choice="${esc(issue)}" aria-pressed="${selected.has(issue)}">${esc(issue)}</button>`).join("")}</div>
-      <input type="text" class="text-input issue-other-input" id="ticketIssuesOther" placeholder="Describe the other issue" value="${esc(otherText)}"${selected.has("Other") ? "" : " hidden"} />
+      <input type="text" class="text-input issue-other-input" id="ticketIssuesOther" placeholder="Describe the repair — this prints on the customer's invoice" value="${esc(otherText)}"${selected.has("Other") ? "" : " hidden"} />
       <div class="ticket-issues-price" id="ticketIssuesPrice"></div>
       <div class="ticket-issues-actions">
         <button type="button" class="ghost-btn" data-cancel-issues>Cancel</button>
-        <button type="button" class="primary-btn" data-save-issues><svg class="icon"><use href="#i-check"></use></svg>Save issues</button>
+        <button type="button" class="primary-btn" data-save-issues><svg class="icon"><use href="#i-check"></use></svg>Save invoice notes</button>
       </div>`;
     refreshIssuesEditPrice();
     section.querySelector(".issue-toggle")?.focus();
@@ -2303,7 +2303,7 @@
     if (selected.has("Other") && !otherInput.value.trim()) {
       otherInput.classList.add("field-error-input");
       otherInput.focus();
-      toast("Describe the other issue, or untick Other.");
+      toast("Describe the repair for the invoice, or untick Other.");
       return;
     }
     const issues = joinIssues(selected, otherInput.value);
@@ -2340,12 +2340,12 @@
       await syncLinkedInvoiceFromRepair(currentModalTicket, previousTicket, issuesEditPriceChoices);
       render();
       toast(
-        newCost != null ? `Issues saved and repair cost updated to ${formatMoney(newCost)}.` : "Issues saved.",
+        newCost != null ? `Invoice notes saved and repair cost updated to ${formatMoney(newCost)}.` : "Invoice notes saved.",
         { tone: "info", duration: 3000 }
       );
     } catch (err) {
       if (saveBtn) saveBtn.disabled = false;
-      toast(`Couldn't save issues: ${err.message}. Check your connection and try again.`);
+      toast(`Couldn't save invoice notes: ${err.message}. Check your connection and try again.`);
     }
   }
 
