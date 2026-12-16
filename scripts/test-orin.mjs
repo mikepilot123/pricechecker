@@ -1121,7 +1121,7 @@ await test("@ references pages and every kind of record, within what the device 
   assert.ok(all.items.some((i) => /Post to stories/.test(i.title) && !i.done));
   const doneToday = all.items.find((i) => /supplier/.test(i.title));
   assert.ok(doneToday.done && doneToday.doneAt, "completed item with when it was done");
-  assert.doesNotMatch(doneToday.title, /TT\$/, "staff don't see figures");
+  assert.match(doneToday.title, /TT\$500/, "a to-do's own figures stay visible to staff");
   const onlyDone = JSON.parse((await runTool("agenda", { from: y, status: "done" }, ownerCtx)).content);
   assert.deepEqual(onlyDone.items.filter((i) => /mention test/.test(i.title)).map((i) => [i.day, i.title]),
     [[y, "Restock glass (mention test)"], [day, "Call TT$500 supplier (mention test)"]]);

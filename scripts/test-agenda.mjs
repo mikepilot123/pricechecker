@@ -88,6 +88,13 @@ assert.equal((await api({ action: "listReminders" })).reminders.find((r) => r.id
 await api({ action: "deleteReminder", id: person });
 assert.equal((await agenda("listAgenda")).items.find((i) => i.id === items[0].id).stale, true);
 assert.doesNotMatch(JSON.stringify(await agendaFor({ ...params, canSeeMoney: false })), /TT\$|"amount"/);
+// A to-do typed in (or added through Sorin) keeps its figures even where money is hidden.
+await agenda("addAgendaItem", { kind: "custom", title: "Collect TT$300 from Kobe", note: "Balance $50 extra" });
+const hiddenMoney = await agendaFor({ ...params, canSeeMoney: false });
+const custom = hiddenMoney.find((i) => i.title.includes("Kobe"));
+assert.equal(custom.title, "Collect TT$300 from Kobe");
+assert.equal(custom.note, "Balance $50 extra");
+await agenda("removeAgendaItem", { id: custom.id });
 process.env.OWNER_PIN = "1234";
 const restricted = await agenda("listAgendaSuggestions", { canSeeMoney: true });
 assert.equal(restricted.canSeeMoney, false);

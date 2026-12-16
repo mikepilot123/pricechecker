@@ -4373,10 +4373,10 @@
     $("fAmountPaid").value = ticket ? ticket.amountPaid ?? "" : "";
     setFormPaymentMethod("");
     refreshPaymentMethodField();
-    $("fSendInvoice").checked = !ticket;
+    $("fSendInvoice").checked = false;
     $("checkinInvoiceField").hidden = true;
     $("fInvoiceDelivery").value = "email";
-    $("fInvoiceDelivery").closest(".invoice-delivery-field").hidden = Boolean(ticket);
+    $("fInvoiceDelivery").closest(".invoice-delivery-field").hidden = true;
     setIssueTags(ticket ? ticket.issues || "" : "");
     renderAccessoryPicker($("fAccessories"), ticket ? ticket.accessories || "" : "");
     $("fInventoryItem").innerHTML = `<option value="">Loading inventory…</option>`;
