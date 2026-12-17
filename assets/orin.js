@@ -224,6 +224,7 @@
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
               <button type="button" class="ghost-btn" id="orinIntelligenceBtn" title="Sorin's findings, forecasts and watchlist" hidden>Findings</button>
               <button type="button" class="ghost-btn orin-icon-btn" id="orinSettingsBtn" title="Sorin settings" aria-label="Sorin settings" hidden><svg class="icon"><use href="#i-gear"></use></svg></button>
+              <button type="button" class="ghost-btn orin-notes-toggle" id="orinNotesToggle" aria-controls="orinNotes" aria-expanded="false" hidden>Notes</button>
               <button type="button" class="ghost-btn orin-icon-btn orin-history-toggle" id="orinHistoryToggle" title="Conversations" aria-label="Conversations"><svg class="icon"><use href="#i-clock"></use></svg></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-page-close" id="orinPageClose" title="Close Sorin" aria-label="Close Sorin"><svg class="icon"><use href="#i-xmark"></use></svg></button>
             </div>
@@ -261,7 +262,13 @@
             </div>
           </form>
         </div>
+        <aside class="orin-notes" id="orinNotes" aria-label="Your notes" hidden>
+          <div class="orin-notes-head"><strong>Notes</strong><button type="button" class="ghost-btn orin-notes-close" id="orinNotesClose" aria-label="Close notes">&times;</button></div>
+          <textarea id="orinNotesText" class="text-input orin-notes-text" placeholder="Jot things down while you work through prompts…" aria-label="Notes"></textarea>
+          <p class="orin-fine">Private to you. Saved on this device only and never sent to Sorin. Shown in Admin Mode.</p>
+        </aside>
       </section>`;
+    bindNotes();
     $("orinForm").addEventListener("submit", (e) => { e.preventDefault(); send(); });
     bindPartsPdf();
     // Autocomplete was removed: clear the typing history it kept on this device.
@@ -362,8 +369,34 @@
     control.title = !control.hidden && toggle.disabled ? "Think harder is paused at the current AI budget." : "Use deeper reasoning for the next chat message.";
   }
 
+  // ---- Private notes (Admin Mode) ----------------------------------------------------
+  // A scratchpad beside the chat for the owner: kept in this browser only, never added to
+  // the chat box or sent to Sorin. It's shown only while Admin Mode is on.
+  const NOTES_KEY = "rpc_orin_notes";
+  function bindNotes() {
+    const text = $("orinNotesText");
+    if (!text) return;
+    try { text.value = localStorage.getItem(NOTES_KEY) || ""; } catch (_) { /* private mode */ }
+    let timer = 0;
+    const save = () => { try { localStorage.setItem(NOTES_KEY, text.value); } catch (_) { /* private mode */ } };
+    text.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(save, 300); });
+    text.addEventListener("blur", () => { clearTimeout(timer); save(); });
+    const setOpen = (open) => { $("orinNotes").classList.toggle("is-open", open); $("orinNotesToggle").setAttribute("aria-expanded", String(open)); };
+    $("orinNotesToggle").addEventListener("click", () => setOpen(!$("orinNotes").classList.contains("is-open")));
+    $("orinNotesClose").addEventListener("click", () => setOpen(false));
+  }
+  function renderNotes(isOwner) {
+    const panel = $("orinNotes");
+    if (!panel) return;
+    panel.hidden = !isOwner;
+    $("orinNotesToggle").hidden = !isOwner;
+    document.querySelector("#view-orin .orin-page")?.classList.toggle("has-notes", !!isOwner);
+    if (!isOwner) panel.classList.remove("is-open");
+  }
+
   function renderOwnerButton() {
     const isOwner = status?.role === "owner";
+    renderNotes(isOwner);
     $("orinOwner").innerHTML = isOwner
       ? `<svg class="icon"><use href="#i-check"></use></svg><span class="orin-owner-label">Admin Mode</span>`
       : `<svg class="icon"><use href="#i-lock"></use></svg><span class="orin-owner-label">Admin Mode</span>`;

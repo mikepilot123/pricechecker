@@ -9393,6 +9393,12 @@ html.hide-partsOrders #view-partsOrders {
 .orin-icon-btn { min-height: 34px; width: 34px; padding: 0; justify-content: center; }
 .orin-icon-btn[hidden] { display: none; }
 .orin-history-toggle { display: none; }
+.orin-page.has-notes { grid-template-columns: 240px minmax(0, 1fr) 280px; }
+.orin-notes { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); align-self: start; position: sticky; top: 12px; max-height: calc(100vh - 160px); }
+.orin-notes[hidden] { display: none; }
+.orin-notes-head { display: flex; align-items: center; justify-content: space-between; }
+.orin-notes-close, .orin-notes-toggle { display: none; }
+.orin-notes-text { flex: 1; min-height: 260px; resize: vertical; line-height: 1.45; }
 .orin-banner { margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; font-size: 0.88rem; }
 .orin-banner[hidden] { display: none; }
 .orin-banner.is-blocking { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
@@ -9546,6 +9552,12 @@ html.hide-partsOrders #view-partsOrders {
   .orin-sidebar { display: none; }
   .orin-sidebar.is-open { display: flex; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
   .orin-history-toggle { display: inline-flex; }
+  .orin-page.has-notes { grid-template-columns: 1fr; }
+  .orin-notes-toggle:not([hidden]) { display: inline-flex; }
+  .orin-notes { display: none; position: fixed; inset: 56px 0 0 0; z-index: 30; max-height: none; border-radius: 0; align-self: stretch; }
+  .orin-notes.is-open { display: flex; }
+  .orin-notes-close { display: inline-flex; font-size: 1.4rem; line-height: 1; padding: 2px 10px; }
+  .orin-notes-text { min-height: 0; resize: none; }
   .orin-thread { max-height: none; min-height: 50vh; }
   .orin-head { padding: 10px 12px; }
   .orin-thread { padding: 12px; }
@@ -9655,6 +9667,8 @@ body.orin-vm-open { overflow: hidden; }
 .orin-dock .orin-page { flex: 1; min-height: 0; grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 0; position: relative; }
 .orin-dock .orin-sidebar { display: none; }
 .orin-dock .orin-sidebar.is-open { display: flex; position: absolute; inset: 0 0 auto 0; z-index: 2; max-height: 70%; padding: 10px; background: var(--card); border-bottom: 1px solid var(--border); box-shadow: 0 8px 18px rgba(15, 23, 42, 0.15); }
+.orin-dock .orin-notes, .orin-dock .orin-notes-toggle { display: none !important; } /* full page only */
+.orin-dock .orin-page.has-notes { grid-template-columns: 1fr; }
 .orin-dock .orin-history-toggle { display: none; } /* the dock bar's Past chats does this */
 .orin-dock-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; padding: 6px 10px; }
 .orin-dock-btn .icon { width: 16px; height: 16px; }
