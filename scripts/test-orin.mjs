@@ -2225,17 +2225,17 @@ await test("OpenAI uses the cheaper model for fast chat, streams tool calls, and
   }
 });
 
-await test("the OpenRouter cutoff matches OpenAI's: US$5 across all OpenRouter models, all months", async () => {
+await test("the OpenRouter cutoff matches OpenAI's: US$20 across all OpenRouter models, all months", async () => {
   await reset();
   await db.query(`INSERT INTO orin_usage (id, period, model, status, cost_usd)
-    VALUES ('or-prior-spend', '2020-01', 'deepseek/deepseek-chat', 'settled', 4.99)`);
+    VALUES ('or-prior-spend', '2020-01', 'deepseek/deepseek-chat', 'settled', 19.99)`);
   const slots = await Promise.allSettled([
     budget.reserve({ model: "deepseek/deepseek-chat", amountUsd: 0.0099 }),
     budget.reserve({ model: "google/gemini-2.5-flash", amountUsd: 0.0099 }),
   ]);
   assert.equal(slots.filter((slot) => slot.status === "fulfilled").length, 1);
   assert.match(slots.find((slot) => slot.status === "rejected").reason.message, /OpenRouter spending limit/);
-  assert.deepEqual(await budget.openRouterBudgetStatus(), { usedUsd: 4.9999, limitUsd: 5 });
+  assert.deepEqual(await budget.openRouterBudgetStatus(), { usedUsd: 19.9999, limitUsd: 20 });
   await budget.reserve({ model: "claude-haiku-5-5", amountUsd: 0.01 }); // other services aren't affected
 });
 
@@ -2244,14 +2244,14 @@ await test("the OpenAI cutoff includes prior months and pending requests, then r
   await config.saveOrinSettings({ provider: "openai" });
   process.env.OPENAI_API_KEY = "openai-test-key";
   await db.query(`INSERT INTO orin_usage (id, period, model, status, cost_usd)
-    VALUES ('prior-spend', '2020-01', 'gpt-5-mini', 'settled', 4.99)`);
+    VALUES ('prior-spend', '2020-01', 'gpt-5-mini', 'settled', 19.99)`);
   const slots = await Promise.allSettled([
     budget.reserve({ model: "gpt-5-mini", amountUsd: 0.0099 }),
     budget.reserve({ model: "gpt-5-nano", amountUsd: 0.0099 }),
   ]);
   assert.equal(slots.filter((slot) => slot.status === "fulfilled").length, 1);
   assert.equal(slots.find((slot) => slot.status === "rejected").reason.name, "BudgetError");
-  assert.deepEqual(await budget.openAiBudgetStatus(), { usedUsd: 4.9999, limitUsd: 5 });
+  assert.deepEqual(await budget.openAiBudgetStatus(), { usedUsd: 19.9999, limitUsd: 20 });
   geminiScript = [{ chunks: [{ candidates: [{ content: { parts: [{ text: "On Gemini now." }] }, finishReason: "STOP" }], usageMetadata: usageMeta }] }];
   const originalFetch = globalThis.fetch;
   let openAiCalls = 0;
@@ -2307,10 +2307,10 @@ await test("OpenAI: the owner can pick GPT-6 Luna; it's sent with tools-compatib
     globalThis.fetch = originalFetch;
     delete process.env.OPENAI_API_KEY;
   }
-  // GPT-6 Luna spend is part of the one US$5 OpenAI cutoff.
-  await db.query(`INSERT INTO orin_usage (id, period, model, status, cost_usd) VALUES ('luna-spend', '2020-02', 'gpt-6-luna', 'settled', 4.999)`);
+  // GPT-6 Luna spend is part of the one US$20 OpenAI cutoff.
+  await db.query(`INSERT INTO orin_usage (id, period, model, status, cost_usd) VALUES ('luna-spend', '2020-02', 'gpt-6-luna', 'settled', 19.999)`);
   await assert.rejects(budget.reserve({ model: "gpt-5-nano", amountUsd: 0.01 }), (err) => err.name === "BudgetError");
-  assert.ok((await budget.openAiBudgetStatus()).usedUsd >= 4.999);
+  assert.ok((await budget.openAiBudgetStatus()).usedUsd >= 19.999);
   await db.query("DELETE FROM orin_usage WHERE id = 'luna-spend'");
   await config.saveOrinSettings({ provider: "anthropic", openaiModels: { fast: "gpt-5-nano", advanced: "gpt-5-mini" } });
 });

@@ -3109,7 +3109,7 @@
               <div class="select-wrap"><select id="orinSetOpenAi_${tier}" class="text-input select-input">
                 ${(data.openaiChoices || []).map((m) => `<option value="${esc(m.id)}" ${(s.openaiModels || {})[tier] === m.id ? "selected" : ""}>${esc(m.label)} — US$${m.input.toFixed(2)} in / US$${m.output.toFixed(2)} out per million tokens</option>`).join("")}
               </select></div>`).join("")}
-              <p class="orin-fine">GPT-6 Luna is OpenAI's most affordable GPT-6 model. Sorin switches to Gemini when the next OpenAI call would exceed its cumulative US$5 limit (all OpenAI models together). This limit does not reset monthly.</p>
+              <p class="orin-fine">GPT-6 Luna is OpenAI's most affordable GPT-6 model. Sorin switches to Gemini when the next OpenAI call would exceed its cumulative US$20 limit (all OpenAI models together). This limit does not reset monthly.</p>
             </div>
             <!-- OpenRouter: pick a model per tier from OpenRouter's live list, or type any model id. -->
             <div class="orin-openai-models orin-or-models" id="orinOrModels" ${s.provider === "openrouter" ? "" : "hidden"}>
