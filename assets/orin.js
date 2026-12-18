@@ -2528,14 +2528,27 @@
     card.className = "orin-expense-card orin-parts-card";
     let lines = draft.lines.length ? draft.lines.map((l) => ({ ...l })) : [{ part: "", quantity: 1, unitCost: 0, suggested: [] }];
     const allowExpenses = draft.expensesAllowed !== false;
-    const rowHtml = (l, i) => `<div class="orin-parts-row" data-pp-row="${i}">
-        <label class="orin-parts-part"><span>Part</span><input class="text-input" data-pp="part" maxlength="300" value="${esc(l.part)}" placeholder="Part description" /></label>
-        <label><span>Qty</span><input class="text-input" type="number" min="1" step="1" data-pp="quantity" value="${esc(l.quantity)}" /></label>
-        <label><span>Unit cost</span><input class="text-input" type="number" min="0" step="0.01" data-pp="unitCost" value="${esc(l.unitCost)}" /></label>
-        <label class="orin-parts-repair"><span>Repair${l.suggested?.length && !mentionedIds.length ? ` <em class="orin-parts-hint">suggestion available</em>` : ""}</span>${repairSelect(l)}</label>
-        <label class="orin-parts-exp"><input type="checkbox" data-pp="expense" ${allowExpenses && l.expense !== false ? "checked" : ""} ${allowExpenses ? "" : "disabled"} /><span>Expense <small data-pp-ttd></small></span></label>
-        <button type="button" class="ghost-btn orin-parts-remove" data-pp-remove aria-label="Remove this part">×</button>
+    // One roomy block per part: the full part name (it wraps, so nothing is cut off), the numbers
+    // under it, then the repair — with the suggested repairs shown as tappable chips, not hidden in a list.
+    const rowHtml = (l, i) => {
+      const picked = l.ticketId ?? preset;
+      const hints = [...new Set([...mentionedIds, ...(l.suggested || [])])].filter((id) => byId.has(id)).slice(0, 3);
+      const chips = hints.length ? `<div class="orin-parts-suggest" role="group" aria-label="Suggested repairs for this part"><span class="orin-parts-hint">${mentionedIds.length ? "You mentioned" : "Looks like it's for"}:</span>${hints.map((id) => `<button type="button" class="orin-chip orin-parts-pick${id === picked ? " is-picked" : ""}" data-pp-pick="${esc(id)}" aria-pressed="${id === picked}">${esc(label(byId.get(id)))}</button>`).join("")}</div>` : "";
+      return `<div class="orin-parts-row" data-pp-row="${i}">
+        <div class="orin-parts-top">
+          <span class="orin-parts-n" aria-hidden="true">${i + 1}</span>
+          <label class="orin-parts-part"><span>Part</span><textarea class="text-input orin-parts-name" rows="2" data-pp="part" maxlength="300" placeholder="Part description">${esc(l.part)}</textarea></label>
+          <button type="button" class="ghost-btn orin-parts-remove" data-pp-remove aria-label="Remove this part">×</button>
+        </div>
+        <div class="orin-parts-nums">
+          <label><span>Qty</span><input class="text-input" type="number" min="1" step="1" data-pp="quantity" value="${esc(l.quantity)}" /></label>
+          <label><span>Unit cost</span><input class="text-input" type="number" min="0" step="0.01" data-pp="unitCost" value="${esc(l.unitCost)}" /></label>
+          <div class="orin-parts-line"><span>Line total</span><strong data-pp-linetotal></strong></div>
+          <label class="orin-parts-exp"><input type="checkbox" data-pp="expense" ${allowExpenses && l.expense !== false ? "checked" : ""} ${allowExpenses ? "" : "disabled"} /><span>Expense <small data-pp-ttd></small></span></label>
+        </div>
+        <div class="orin-parts-repair"><span>Repair this part is for</span>${chips}${repairSelect(l)}</div>
       </div>`;
+    };
     card.innerHTML = `
       <p class="field-label">Parts shipment — waiting for your confirmation</p>
       <div class="orin-expense-grid">
@@ -2582,17 +2595,27 @@
         const lineTotal = l.quantity * l.unitCost;
         order += lineTotal;
         const ttd = Math.round(lineTotal * rate * 100) / 100;
+        row.querySelector("[data-pp-linetotal]").textContent = `${cur}${lineTotal.toFixed(2)}`;
         row.querySelector("[data-pp-ttd]").textContent = l.expense && ttd > 0 ? `TT$${ttd.toFixed(2)}` : "";
         if (l.expense && ttd > 0) { exp += ttd; expN += 1; }
       });
       card.querySelector("[data-pp-total]").textContent = `${lines.length} part${lines.length === 1 ? "" : "s"} · order ${cur}${order.toFixed(2)}${expN ? ` · ${expN} expense${expN === 1 ? "" : "s"} TT$${exp.toFixed(2)}` : ""}`;
     };
-    const renderRows = () => { rowsEl.innerHTML = lines.map(rowHtml).join(""); totals(); };
+    const grow = (ta) => { ta.style.height = "auto"; ta.style.height = Math.min(220, ta.scrollHeight + 2) + "px"; };
+    const renderRows = () => { rowsEl.innerHTML = lines.map(rowHtml).join(""); const fit = () => rowsEl.querySelectorAll("textarea").forEach(grow); fit(); requestAnimationFrame(fit); setTimeout(fit, 150); totals(); };
     renderRows();
-    card.addEventListener("input", totals);
+    card.addEventListener("input", (e) => { if (e.target.matches?.("textarea[data-pp=part]")) grow(e.target); totals(); });
     card.addEventListener("change", totals);
     card.querySelector("[data-pp-add]").onclick = () => { read(); lines.push({ part: "", quantity: 1, unitCost: 0, suggested: [], ticketId: preset }); renderRows(); rowsEl.querySelector("[data-pp-row]:last-child [data-pp=part]")?.focus(); };
     rowsEl.addEventListener("click", (e) => {
+      const pick = e.target.closest("[data-pp-pick]");
+      if (pick) {
+        read();
+        const l = lines[Number(pick.closest("[data-pp-row]").dataset.ppRow)];
+        l.ticketId = l.ticketId === pick.dataset.ppPick ? "" : pick.dataset.ppPick; // tap again to clear
+        renderRows();
+        return;
+      }
       const rm = e.target.closest("[data-pp-remove]");
       if (!rm) return;
       read();
