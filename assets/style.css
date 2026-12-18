@@ -9440,7 +9440,31 @@ html.hide-partsOrders #view-partsOrders {
 .orin-table { border-collapse: collapse; font-size: 0.88rem; min-width: 60%; }
 .orin-table th, .orin-table td { border: 1px solid var(--border); padding: 5px 9px; text-align: left; vertical-align: top; }
 .orin-table th { background: var(--bg-soft); font-weight: 600; }
-.orin-repair-link { color: var(--orin-ink); font-weight: 600; }
+.orin-repair-link { color: var(--orin-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* Repair summary card, opened from a repair link in Sorin's chat. */
+.orin-rs-backdrop { z-index: 6200; }
+.orin-rs-panel { max-width: 520px; }
+.orin-rs-device { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-soft); margin-bottom: 12px; }
+.orin-rs-device > .icon { width: 28px; height: 28px; flex: none; color: var(--orin-ink); }
+.orin-rs-device > div { flex: 1; min-width: 0; }
+.orin-rs-device-name { margin: 0; font-weight: 700; font-size: 1rem; }
+.orin-rs-device-name span { font-weight: 500; color: var(--text-dim); }
+.orin-rs-who { margin: 2px 0 0; font-size: 0.86rem; color: var(--text-dim); }
+.orin-rs-status { flex: none; padding: 3px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+.orin-rs-warranty { margin: 0 0 12px; padding: 8px 10px; border-radius: var(--radius-sm); background: rgba(16, 185, 129, 0.1); font-size: 0.86rem; }
+.orin-rs-issues { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; padding: 0; }
+.orin-rs-issues li { padding: 4px 10px; border-radius: 999px; background: var(--bg-soft); border: 1px solid var(--border); font-size: 0.85rem; overflow-wrap: anywhere; }
+.orin-rs-grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 12px; font-size: 0.88rem; }
+.orin-rs-row { display: contents; }
+.orin-rs-row dt { color: var(--text-dim); }
+.orin-rs-row dd { margin: 0; overflow-wrap: anywhere; }
+.orin-rs-checkin { margin: 4px 0 12px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-soft); font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orin-rs-notes { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.orin-rs-notes li { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.orin-rs-notes p { margin: 0; font-size: 0.86rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orin-rs-notes span { display: block; margin-top: 3px; font-size: 0.75rem; color: var(--text-dim); }
+.orin-rs-none { margin: 4px 0 12px; color: var(--text-dim); font-size: 0.88rem; }
+.orin-rs-link { padding: 0; border: 0; background: none; color: var(--orin-ink); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .orin-working { display: flex; align-items: center; gap: 8px; color: var(--text-dim); font-size: 0.88rem; }
 .orin-dots { display: inline-flex; gap: 3px; }
 .orin-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--orin); opacity: 0.35; animation: orin-pulse 1.2s infinite ease-in-out; }

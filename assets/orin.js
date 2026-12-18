@@ -1421,8 +1421,105 @@
     const link = e.target.closest(".orin-repair-link");
     if (link) {
       e.preventDefault();
-      if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("intake");
-      setTimeout(() => window.RPC_OPEN_TICKET_BY_ID?.(link.dataset.repair), 50);
+      openRepairSummary(link.dataset.repair);
+    }
+  }
+
+  // ---- Repair summary card --------------------------------------------------------
+  // A repair link in an answer opens a card over the chat with the device, its
+  // issues, where it's up to and its notes — the conversation stays put.
+  // "Open full repair" goes on to the repair itself on the Repairs page.
+  function openFullRepair(id) {
+    if (typeof window.RPC_SHOW_VIEW === "function") window.RPC_SHOW_VIEW("intake");
+    setTimeout(() => window.RPC_OPEN_TICKET_BY_ID?.(id), 50);
+  }
+  let repairSummarySeq = 0;
+  function repairSummaryModal() {
+    let modal = document.getElementById("orinRepairSummary");
+    if (modal) return modal;
+    modal = document.createElement("div");
+    modal.id = "orinRepairSummary";
+    modal.className = "modal-backdrop orin-rs-backdrop";
+    modal.hidden = true;
+    modal.innerHTML = `
+      <div class="modal-panel orin-rs-panel" role="dialog" aria-modal="true" aria-labelledby="orinRsTitle">
+        <div class="modal-header">
+          <div><p class="modal-eyebrow">Repair summary</p><h3 id="orinRsTitle">Repair</h3></div>
+          <button type="button" class="modal-close" data-rs-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
+        </div>
+        <div class="modal-body" id="orinRsBody"></div>
+        <div class="modal-footer"><div class="form-actions">
+          <button type="button" class="ghost-btn" data-rs-close>Close</button>
+          <button type="button" class="primary-btn" data-rs-open><svg class="icon"><use href="#i-clipboard"></use></svg><span>Open full repair</span></button>
+        </div></div>
+      </div>`;
+    document.body.appendChild(modal);
+    const close = () => { modal.hidden = true; repairSummarySeq++; };
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal || e.target.closest("[data-rs-close]")) { close(); return; }
+      if (e.target.closest("[data-rs-open]")) { const id = modal.dataset.repair; close(); openFullRepair(id); return; }
+      const other = e.target.closest("[data-rs-repair]");
+      if (other) openRepairSummary(other.dataset.rsRepair);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.hidden) { e.stopPropagation(); close(); }
+    }, true);
+    return modal;
+  }
+  function rsDate(iso) {
+    if (!iso) return "";
+    const d = new Date(String(iso).length === 10 ? iso + "T12:00:00" : iso);
+    return isNaN(d) ? String(iso) : d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  }
+  function repairSummaryHtml(r) {
+    const issues = String(r.issues || "").split(",").map((x) => x.trim()).filter(Boolean);
+    const row = (label, value) => (value ? `<div class="orin-rs-row"><dt>${esc(label)}</dt><dd>${value}</dd></div>` : "");
+    const money = (v) => (v === "" || v == null ? "" : "TT$" + Number(v || 0).toFixed(2));
+    const claimLinks = (r.warrantyClaims || []).map((id) => `<button type="button" class="orin-rs-link" data-rs-repair="${esc(id)}">#${esc(id)}</button>`).join(", ");
+    const notes = (r.notes || []).map((n) => `<li><p>${esc(n.note)}</p><span>${esc(rsDate(n.created))}</span></li>`).join("");
+    return `
+      <div class="orin-rs-device">
+        <svg class="icon" aria-hidden="true"><use href="#i-device"></use></svg>
+        <div>
+          <p class="orin-rs-device-name">${esc(r.device || "Device")}${r.deviceColor ? ` <span>· ${esc(r.deviceColor)}</span>` : ""}</p>
+          <p class="orin-rs-who">${esc(r.customerName || "No name")}${r.phone ? ` · <a href="tel:${esc(r.phone)}">${esc(r.phone)}</a>` : ""}</p>
+        </div>
+        ${r.status ? `<span class="orin-rs-status">${esc(r.status)}</span>` : ""}
+      </div>
+      ${r.warrantyOf ? `<p class="orin-rs-warranty">Warranty repair — free, under the warranty on <button type="button" class="orin-rs-link" data-rs-repair="${esc(r.warrantyOf)}">repair #${esc(r.warrantyOf)}</button></p>` : ""}
+      <p class="field-label">Issues</p>
+      ${issues.length ? `<ul class="orin-rs-issues">${issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p class="orin-rs-none">No issues recorded.</p>`}
+      <dl class="orin-rs-grid">
+        ${row("Checked in", esc(rsDate(r.created)))}
+        ${row("Technician", esc(r.technician))}
+        ${row("Due", esc(rsDate(r.repairDueDate)))}
+        ${row("Picked up", esc(rsDate(r.pickedUpAt)))}
+        ${row("Accessories", esc(r.accessories))}
+        ${row("Repair cost", esc(money(r.repairCost)))}
+        ${row("Paid", r.repairCost !== undefined ? esc(money(r.amountPaid || 0)) : "")}
+        ${row("Warranty claims", claimLinks)}
+      </dl>
+      ${r.checkinNotes ? `<p class="field-label">Check-in note</p><p class="orin-rs-checkin">${esc(r.checkinNotes)}</p>` : ""}
+      ${notes ? `<p class="field-label">Notes${r.noteCount > (r.notes || []).length ? ` (latest ${r.notes.length} of ${r.noteCount})` : ""}</p><ul class="orin-rs-notes">${notes}</ul>` : ""}`;
+  }
+  async function openRepairSummary(id) {
+    id = String(id || "").trim();
+    if (!id) return;
+    const modal = repairSummaryModal();
+    const body = modal.querySelector("#orinRsBody");
+    modal.dataset.repair = id;
+    modal.querySelector("#orinRsTitle").textContent = `Repair #${id}`;
+    body.innerHTML = `<p class="orin-rs-none">Loading repair #${esc(id)}…</p>`;
+    modal.hidden = false;
+    modal.querySelector(".modal-close").focus();
+    const seq = ++repairSummarySeq;
+    try {
+      const { repair } = await post({ action: "repairSummary", id });
+      if (seq !== repairSummarySeq) return;
+      body.innerHTML = repairSummaryHtml(repair);
+    } catch (err) {
+      if (seq !== repairSummarySeq) return;
+      body.innerHTML = `<p class="orin-rs-none">Couldn't load this repair: ${esc(err.message)}</p>`;
     }
   }
 

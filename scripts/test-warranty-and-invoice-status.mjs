@@ -80,6 +80,19 @@ await test("claim warranty opens a free, linked repair and notes it on the origi
   assert.equal(res.original.status, "Picked Up", "the original stays completed");
 });
 
+await test("the first repair's notes are copied into the warranty repair's notes", async () => {
+  const { ticket: first } = await repairs({ action: "add", customerName: "Notes Client (fake)", phone: "8680000016", device: "iPhone 12", issues: "Battery", repairCost: "400", amountPaid: "400", notes: "Back glass already cracked" });
+  await repairs({ action: "addTicketNote", ticketId: first.id, note: "Fitted OEM battery, health 100%" });
+  await repairs({ action: "update", id: first.id, status: "Picked Up" });
+  const { ticket: wr } = await repairs({ action: "claimWarranty", id: first.id, problem: "Battery drains fast" });
+  const { notes } = await repairs({ action: "listTicketNotes", ticketId: wr.id });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].note, new RegExp(`Notes from the first repair #${first.id}`));
+  assert.match(notes[0].note, /Check-in: Back glass already cracked/);
+  assert.match(notes[0].note, /Fitted OEM battery, health 100%/);
+  assert.doesNotMatch(wr.notes, /Fitted OEM battery/, "internal notes stay off the invoice-printed check-in note");
+});
+
 await test("a warranty claim can't itself be claimed on", async () => {
   await repairs({ action: "update", id: claim.id, status: "Picked Up" });
   const res = await call(intake, { action: "claimWarranty", id: claim.id, problem: "again" });

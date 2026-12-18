@@ -7006,7 +7006,7 @@
             </div>
             <label class="field-label" for="warrantyClaimProblem">What's wrong with it now?</label>
             <textarea id="warrantyClaimProblem" class="text-input" rows="3" maxlength="300" placeholder="e.g. Touch not responding on the left side of the new screen"></textarea>
-            <p class="field-hint">Opens a new repair for this client and device at no charge, marked as a warranty claim on this one. It starts at Received on the Repairs list.</p>
+            <p class="field-hint">Opens a new repair for this client and device at no charge, marked as a warranty claim on this one. It starts at Received on the Repairs list, and the notes from this repair are copied into its notes.</p>
           </div>
           <div class="modal-footer"><div class="form-actions">
             <button type="button" class="ghost-btn" data-warranty-cancel>Cancel</button>

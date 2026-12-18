@@ -3,6 +3,7 @@ import { cashOutcomes, savePlanInput } from "../lib/financial/repair-hub.js";
 import { timingSafeEqual } from "node:crypto";
 import { actOnFinding, intelligenceAllowed, readIntelligence, runIntelligence, saveIntelligenceSettings, unreadIntelligenceCount } from "../lib/orin/intelligence.js";
 import { getInvoiceById } from "../lib/invoices.js";
+import { getTicketById, listTicketNotes } from "../lib/tickets.js";
 import { confirmMoneyChange } from "../lib/orin/change-tools.js";
 import { PERMISSION_CATALOG } from "../lib/orin/permissions.js";
 // Sorin — the business assistant (lib/orin/). Separate from api/intake.js so
@@ -341,6 +342,12 @@ export default async function handler(req, res) {
     if (action === "mentionSearch") {
       return res.status(200).json({ ok: true, ...(await searchMentions(body.query, { statusesOnly: body.scope === "repairStatus", ctx })) });
     }
+    // A repair link in an answer opens a summary card (no AI call).
+    if (action === "repairSummary") {
+      const repair = await repairSummary(String(body.id || ""), ctx);
+      if (!repair) return res.status(200).json({ ok: false, error: "Couldn't find that repair — it may have been deleted." });
+      return res.status(200).json({ ok: true, repair });
+    }
     if (action === "status") {
       const allowIntelligence = intelligenceAllowed(ctx) && !settings.disabledDevices.includes(deviceId);
       const [budget, intelligenceUnread] = await Promise.all([
@@ -546,4 +553,27 @@ async function streamAnswer(req, res, body, ctx, { settings, startedAt } = {}) {
     send({ type: "error", message: String(err?.message || err), ...(err?.code === "needsAdminMode" ? { code: err.code } : {}), budget: err instanceof BudgetError ? { exhausted: err.budget?.exhausted, message: err.budget?.message } : undefined });
   }
   res.end();
+}
+
+// What the repair summary card in Sorin's chat shows: the device, what's wrong
+// with it, where it's up to, and its notes. Money only where the device may see it.
+async function repairSummary(id, ctx) {
+  const t = id ? await getTicketById(id.trim()) : null;
+  if (!t) return null;
+  let notes = [];
+  try { notes = await listTicketNotes(t.id); } catch (_) { /* optional */ }
+  // Warranty repairs on this one, or (for a warranty repair) its siblings.
+  const root = t.warrantyOf || t.id;
+  let claims = [];
+  try { claims = await sql`SELECT id FROM tickets WHERE warranty_of = ${root} AND deleted_at IS NULL ORDER BY created_at`; } catch (_) { /* optional */ }
+  return {
+    id: t.id, customerName: t.customerName, phone: t.phone, device: t.device, deviceColor: t.deviceColor,
+    issues: t.issues, status: t.status, technician: t.technician, repairDueDate: t.repairDueDate,
+    accessories: t.accessories, created: t.created, pickedUpAt: t.pickedUpAt, warrantyOf: t.warrantyOf,
+    warrantyClaims: claims.map((r) => r.id).filter((x) => x !== t.id),
+    checkinNotes: t.notes,
+    notes: notes.slice(0, 8).map((n) => ({ note: n.note, created: n.created })),
+    noteCount: notes.length,
+    ...(ctx.canSeeMoney ? { repairCost: t.repairCost, amountPaid: t.amountPaid } : {}),
+  };
 }
