@@ -2513,18 +2513,34 @@
     // A repair the owner @-mentioned is their pick; a suggestion is only a hint.
     const preset = mentionedIds.length === 1 ? mentionedIds[0] : "";
     const label = (r) => `#${r.id} · ${r.customer || "No name"} — ${r.device || "Device"}${r.repair ? ` (${r.repair})` : ""} · ${r.status}`;
-    const opt = (id, picked) => `<option value="${esc(id)}" ${id === picked ? "selected" : ""}>${esc(byId.get(id) ? label(byId.get(id)) : "#" + id)}</option>`;
     // The owner's own pick wins, then a repair they @-mentioned, then Sorin's best match when it's a clear one.
     const pickedFor = (line) => line.ticketId ?? (preset || (line.best?.confident && byId.has(line.best.id) ? line.best.id : ""));
-    const repairSelect = (line) => {
+    // "Repair this part is for": a dropdown with a search bar at the top. Search by client, device, repair type or #number.
+    const repairCombo = (line) => {
       const picked = pickedFor(line);
-      const top = [...new Set([...mentionedIds, ...(line.suggested || [])])];
+      const current = picked ? (byId.has(picked) ? label(byId.get(picked)) : "#" + picked) : "No repair";
+      return `<div class="orin-parts-combo" data-pp-combo>
+        <input type="hidden" data-pp="ticketId" value="${esc(picked)}" />
+        <button type="button" class="text-input select-input orin-parts-combo-btn" data-pp-combo-btn aria-haspopup="listbox" aria-expanded="false" aria-label="Repair this part is for"><span>${esc(current)}</span></button>
+        <div class="orin-parts-combo-panel" data-pp-combo-panel hidden>
+          <input type="search" class="text-input" data-pp-search placeholder="Search client, device or repair #…" autocomplete="off" aria-label="Search open repairs by client, device or repair number" />
+          <div class="orin-parts-combo-list" role="listbox" data-pp-results></div>
+        </div>
+      </div>`;
+    };
+    const comboOptions = (line, query = "") => {
+      const picked = pickedFor(line);
+      const option = (id) => `<button type="button" role="option" class="orin-parts-opt${id === picked ? " is-picked" : ""}" data-pp-option="${esc(id)}" aria-selected="${id === picked}">${esc(id ? label(byId.get(id)) : "No repair")}</button>`;
+      const words = String(query).toLowerCase().replace(/#/g, " ").split(/\s+/).filter(Boolean);
+      if (words.length) {
+        const hits = repairs.filter((r) => { const hay = `${r.id} ${r.customer} ${r.device} ${r.repair} ${r.status}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
+        return option("") + (hits.length ? hits.map((r) => option(r.id)).join("") : `<p class="orin-parts-none">No open repair matches “${esc(String(query).trim())}”.</p>`);
+      }
+      const top = [...new Set([...mentionedIds, ...(line.suggested || [])])].filter((id) => byId.has(id));
       const rest = repairs.filter((r) => !top.includes(r.id)).map((r) => r.id);
-      return `<span class="select-wrap"><select class="text-input select-input" data-pp="ticketId" aria-label="Repair this part is for">
-        <option value="">No repair</option>
-        ${top.length ? `<optgroup label="${mentionedIds.length ? "Mentioned / suggested" : "Suggested — looks like it's for"}">${top.map((id) => opt(id, picked)).join("")}</optgroup>` : ""}
-        <optgroup label="Open repairs">${rest.map((id) => opt(id, picked)).join("")}</optgroup>
-      </select></span>`;
+      return option("")
+        + (top.length ? `<p class="orin-parts-group">${mentionedIds.length ? "Mentioned / suggested" : "Suggested — looks like it's for"}</p>${top.map(option).join("")}` : "")
+        + `<p class="orin-parts-group">Open repairs</p>${rest.map(option).join("")}`;
     };
     const card = document.createElement("div");
     card.className = "orin-expense-card orin-parts-card";
@@ -2537,7 +2553,6 @@
       const bestId = l.best?.id && byId.has(l.best.id) ? l.best.id : "";
       const hints = [...new Set([...mentionedIds, bestId, ...(l.suggested || [])])].filter((id) => id && byId.has(id)).slice(0, 3);
       const chips = hints.length ? `<div class="orin-parts-suggest" role="group" aria-label="Suggested repairs for this part"><span class="orin-parts-hint">${mentionedIds.length ? "You mentioned" : "Most likely for"}:</span>${hints.map((id) => `<button type="button" class="orin-chip orin-parts-pick${id === picked ? " is-picked" : ""}" data-pp-pick="${esc(id)}" aria-pressed="${id === picked}">${id === bestId ? `<b class="orin-parts-best">Best match</b> ` : ""}${esc(label(byId.get(id)))}</button>`).join("")}</div>${bestId && l.best.why ? `<p class="orin-parts-why">Why: ${esc(l.best.why)}${l.best.confident ? "" : " — not certain, please check"}</p>` : ""}` : "";
-      const find = `<div class="orin-parts-find"><input type="search" class="text-input" data-pp-search placeholder="Search client, device or repair #…" aria-label="Search open repairs by client, device or repair number" autocomplete="off" /><div class="orin-parts-results" data-pp-results hidden></div></div>`;
       return `<div class="orin-parts-row" data-pp-row="${i}">
         <div class="orin-parts-top">
           <span class="orin-parts-n" aria-hidden="true">${i + 1}</span>
@@ -2550,7 +2565,7 @@
           <div class="orin-parts-line"><span>Line total</span><strong data-pp-linetotal></strong></div>
           <label class="orin-parts-exp"><input type="checkbox" data-pp="expense" ${allowExpenses && l.expense !== false ? "checked" : ""} ${allowExpenses ? "" : "disabled"} /><span>Expense <small data-pp-ttd></small></span></label>
         </div>
-        <div class="orin-parts-repair"><span>Repair this part is for</span>${chips}${find}${repairSelect(l)}</div>
+        <div class="orin-parts-repair"><span>Repair this part is for</span>${chips}${repairCombo(l)}</div>
       </div>`;
     };
     card.innerHTML = `
@@ -2608,25 +2623,52 @@
     const grow = (ta) => { ta.style.height = "auto"; ta.style.height = Math.min(220, ta.scrollHeight + 2) + "px"; };
     const renderRows = () => { rowsEl.innerHTML = lines.map(rowHtml).join(""); const fit = () => rowsEl.querySelectorAll("textarea").forEach(grow); fit(); requestAnimationFrame(fit); setTimeout(fit, 150); totals(); };
     renderRows();
-    // Search every open repair by client name, device, repair or #number; tap a result to link it.
-    const search = (input) => {
-      const box = input.closest(".orin-parts-find").querySelector("[data-pp-results]");
-      const words = input.value.toLowerCase().replace(/#/g, " ").split(/\s+/).filter(Boolean);
-      if (!words.length) { box.hidden = true; box.innerHTML = ""; return; }
-      const hits = repairs.filter((r) => { const hay = `${r.id} ${r.customer} ${r.device} ${r.repair} ${r.status}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
-      box.innerHTML = hits.length
-        ? hits.slice(0, 8).map((r) => `<button type="button" class="orin-chip orin-parts-pick" data-pp-pick="${esc(r.id)}">${esc(label(r))}</button>`).join("") + (hits.length > 8 ? `<small>${hits.length - 8} more — keep typing to narrow it down</small>` : "")
-        : `<small>No open repair matches “${esc(input.value.trim())}”.</small>`;
-      box.hidden = false;
-    };
+    const lineOf = (el) => lines[Number(el.closest("[data-pp-row]").dataset.ppRow)];
+    const closeCombos = (except) => card.querySelectorAll("[data-pp-combo]").forEach((c) => {
+      if (c === except) return;
+      c.querySelector("[data-pp-combo-panel]").hidden = true;
+      c.querySelector("[data-pp-combo-btn]").setAttribute("aria-expanded", "false");
+    });
+    document.addEventListener("click", (e) => { if (card.isConnected && !e.target.closest?.("[data-pp-combo]")) closeCombos(); });
     card.addEventListener("input", (e) => {
-      if (e.target.matches?.("[data-pp-search]")) { search(e.target); return; }
+      if (e.target.matches?.("[data-pp-search]")) { e.target.closest("[data-pp-combo]").querySelector("[data-pp-results]").innerHTML = comboOptions(lineOf(e.target), e.target.value); return; }
       if (e.target.matches?.("textarea[data-pp=part]")) grow(e.target);
       totals();
+    });
+    card.addEventListener("keydown", (e) => {
+      if (!e.target.matches?.("[data-pp-search]")) return;
+      const combo = e.target.closest("[data-pp-combo]");
+      if (e.key === "Escape") { e.preventDefault(); closeCombos(); combo.querySelector("[data-pp-combo-btn]").focus(); }
+      else if (e.key === "Enter") { e.preventDefault(); combo.querySelector("[data-pp-option]:not([data-pp-option=''])")?.click(); }
     });
     card.addEventListener("change", totals);
     card.querySelector("[data-pp-add]").onclick = () => { read(); lines.push({ part: "", quantity: 1, unitCost: 0, suggested: [], ticketId: preset }); renderRows(); rowsEl.querySelector("[data-pp-row]:last-child [data-pp=part]")?.focus(); };
     rowsEl.addEventListener("click", (e) => {
+      const toggle = e.target.closest("[data-pp-combo-btn]");
+      if (toggle) {
+        const combo = toggle.closest("[data-pp-combo]");
+        const panel = combo.querySelector("[data-pp-combo-panel]");
+        const open = panel.hidden;
+        closeCombos(combo);
+        panel.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+        if (open) {
+          read();
+          const search = panel.querySelector("[data-pp-search]");
+          search.value = "";
+          panel.querySelector("[data-pp-results]").innerHTML = comboOptions(lineOf(combo), "");
+          panel.querySelector(".is-picked")?.scrollIntoView?.({ block: "nearest" });
+          search.focus();
+        }
+        return;
+      }
+      const option = e.target.closest("[data-pp-option]");
+      if (option) {
+        read();
+        lineOf(option).ticketId = option.dataset.ppOption;
+        renderRows();
+        return;
+      }
       const pick = e.target.closest("[data-pp-pick]");
       if (pick) {
         read();
