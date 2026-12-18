@@ -9974,6 +9974,12 @@ body.orin-vm-open { overflow: hidden; }
 .orin-parts-repair { display: grid; gap: 6px; font-size: 0.78rem; color: var(--text-dim); min-width: 0; }
 .orin-parts-repair select { width: 100%; }
 .orin-parts-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.orin-parts-find { display: grid; gap: 6px; }
+.orin-parts-results { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
+.orin-parts-results small { color: var(--text-dim); }
+.orin-parts-best { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--orin-ink); background: #fff; border-radius: 999px; padding: 1px 7px; margin-right: 4px; }
+.orin-parts-pick:not(.is-picked) .orin-parts-best { background: var(--orin-soft); }
+.orin-parts-why { margin: 0; font-size: 0.8rem; color: var(--text-dim); }
 .orin-parts-hint { font-style: normal; color: var(--orin-ink); font-weight: 600; }
 .orin-parts-pick { text-align: left; white-space: normal; height: auto; line-height: 1.3; padding: 6px 10px; }
 .orin-parts-pick.is-picked { background: var(--orin); border-color: var(--orin); color: #fff; }

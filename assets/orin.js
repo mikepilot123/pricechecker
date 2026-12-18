@@ -2486,7 +2486,7 @@
     $("orinSend").disabled = true;
     try {
       const [pdfBase64, documentUrl] = await Promise.all([readPdfBase64(file), uploadPartsPdf(file).catch(() => "")]);
-      const { draft } = await post({ action: "readPartsPdf", pdfBase64, fileName: file.name, documentUrl });
+      const { draft } = await post({ action: "readPartsPdf", pdfBase64, fileName: file.name, documentUrl, hint: note });
       answerEl.classList.remove("is-streaming");
       const n = draft.lines.length;
       const total = draft.lines.reduce((sum, l) => sum + l.quantity * l.unitCost, 0);
@@ -2514,8 +2514,10 @@
     const preset = mentionedIds.length === 1 ? mentionedIds[0] : "";
     const label = (r) => `#${r.id} · ${r.customer || "No name"} — ${r.device || "Device"}${r.repair ? ` (${r.repair})` : ""} · ${r.status}`;
     const opt = (id, picked) => `<option value="${esc(id)}" ${id === picked ? "selected" : ""}>${esc(byId.get(id) ? label(byId.get(id)) : "#" + id)}</option>`;
+    // The owner's own pick wins, then a repair they @-mentioned, then Sorin's best match when it's a clear one.
+    const pickedFor = (line) => line.ticketId ?? (preset || (line.best?.confident && byId.has(line.best.id) ? line.best.id : ""));
     const repairSelect = (line) => {
-      const picked = line.ticketId ?? preset;
+      const picked = pickedFor(line);
       const top = [...new Set([...mentionedIds, ...(line.suggested || [])])];
       const rest = repairs.filter((r) => !top.includes(r.id)).map((r) => r.id);
       return `<span class="select-wrap"><select class="text-input select-input" data-pp="ticketId" aria-label="Repair this part is for">
@@ -2531,9 +2533,11 @@
     // One roomy block per part: the full part name (it wraps, so nothing is cut off), the numbers
     // under it, then the repair — with the suggested repairs shown as tappable chips, not hidden in a list.
     const rowHtml = (l, i) => {
-      const picked = l.ticketId ?? preset;
-      const hints = [...new Set([...mentionedIds, ...(l.suggested || [])])].filter((id) => byId.has(id)).slice(0, 3);
-      const chips = hints.length ? `<div class="orin-parts-suggest" role="group" aria-label="Suggested repairs for this part"><span class="orin-parts-hint">${mentionedIds.length ? "You mentioned" : "Looks like it's for"}:</span>${hints.map((id) => `<button type="button" class="orin-chip orin-parts-pick${id === picked ? " is-picked" : ""}" data-pp-pick="${esc(id)}" aria-pressed="${id === picked}">${esc(label(byId.get(id)))}</button>`).join("")}</div>` : "";
+      const picked = pickedFor(l);
+      const bestId = l.best?.id && byId.has(l.best.id) ? l.best.id : "";
+      const hints = [...new Set([...mentionedIds, bestId, ...(l.suggested || [])])].filter((id) => id && byId.has(id)).slice(0, 3);
+      const chips = hints.length ? `<div class="orin-parts-suggest" role="group" aria-label="Suggested repairs for this part"><span class="orin-parts-hint">${mentionedIds.length ? "You mentioned" : "Most likely for"}:</span>${hints.map((id) => `<button type="button" class="orin-chip orin-parts-pick${id === picked ? " is-picked" : ""}" data-pp-pick="${esc(id)}" aria-pressed="${id === picked}">${id === bestId ? `<b class="orin-parts-best">Best match</b> ` : ""}${esc(label(byId.get(id)))}</button>`).join("")}</div>${bestId && l.best.why ? `<p class="orin-parts-why">Why: ${esc(l.best.why)}${l.best.confident ? "" : " — not certain, please check"}</p>` : ""}` : "";
+      const find = `<div class="orin-parts-find"><input type="search" class="text-input" data-pp-search placeholder="Search client, device or repair #…" aria-label="Search open repairs by client, device or repair number" autocomplete="off" /><div class="orin-parts-results" data-pp-results hidden></div></div>`;
       return `<div class="orin-parts-row" data-pp-row="${i}">
         <div class="orin-parts-top">
           <span class="orin-parts-n" aria-hidden="true">${i + 1}</span>
@@ -2546,7 +2550,7 @@
           <div class="orin-parts-line"><span>Line total</span><strong data-pp-linetotal></strong></div>
           <label class="orin-parts-exp"><input type="checkbox" data-pp="expense" ${allowExpenses && l.expense !== false ? "checked" : ""} ${allowExpenses ? "" : "disabled"} /><span>Expense <small data-pp-ttd></small></span></label>
         </div>
-        <div class="orin-parts-repair"><span>Repair this part is for</span>${chips}${repairSelect(l)}</div>
+        <div class="orin-parts-repair"><span>Repair this part is for</span>${chips}${find}${repairSelect(l)}</div>
       </div>`;
     };
     card.innerHTML = `
@@ -2604,7 +2608,22 @@
     const grow = (ta) => { ta.style.height = "auto"; ta.style.height = Math.min(220, ta.scrollHeight + 2) + "px"; };
     const renderRows = () => { rowsEl.innerHTML = lines.map(rowHtml).join(""); const fit = () => rowsEl.querySelectorAll("textarea").forEach(grow); fit(); requestAnimationFrame(fit); setTimeout(fit, 150); totals(); };
     renderRows();
-    card.addEventListener("input", (e) => { if (e.target.matches?.("textarea[data-pp=part]")) grow(e.target); totals(); });
+    // Search every open repair by client name, device, repair or #number; tap a result to link it.
+    const search = (input) => {
+      const box = input.closest(".orin-parts-find").querySelector("[data-pp-results]");
+      const words = input.value.toLowerCase().replace(/#/g, " ").split(/\s+/).filter(Boolean);
+      if (!words.length) { box.hidden = true; box.innerHTML = ""; return; }
+      const hits = repairs.filter((r) => { const hay = `${r.id} ${r.customer} ${r.device} ${r.repair} ${r.status}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
+      box.innerHTML = hits.length
+        ? hits.slice(0, 8).map((r) => `<button type="button" class="orin-chip orin-parts-pick" data-pp-pick="${esc(r.id)}">${esc(label(r))}</button>`).join("") + (hits.length > 8 ? `<small>${hits.length - 8} more — keep typing to narrow it down</small>` : "")
+        : `<small>No open repair matches “${esc(input.value.trim())}”.</small>`;
+      box.hidden = false;
+    };
+    card.addEventListener("input", (e) => {
+      if (e.target.matches?.("[data-pp-search]")) { search(e.target); return; }
+      if (e.target.matches?.("textarea[data-pp=part]")) grow(e.target);
+      totals();
+    });
     card.addEventListener("change", totals);
     card.querySelector("[data-pp-add]").onclick = () => { read(); lines.push({ part: "", quantity: 1, unitCost: 0, suggested: [], ticketId: preset }); renderRows(); rowsEl.querySelector("[data-pp-row]:last-child [data-pp=part]")?.focus(); };
     rowsEl.addEventListener("click", (e) => {

@@ -24,7 +24,7 @@ await ensureSchema();
 for (const file of files.slice(1)) await db.exec(readFileSync(new URL(file, migrations), "utf8"));
 const { default: orinApi } = await import("../api/orin.js");
 const { default: intake } = await import("../api/intake.js");
-const { suggestRepairs } = await import("../lib/orin/parts-pdf.js");
+const { suggestRepairs, rankRepairs } = await import("../lib/orin/parts-pdf.js");
 
 // The PDF reader asks Gemini; answer as it would for a MobileSentrix order.
 const realFetch = globalThis.fetch;
@@ -177,6 +177,35 @@ await test("a device without Accounting can record the parts but not the expense
   assert.equal(hidden.status, 200, "a device with Parts orders hidden can still send a PDF in Admin Mode");
   assert.equal(hidden.payload.ok, true);
   await call(intake, { action: "updateDevice", id: ownerDevice, hidden: [], ownerPin: "9876" }, ownerCredential);
+});
+
+await test("Sorin picks the repair a part is most likely for: kind of work, waiting status, and what the owner typed", async () => {
+  const repairs = [
+    { id: "1", customer: "Vanessa Ali", device: "Google Pixel 6 Pro", repair: "Battery Replacement", status: "Received" },
+    { id: "2", customer: "Josh Honory", device: "Google Pixel 6 Pro", repair: "Screen Replacement", status: "Part to be Ordered" },
+    { id: "3", customer: "Kobe James", device: "iPhone 13", repair: "Screen Replacement", status: "Received" },
+  ];
+  const screen = "OLED Assembly For Google Pixel 6 Pro (Black)";
+  // Same phone twice: the screen goes with the screen repair that's waiting on a part, not the battery one.
+  const ranked = rankRepairs(screen, repairs);
+  assert.deepEqual(ranked.map((m) => m.id), ["2", "1"]);
+  assert.equal(ranked[0].strong, true);
+  assert.match(ranked[0].why.join(" "), /screen repair/);
+  assert.match(ranked[0].why.join(" "), /waiting on a part/);
+  // A battery goes the other way.
+  assert.equal(rankRepairs("Battery for Google Pixel 6 Pro", repairs)[0].id, "1");
+  // The owner's note can name the customer or the repair number, even when the part names no device.
+  assert.equal(rankRepairs("Mystery flex cable", repairs, "this one is for Kobe")[0].id, "3");
+  assert.equal(rankRepairs("Mystery flex cable", repairs, "for repair #1")[0].id, "1");
+  assert.deepEqual(rankRepairs("USB-C cable", repairs), [], "nothing ties it to a repair");
+});
+
+await test("a clear best match comes back on the card; a near-tie doesn't", async () => {
+  geminiAnswer = { vendor: "X", taxAmount: 0, parts: [{ part: "OLED Assembly For Google Pixel 6 Pro (Black)", quantity: 1, unitCost: 80 }] };
+  const r = await owner({ action: "readPartsPdf", pdfBase64: pdf, fileName: "o.pdf", hint: "for repair #" + pixel.id });
+  assert.equal(r.payload.ok, true, r.payload.error);
+  assert.equal(r.payload.draft.lines[0].best.id, pixel.id);
+  assert.equal(r.payload.draft.lines[0].best.confident, true);
 });
 
 await test("repair suggestions match the device named in the part, longest name first", async () => {

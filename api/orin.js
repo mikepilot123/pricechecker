@@ -455,7 +455,7 @@ export default async function handler(req, res) {
       const expensesAllowed = !hidden.includes("accounting") && may(settings.permissions, "addExpenses", role);
       try {
         if (action === "readPartsPdf") {
-          const draft = await readPartsPdf({ pdfBase64: body.pdfBase64, fileName: body.fileName, documentUrl: body.documentUrl });
+          const draft = await readPartsPdf({ pdfBase64: body.pdfBase64, fileName: body.fileName, documentUrl: body.documentUrl, hint: body.hint });
           return res.status(200).json({ ok: true, draft: { ...draft, expensesAllowed } });
         }
         const saved = await savePartsShipment(body.shipment || {}, { allowExpenses: expensesAllowed });
