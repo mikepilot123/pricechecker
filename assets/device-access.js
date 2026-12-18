@@ -47,6 +47,7 @@
   function apply(list) {
     hidden = ALL_KEYS.filter((key) => list.includes(key));
     ALL_KEYS.forEach((key) => document.documentElement.classList.toggle("hide-" + key, hidden.includes(key)));
+    window.dispatchEvent(new Event("rpc-access-change"));
     // Leave a view that has just been hidden rather than keep showing it.
     let current = "";
     try { current = localStorage.getItem("rpc_last_view") || ""; } catch (_) {}

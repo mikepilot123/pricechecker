@@ -250,6 +250,7 @@
               <button type="submit" class="primary-btn orin-send" id="orinSend" aria-label="Send"><svg class="icon"><use href="#i-arrow-up"></use></svg></button>
               <button type="button" class="ghost-btn orin-stop" id="orinStop" hidden>Stop</button>
             </div>
+            <p class="orin-drop-hint" aria-hidden="true">Drop a supplier PDF to attach it</p>
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <div class="orin-composer-tools">
               <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (or type /)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
@@ -2367,9 +2368,18 @@
   const PARTS_PDF_SHORTCUT = { type: "quickReply", builtIn: "partsPdf", name: "Record parts shipment from PDF", text: "Attach a supplier order PDF — Sorin adds it to Parts orders as a shipment and turns each part into an expense you can link to a repair." };
   let attachedPdf = null;
   let partsPdfAuto = false;
-  const partsPdfAvailable = () => status?.role === "owner" && !!ownerPin() && !window.RPC_DEVICE_ACCESS?.isHidden?.("partsOrders");
+  // Shown to the owner in Admin Mode; actually using it also needs Parts orders permitted on this device.
+  const partsPdfAvailable = () => status?.role === "owner" && !!ownerPin();
+  const partsOrdersBlocked = () => !!window.RPC_DEVICE_ACCESS?.isHidden?.("partsOrders");
+  // True when a PDF may be sent now; otherwise says why (never silently).
+  function partsPdfGate() {
+    if (!partsPdfAvailable()) { window.RPC_TOAST?.("Turn on Admin Mode to send Sorin a PDF."); return false; }
+    if (partsOrdersBlocked()) { window.RPC_TOAST?.("Parts orders is turned off for this device (Settings → Devices)."); return false; }
+    return true;
+  }
   const fileSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
 
+  window.addEventListener("rpc-access-change", () => renderPartsPdfControls());
   function renderPartsPdfControls() {
     const on = partsPdfAvailable();
     if ($("orinAttach")) $("orinAttach").hidden = !on;
@@ -2385,7 +2395,7 @@
       <button type="button" data-unattach aria-label="Remove ${esc(attachedPdf.name)}">×</button></span>` : "";
   }
   function openPartsPdfPicker({ auto = false } = {}) {
-    if (!partsPdfAvailable()) { window.RPC_TOAST?.("Turn on Admin Mode to send Sorin a PDF."); return; }
+    if (!partsPdfGate()) return;
     if (busy) { window.RPC_TOAST?.("Sorin is still answering."); return; }
     partsPdfAuto = auto;
     $("orinAttachInput").value = "";
@@ -2402,12 +2412,42 @@
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
-      if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) { window.RPC_TOAST?.("Sorin only takes PDF files."); return; }
-      if (file.size > PARTS_PDF_MAX_BYTES) { window.RPC_TOAST?.("That PDF is over 2.5MB — compress or split it, then try again."); return; }
-      if (partsPdfAuto) { partsPdfAuto = false; sendPartsPdf(file, $("orinInput").value.trim()); return; }
-      attachedPdf = file;
-      renderAttachments();
-      $("orinInput").focus();
+      acceptPartsPdf(file, { auto: partsPdfAuto });
+      partsPdfAuto = false;
+    });
+    bindPdfDrop();
+  }
+  // A PDF chosen with the paperclip or dropped on the chat: checked, then attached (or sent at once for "Parts PDF").
+  function acceptPartsPdf(file, { auto = false } = {}) {
+    if (!partsPdfGate()) return;
+    if (busy) { window.RPC_TOAST?.("Sorin is still answering."); return; }
+    if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) { window.RPC_TOAST?.("Sorin only takes PDF files."); return; }
+    if (file.size > PARTS_PDF_MAX_BYTES) { window.RPC_TOAST?.("That PDF is over 2.5MB — compress or split it, then try again."); return; }
+    if (auto) { sendPartsPdf(file, $("orinInput").value.trim()); return; }
+    attachedPdf = file;
+    renderAttachments();
+    $("orinInput").focus();
+  }
+  // Drag a PDF anywhere onto the chat (the whole panel, so a near miss never makes the browser open the file).
+  function bindPdfDrop() {
+    const zone = document.querySelector("#view-orin .orin-main, .orin-dock .orin-main") || $("orinForm")?.closest(".orin-main");
+    if (!zone || zone.dataset.pdfDrop) return;
+    zone.dataset.pdfDrop = "1";
+    const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+    let depth = 0;
+    const setOver = (on) => $("orinForm")?.classList.toggle("is-dragover", on);
+    zone.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; setOver(true); });
+    zone.addEventListener("dragover", (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+    zone.addEventListener("dragleave", (e) => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) setOver(false); });
+    zone.addEventListener("drop", (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setOver(false);
+      const files = [...(e.dataTransfer.files || [])];
+      const pdf = files.find((f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
+      if (!pdf) { window.RPC_TOAST?.("Sorin only takes PDF files."); return; }
+      acceptPartsPdf(pdf, { auto: false });
     });
   }
   function readPdfBase64(file) {
@@ -2433,7 +2473,7 @@
   }
 
   async function sendPartsPdf(file, note = "") {
-    if (!partsPdfAvailable()) { window.RPC_TOAST?.("Turn on Admin Mode to send Sorin a PDF."); return { raw: "", error: "Admin Mode is off." }; }
+    if (!partsPdfGate()) return { raw: "", error: "PDF upload isn't available right now." };
     if (busy) return { raw: "", error: "Sorin is still answering." };
     attachedPdf = null;
     renderAttachments();
