@@ -4684,6 +4684,22 @@
     $("cName").focus();
   }
 
+  // The repair's linked invoice gets the client's corrected email address.
+  async function syncInvoiceEmail(ticketId, email) {
+    if (typeof window.RPC_INVOICE_REQUEST !== "function") return;
+    try {
+      const { invoice } = await window.RPC_INVOICE_REQUEST({ action: "forTicket", ticketId });
+      if (!invoice || String(invoice.billTo?.email || "").toLowerCase() === email.toLowerCase()) return;
+      const saved = await window.RPC_INVOICE_REQUEST({ action: "update", id: invoice.id, invoice: { billTo: { ...invoice.billTo, email } } });
+      if (saved.ok && saved.invoice) {
+        toast(`Invoice ${saved.invoice.number} will now go to ${email}.`, { tone: "info", duration: 3500 });
+        window.dispatchEvent(new Event("rpc-enter-invoices"));
+      }
+    } catch (err) {
+      toast(`Client saved, but the invoice still has the old email — update it on the invoice: ${err.message || err}`, { duration: 8000 });
+    }
+  }
+
   function closeClientModal() {
     $("clientModal").hidden = true;
     clientModalTicket = null;
@@ -4736,6 +4752,9 @@
       renderStatusChips();
       render();
       closeClientModal();
+      // A corrected email has to reach the invoice too, or invoices keep going
+      // (and bouncing) to the old address.
+      if (email.toLowerCase() !== String(ticket.email || "").trim().toLowerCase()) syncInvoiceEmail(ticket.id, email);
     } catch (e) {
       err.textContent = "Couldn't save: " + e.message;
       err.hidden = false;

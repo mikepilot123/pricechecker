@@ -76,6 +76,14 @@ await test("the repair joins the existing invoice; no second invoice is created"
   assert.equal((await invoicesFor(client.phone)).length, 1, "still only one invoice for the client");
 });
 
+await test("a corrected email at check-in replaces the old one on the joined invoice", async () => {
+  const client = { name: "Kerry Mohan", phone: "8685550177" };
+  const made = await api({ action: "create", billTo: { ...client, email: "kerry@gmail.con" }, items: [line("Pixel 7 Battery", 400)] });
+  const { invoice } = await checkIn({ ...client, email: "kerry@gmail.com" }, [{ device: "Pixel 7", repair: "Battery", issues: "Battery", cost: 400 }]);
+  assert.equal(invoice.id, made.invoice.id, "joined the client's invoice");
+  assert.equal(invoice.billTo.email, "kerry@gmail.com", "the newly typed email wins over the old, bouncing one");
+});
+
 await test("an invoice for a different device still joins, with the new device's lines added", async () => {
   const client = { name: "Ravi Persad", phone: "8685550101" };
   const made = await api({ action: "create", billTo: client, items: [line("Tempered Glass", 80)], paymentMade: 0 });
