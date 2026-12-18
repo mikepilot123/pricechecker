@@ -451,7 +451,7 @@ export default async function handler(req, res) {
     // for the owner's card, then record the shipment from that card.
     if (action === "readPartsPdf" || action === "savePartsShipment") {
       if (ownerOnly()) return;
-      if (hidden.includes("partsOrders")) return res.status(403).json({ ok: false, error: "Parts orders aren't available on this device." });
+      // Any device in Admin Mode may send a supplier PDF, whatever its Parts orders setting; only the expenses stay behind Accounting.
       const expensesAllowed = !hidden.includes("accounting") && may(settings.permissions, "addExpenses", role);
       try {
         if (action === "readPartsPdf") {

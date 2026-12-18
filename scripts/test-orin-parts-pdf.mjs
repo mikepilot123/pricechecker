@@ -174,7 +174,8 @@ await test("a device without Accounting can record the parts but not the expense
   assert.equal(partsOnly.payload.saved.expenses.length, 0);
   await call(intake, { action: "updateDevice", id: ownerDevice, hidden: ["partsOrders"], ownerPin: "9876" }, ownerCredential);
   const hidden = await owner({ action: "readPartsPdf", pdfBase64: pdf });
-  assert.equal(hidden.status, 403);
+  assert.equal(hidden.status, 200, "a device with Parts orders hidden can still send a PDF in Admin Mode");
+  assert.equal(hidden.payload.ok, true);
   await call(intake, { action: "updateDevice", id: ownerDevice, hidden: [], ownerPin: "9876" }, ownerCredential);
 });
 

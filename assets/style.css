@@ -9942,7 +9942,7 @@ body.orin-vm-open { overflow: hidden; }
 /* Sorin: a supplier order PDF → parts shipment (Admin Mode) */
 .orin-attach { width: 44px; min-height: 44px; padding: 0; justify-content: center; }
 .orin-attach .icon { width: 20px; height: 20px; }
-.orin-attach[hidden], .orin-attachments[hidden], #orinPartsPdfBtn[hidden] { display: none; }
+.orin-attach[hidden], .orin-attachments[hidden] { display: none; }
 .orin-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .orin-attach-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 6px 6px 10px; border: 1px solid var(--orin); border-radius: 12px; background: var(--orin-soft); color: var(--orin-ink); font-size: 0.82rem; }
 .orin-attach-chip > span { display: grid; min-width: 0; }

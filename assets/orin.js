@@ -254,7 +254,6 @@
             <p class="orin-voice-status" id="orinVoiceStatus" role="status" hidden></p>
             <div class="orin-composer-tools">
               <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinShortcutsBtn" title="Saved shortcuts (or type /)"><svg class="icon" aria-hidden="true"><use href="#i-chat"></use></svg>Shortcuts</button>
-              <button type="button" class="ghost-btn orin-shortcuts-chip" id="orinPartsPdfBtn" title="Record a supplier order PDF as a parts shipment (Admin Mode)" hidden><svg class="icon" aria-hidden="true"><use href="#i-receipt"></use></svg>Parts PDF</button>
               <button type="button" class="ghost-btn orin-model-switch" id="orinModelSwitch" aria-haspopup="dialog" hidden>Switch model</button>
               <label class="orin-think" id="orinThinkControl" hidden>
                 <input type="checkbox" role="switch" id="orinThinkHarder" />
@@ -2368,14 +2367,13 @@
   const PARTS_PDF_SHORTCUT = { type: "quickReply", builtIn: "partsPdf", name: "Record parts shipment from PDF", text: "Attach a supplier order PDF — Sorin adds it to Parts orders as a shipment and turns each part into an expense you can link to a repair." };
   let attachedPdf = null;
   let partsPdfAuto = false;
-  // Shown to the owner in Admin Mode; actually using it also needs Parts orders permitted on this device.
+  // Any device in Admin Mode can send a supplier PDF.
   const partsPdfAvailable = () => status?.role === "owner" && !!ownerPin();
-  const partsOrdersBlocked = () => !!window.RPC_DEVICE_ACCESS?.isHidden?.("partsOrders");
-  // True when a PDF may be sent now; otherwise says why (never silently).
+  // True when a PDF may be sent now (any device in Admin Mode); otherwise says why.
   function partsPdfGate() {
-    if (!partsPdfAvailable()) { window.RPC_TOAST?.("Turn on Admin Mode to send Sorin a PDF."); return false; }
-    if (partsOrdersBlocked()) { window.RPC_TOAST?.("Parts orders is turned off for this device (Settings → Devices)."); return false; }
-    return true;
+    if (partsPdfAvailable()) return true;
+    window.RPC_TOAST?.("Turn on Admin Mode to send Sorin a PDF.");
+    return false;
   }
   const fileSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
 
@@ -2383,7 +2381,6 @@
   function renderPartsPdfControls() {
     const on = partsPdfAvailable();
     if ($("orinAttach")) $("orinAttach").hidden = !on;
-    if ($("orinPartsPdfBtn")) $("orinPartsPdfBtn").hidden = !on;
     if (!on && attachedPdf) { attachedPdf = null; renderAttachments(); }
   }
   function renderAttachments() {
@@ -2403,8 +2400,6 @@
   }
   function bindPartsPdf() {
     $("orinAttach").addEventListener("click", () => openPartsPdfPicker({ auto: false }));
-    $("orinPartsPdfBtn").addEventListener("mousedown", (e) => e.preventDefault());
-    $("orinPartsPdfBtn").addEventListener("click", () => openPartsPdfPicker({ auto: true }));
     $("orinAttachments").addEventListener("click", (e) => {
       if (e.target.closest("[data-unattach]")) { attachedPdf = null; renderAttachments(); $("orinInput").focus(); }
     });
