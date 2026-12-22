@@ -9400,7 +9400,13 @@ html.hide-partsOrders #view-partsOrders {
 .orin-notes { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); align-self: start; position: sticky; top: 12px; max-height: calc(100vh - 160px); }
 .orin-notes[hidden] { display: none; }
 .orin-notes-head { display: flex; align-items: center; justify-content: space-between; }
-.orin-notes-close, .orin-notes-toggle { display: none; }
+.orin-notes.is-collapsed { display: none; }
+.orin-notes-toggle { font-size: 0.85rem; min-height: 34px; padding: 4px 12px; }
+.orin-notes-toggle[hidden] { display: none; }
+.orin-notes-toggle[aria-expanded="true"] { border-color: var(--orin); color: var(--orin-ink); background: var(--orin-soft); }
+.orin-notes-actions { display: inline-flex; align-items: center; gap: 6px; }
+.orin-notes-remove { font-size: 0.8rem; min-height: 30px; padding: 2px 10px; }
+.orin-notes-close { display: inline-flex; min-height: 30px; font-size: 1.2rem; line-height: 1; padding: 2px 10px; }
 .orin-notes-text { flex: 1; min-height: 260px; resize: vertical; line-height: 1.45; }
 .orin-banner { margin: 10px 16px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid #fcd34d; background: #fffbeb; color: #92400e; font-size: 0.88rem; }
 .orin-banner[hidden] { display: none; }
@@ -9580,10 +9586,9 @@ html.hide-partsOrders #view-partsOrders {
   .orin-sidebar.is-open { display: flex; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
   .orin-history-toggle { display: inline-flex; }
   .orin-page.has-notes { grid-template-columns: 1fr; }
-  .orin-notes-toggle:not([hidden]) { display: inline-flex; }
   .orin-notes { display: none; position: fixed; inset: 56px 0 0 0; z-index: 30; max-height: none; border-radius: 0; align-self: stretch; }
   .orin-notes.is-open { display: flex; }
-  .orin-notes-close { display: inline-flex; font-size: 1.4rem; line-height: 1; padding: 2px 10px; }
+  .orin-notes-close { font-size: 1.4rem; }
   .orin-notes-text { min-height: 0; resize: none; }
   .orin-thread { max-height: none; min-height: 50vh; }
   .orin-head { padding: 10px 12px; }
