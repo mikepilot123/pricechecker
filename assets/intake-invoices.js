@@ -834,6 +834,8 @@
     return "";
   }
 
+  window.RPC_WHATSAPP_NUMBER = whatsAppNumber; // invoice reminders (assets/email.js)
+
   // Prefilled status message — the everyday "your device is ready" text that
   // staff otherwise had to phone in (it's literally the dashboard's default
   // action card). Special-cases Repaired with the balance due.

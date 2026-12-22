@@ -829,6 +829,20 @@
     }
   }
 
+  // "Remind" on anything still owed, with when the customer was last reminded.
+  function reminderHtml(inv, totals, who) {
+    if (totals.balanceDue <= 0.004) return "";
+    const last = (inv.reminders || []).at(-1);
+    let note = "";
+    if (last) {
+      const at = new Date(last.sentAt);
+      const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400000);
+      const ago = days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+      note = `<small title="${esc(at.toLocaleString())} by ${last.via === "whatsapp" ? "WhatsApp" : "email"}">Reminded ${ago}</small>`;
+    }
+    return `<button type="button" class="bal-mark" data-inv-remind="${esc(inv.id)}" aria-label="Send ${who} a payment reminder for invoice ${esc(inv.number)}"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>Remind</button>${note}`;
+  }
+
   function renderInvoiceList() {
     if (!$("invList")) return;
     const today = todayYmd();
@@ -915,7 +929,7 @@
             <strong>${esc(inv.billTo?.name || "—")}</strong>
             ${itemsText ? `<small title="${esc(itemsText)}">${esc(itemsText)}</small>` : ""}
           </span>
-          <span class="inv-c-status"><span class="inv-pill inv-pill-${s.tone}">${esc(s.label)}</span></span>
+          <span class="inv-c-status"><span class="inv-pill inv-pill-${s.tone}">${esc(s.label)}</span>${reminderHtml(inv, t, who)}</span>
           <span class="inv-money inv-c-amount"><span class="sales-m-label">Amount</span><strong>${esc(cur)}${esc(money(t.total))}</strong></span>
           <span class="inv-money inv-c-paid">
             <span class="sales-m-label">Paid</span>
@@ -1125,6 +1139,13 @@
         e.stopPropagation();
         const inv = byId(emailBtn.dataset.invEmail);
         if (inv) window.RPC_EMAIL?.openCompose(inv, { onSent: (sent) => replaceInList(sent) });
+        return;
+      }
+      const remindBtn = e.target.closest("[data-inv-remind]");
+      if (remindBtn) {
+        e.stopPropagation();
+        const inv = byId(remindBtn.dataset.invRemind);
+        if (inv) window.RPC_EMAIL?.openCompose(inv, { reminder: true, onSent: (sent) => replaceInList(sent) });
         return;
       }
       const markPaid = e.target.closest("[data-inv-markpaid]");
