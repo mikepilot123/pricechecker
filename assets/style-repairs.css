@@ -1,0 +1,1509 @@
+/* ---------- Toolbar ---------- */
+.repairs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* Fixed bottom-right so it's reachable without scrolling back to the top of
+   a long ticket list; sits inside #view-intake so the existing
+   `.view[hidden] { display: none }` rule hides it for free on other tabs.
+   z-index 50 stays below .modal-backdrop's 100, so opening the device-log
+   modal correctly dims/covers it instead of floating above it. */
+.intake-action-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 12px;
+}
+.intake-fab {
+  position: static;
+  min-width: 134px;
+  height: 42px;
+  padding: 0 15px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: #111827;
+  border: 1px solid #111827;
+  color: #fff;
+  font: 500 0.9rem var(--font-display);
+  letter-spacing: -0.01em;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.22), 0 8px 18px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s, box-shadow 0.15s;
+}
+.intake-fab .icon { width: 17px; height: 17px; stroke-width: 2; }
+.intake-fab:hover {
+  background: #0f172a;
+  border-color: #0f172a;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.24), 0 10px 22px rgba(15, 23, 42, 0.14);
+}
+.intake-fab:active { transform: scale(0.98); }
+.intake-fab:focus-visible { outline: 2px solid #94a3b8; outline-offset: 3px; }
+.intake-filter-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  min-height: 62px;
+  margin: 0 0 16px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.intake-status-filter-wrap {
+  width: 184px;
+}
+.intake-status-select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 34px 8px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  color: var(--text);
+  font: 500 0.9rem var(--font-display);
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.intake-status-filter-wrap::after {
+  content: "";
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-dim);
+  border-bottom: 2px solid var(--text-dim);
+  transform: translateY(-65%) rotate(45deg);
+  pointer-events: none;
+}
+.intake-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 10px;
+  border-left: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.intake-search-field .icon {
+  width: 20px;
+  height: 20px;
+}
+.intake-search-field input {
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: 500 0.98rem var(--font-display);
+}
+.intake-search-field input::placeholder {
+  color: var(--text-dim);
+}
+
+@media (max-width: 620px) {
+  .intake-action-row { justify-content: stretch; }
+  .intake-fab { width: 100%; }
+  .intake-filter-bar {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .intake-status-filter-wrap { width: 100%; }
+  .intake-search-field {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+}
+
+/* ---------- Intake form ---------- */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.form-field-full { grid-column: 1 / -1; }
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+@media (max-width: 460px) {
+  .form-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- Form polish: section labels, custom selects ---------- */
+.form-section-label {
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 18px 0 10px;
+}
+.form-section-label:first-child { margin-top: 2px; }
+.form-step[hidden],
+.form-actions > [hidden] { display: none !important; }
+.form-progress { display: flex; align-items: flex-start; gap: 7px; margin: 0 0 22px; }
+/* Quick-log from a price row already knows the device/issue, so the wizard
+   skips from Customer details to Payment — collapse the middle step visually. */
+#intakeFormModal.quick-log [data-progress-step="2"],
+#intakeFormModal.quick-log .form-progress-line:first-of-type {
+  display: none;
+}
+#repairCostField[hidden] { display: none; }
+.quoted-price-summary {
+  margin: -4px 0 16px;
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+.form-progress-step { position: relative; display: flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 50%; color: var(--text-dim); font-size: 0.74rem; font-weight: 500; line-height: 1; background: none; padding: 0; font-family: inherit; cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease; }
+.form-progress-step > span { position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); color: var(--text-dim); font-size: 0.67rem; font-weight: 500; line-height: 1; white-space: nowrap; }
+.form-progress-step.active { border-color: var(--accent); background: var(--accent); color: #fff; }
+.form-progress-step.complete { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.form-progress-step.active > span,
+.form-progress-step.complete > span { color: var(--accent); }
+.form-progress-step:hover:not(:disabled):not(.active) { border-color: var(--accent); color: var(--accent); }
+.form-progress-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.form-progress-step:disabled { cursor: not-allowed; opacity: 0.5; }
+
+/* ---------- Multi-device check-in (add another device for the same client) ---------- */
+.added-device-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.added-device-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+}
+.added-device-main { flex: 1; min-width: 0; }
+.added-device-name { font-weight: 500; font-size: 0.9rem; }
+.added-device-issues {
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.added-device-remove { flex: none; }
+.add-device-btn { width: 100%; justify-content: center; }
+.cancel-device-btn { margin-top: 10px; }
+/* .ghost-btn's display would otherwise win over the browser's [hidden]. */
+.cancel-device-btn[hidden] { display: none; }
+
+.payment-device-card {
+  padding: 14px 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 14px;
+  background: var(--bg-soft);
+}
+.payment-device-card:last-child { margin-bottom: 0; }
+.payment-device-label { margin: 0 0 10px; font-weight: 500; font-size: 0.88rem; }
+.payment-device-label span { display: block; margin-top: 2px; color: var(--text-dim); font-size: 0.76rem; font-weight: 400; }
+.form-progress-line { height: 1px; flex: 1; min-width: 18px; margin-top: 14px; background: var(--border); }
+.form-progress-line.complete { background: var(--accent); }
+.form-step-heading { margin: 0 0 18px; }
+.form-step-heading .form-section-label { margin: 0 0 5px; }
+.form-step-heading h4 { margin: 0; font-family: var(--font-display); font-size: 1.18rem; }
+.form-step-heading p:last-child { margin: 5px 0 0; color: var(--text-dim); font-size: 0.88rem; line-height: 1.45; }
+.invoice-request {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  color: var(--text);
+  cursor: pointer;
+}
+.invoice-request input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
+.invoice-request strong, .invoice-request small { display: block; }
+.invoice-request strong { font-size: 0.9rem; }
+.invoice-request small { margin-top: 2px; color: var(--text-dim); font-size: 0.78rem; line-height: 1.35; }
+.form-success { text-align: center; padding: 24px 8px 12px; }
+.success-check {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 18px;
+  border-radius: 50%;
+  background: rgba(15, 122, 76, 0.12);
+  color: var(--price);
+  font-size: 2rem;
+  font-weight: 500;
+}
+.form-success .form-step-heading { margin-bottom: 0; }
+
+.select-wrap { position: relative; }
+.select-input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 36px;
+  cursor: pointer;
+}
+.select-wrap::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-dim);
+  border-bottom: 2px solid var(--text-dim);
+  transform: translateY(-65%) rotate(45deg);
+  pointer-events: none;
+}
+
+/* ---------- Ticket cards ---------- */
+.ticket {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--status-dot, var(--border));
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.ticket-head {
+  display: grid;
+  grid-template-columns: 64px minmax(180px, 0.85fr) minmax(180px, 1.45fr) minmax(128px, auto) 44px;
+  grid-template-areas: "thumb identity repair status activity" "thumb phone repair status activity";
+  align-items: center;
+  gap: 16px;
+  min-height: 104px;
+  padding: 16px 18px;
+  cursor: pointer;
+}
+.ticket-head:hover { background: var(--card-hover); }
+.ticket-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ticket-device-thumb {
+  grid-area: thumb;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: linear-gradient(145deg, var(--bg-soft), var(--card));
+  color: var(--accent);
+}
+.ticket-device-fallback { width: 30px; height: 30px; stroke-width: 1.6; }
+/* The device photo column. What the client left shows as a green tag under
+   the device name (assets/intake.js accessoryTagHtml). */
+.ticket-thumb-col {
+  grid-area: thumb;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ticket-thumb-col .ticket-device-thumb { grid-area: auto; }
+.ticket-accessory-tag {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border: 1px solid #86efac;
+  border-radius: 999px;
+  background: #ecfdf3;
+  color: #15803d;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.ticket-accessory-tag-label { color: #166534; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; font-size: 0.7rem; }
+.ticket-accessory-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ticket-accessory-item .icon { width: 14px; height: 14px; stroke-width: 2; }
+.ticket-device-thumb img { display: none; width: 100%; height: 100%; object-fit: contain; padding: 9px; }
+.ticket-device-thumb.has-image img { display: block; }
+.ticket-device-thumb.has-image .ticket-device-fallback { display: none; }
+.ticket-identity { grid-area: identity; min-width: 0; }
+.ticket-phone-row { grid-area: phone; }
+.ticket-num {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+}
+.ticket-customer {
+  font-size: 1rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ticket-sub {
+  margin-top: 1px;
+  font-size: 0.86rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ticket-repair {
+  grid-area: repair;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.ticket-repair-label {
+  color: var(--text-dim);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ticket-repair .issue-tags {
+  justify-content: flex-start;
+  margin-top: 0;
+  max-width: 100%;
+}
+.ticket-issue-list { max-width: 100%; min-width: 0; }
+.ticket-issues-mobile,
+.ticket-extra-issues[hidden] { display: none; }
+.ticket-status {
+  grid-area: status;
+  justify-self: end;
+  min-width: 128px;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+.ticket-activity {
+  grid-area: activity;
+  justify-self: end;
+}
+.ticket-head.no-click { cursor: default; }
+.ticket-head.no-click:hover { background: none; }
+.ticket-tech-label { font-size: 0.72rem; color: var(--text-dim); }
+.ticket-row-actions { display: flex; gap: 6px; }
+.ticket-status button[data-complete],
+.ticket-status button[data-delete] {
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ticket-status button[data-complete]:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ticket-status button[data-delete] { color: #c0392b; border-color: #f3c9c2; }
+.ticket-status button[data-delete]:hover { background: #fdf0ee; }
+.ticket-activity .activity-log-btn { width: 44px; height: 44px; }
+@media (max-width: 767.98px) {
+  .ticket-head {
+    position: relative;
+    grid-template-columns: 64px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "thumb identity identity"
+      "phone phone phone"
+      "repair repair repair"
+      "status status status";
+    align-items: start;
+    gap: 12px;
+    padding: 14px;
+  }
+  .ticket-repair { padding-top: 2px; }
+  .ticket-identity .ticket-phone { display: none; }
+  .ticket-head .ticket-phone-row { display: block; grid-area: phone; }
+  /* Keep the activity button in the top-right corner of the identity row. */
+  .ticket-activity {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+  }
+  .ticket-identity { padding-right: 56px; }
+  .ticket-customer {
+    white-space: normal;
+    overflow-wrap: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+@media (max-width: 390px) {
+  .ticket-head {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 12px;
+  }
+  .ticket-device-thumb { width: 56px; height: 56px; border-radius: var(--radius-md); }
+  .ticket-device-thumb img { padding: 8px; }
+  .ticket-activity { top: 12px; right: 12px; }
+  .ticket-customer { font-size: 0.95rem; }
+}
+/* Full-width duplicate of the phone link, shown only on the narrow mobile
+   ticket-head layout where the identity column is too cramped for it. */
+.ticket-phone-row { display: none; }
+.ticket-head:not(.ticket-head-compact) .ticket-phone-row { display: block; }
+/* Tap-to-call number shown right on the card */
+.ticket-phone {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 8px 12px 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 500;
+  font-family: var(--font-mono);
+  text-decoration: none;
+  transition: background 0.15s, transform 0.1s;
+}
+.ticket-phone:hover { background: #dde6fb; }
+.ticket-phone:active { transform: scale(0.97); }
+.ticket-phone-icon { width: 17px; height: 17px; stroke-width: 1.9; }
+.ticket-phone.no-phone {
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  font-weight: 500;
+  font-family: inherit;
+}
+.status-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  background: var(--status-bg, var(--accent-soft));
+  color: var(--status-ink, var(--accent));
+}
+.status-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-dot, currentColor);
+}
+.status-badge-btn {
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+.status-badge-btn:hover, .status-badge-btn:focus-visible { filter: brightness(0.94); }
+.status-badge-btn:focus-visible { outline: 2px solid var(--status-ink, var(--accent)); outline-offset: 1px; }
+.ticket-body {
+  display: none;
+  padding: 4px 15px 15px;
+  border-top: 1px solid var(--border);
+}
+.ticket.open .ticket-body { display: block; }
+.repairs-list-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.repairs-list-summary .result-count { margin-right: auto; }
+.repairs-toggle-all {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  padding: 6px 0;
+  font: 600 0.78rem var(--font-display);
+  cursor: pointer;
+}
+.repairs-toggle-all:hover,
+.repairs-toggle-all:focus-visible { text-decoration: underline; }
+.repairs-status-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  margin: 16px 0 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--status-border, var(--border));
+  border-left: 4px solid var(--status-ink, var(--accent));
+  border-radius: 10px;
+  background: var(--status-bg, var(--bg-soft));
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  cursor: grab;
+}
+.repairs-status-section:active { cursor: grabbing; }
+.repairs-status-section { transition: transform 0.14s ease, margin 0.14s ease, box-shadow 0.14s ease, background 0.14s ease; }
+.repairs-status-section.is-dragging { opacity: 0.45; transform: scale(0.985); }
+.repairs-status-section.is-drag-before { box-shadow: 0 -4px 0 var(--accent); }
+.repairs-status-section.is-drag-after { box-shadow: 0 4px 0 var(--accent); }
+.repairs-status-section:hover { filter: brightness(0.98); box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08); }
+.repairs-status-section:focus-visible { outline: 2px solid var(--status-ink, var(--accent)); outline-offset: 2px; }
+.repairs-status-section:first-child { margin-top: 0; }
+.repairs-status-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 0.92rem var(--font-display);
+  color: var(--status-ink, var(--text));
+}
+.repairs-status-drag-handle { font-size: 1.15rem; line-height: 1; color: currentColor; opacity: 0.65; letter-spacing: -0.2em; }
+.repairs-status-section-meta { display: inline-flex; align-items: center; gap: 10px; }
+.repairs-status-drag-hint { font-size: 0.68rem; font-weight: 500; opacity: 0.65; }
+.repairs-status-section-state { font-size: 0.72rem; font-weight: 600; color: var(--status-ink, var(--accent)); }
+.repairs-status-chevron {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.repairs-status-chevron.is-collapsed { transform: rotate(-90deg); }
+.repairs-status-section-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--status-ink, var(--accent)) 12%, white);
+  color: var(--status-ink, var(--text-dim));
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+@media (max-width: 560px) {
+  .repairs-status-drag-hint { display: none; }
+  .repairs-status-section-state { display: none; }
+  .repairs-status-section { min-height: 44px; }
+}
+.ticket-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+.ticket-row .k { color: var(--text-dim); }
+.ticket-row .v { text-align: right; font-weight: 500; }
+.ticket-row .v.mono { font-family: var(--font-mono); }
+.ticket-actions { margin-top: 14px; }
+.status-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+.status-set {
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  border-radius: var(--radius-sm);
+  padding: 7px 12px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.status-set:hover { background: var(--card-hover); color: var(--text); }
+.status-set.current { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.ticket-tech-btn {
+  /* Unassigned is an action, so it reads as one: an outlined accent button
+     (the old grey fill looked disabled). Assigned shows who has it. */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  max-width: 190px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--accent);
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ticket-tech-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ticket-tech-btn .icon { width: 14px; height: 14px; flex: none; }
+.ticket-tech-btn.is-assigned {
+  border-color: var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-weight: 500;
+}
+.ticket-tech-btn.is-assigned .icon { color: var(--text-dim); }
+.ticket-tech-btn:hover,
+.ticket-tech-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ticket-tech-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ticket-due-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 190px;
+  min-height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ticket-due-pill .icon { width: 13px; height: 13px; flex: none; }
+.ticket-due-pill.is-alert {
+  border-color: #f2c6c0;
+  background: #fff5f5;
+  color: var(--danger);
+}
+.ticket-edit-btn { margin-top: 12px; }
+.ticket-client-btn { margin-top: 12px; margin-left: 8px; }
+.ticket-delete-btn { margin-top: 12px; margin-left: 8px; color: var(--danger); }
+
+/* ---- "Waiting for Parts" sub-status + overdue reminder ------------------- */
+.ticket-parts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 190px;
+  min-height: 28px;
+  border: 1px solid #f3d9a7;
+  border-radius: var(--radius-sm);
+  background: #fffbeb;
+  color: #a85f12;
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ticket-parts-btn .icon { width: 13px; height: 13px; flex: none; }
+.ticket-parts-btn:hover,
+.ticket-parts-btn:focus-visible { border-color: #a85f12; background: #fdf3da; outline: none; }
+.ticket-parts-btn.is-ordered { border-color: #bfe8d8; background: #ecfdf5; color: #047857; }
+.ticket-parts-btn.is-ordered:hover,
+.ticket-parts-btn.is-ordered:focus-visible { border-color: #047857; background: #ddf7ec; }
+
+.ticket-parts-alert,
+.ticket-repair-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid #f2c6c0;
+  background: #fff5f5;
+  color: var(--danger);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.ticket-parts-alert .icon,
+.ticket-repair-alert .icon { width: 16px; height: 16px; flex: none; }
+.ticket-parts-alert span,
+.ticket-repair-alert span { flex: 1; min-width: 0; }
+.ticket-parts-alert-btn {
+  flex: none;
+  border: 1px solid #f2c6c0;
+  border-radius: var(--radius-sm);
+  background: #fff;
+  color: var(--danger);
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ticket-parts-alert-btn:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+/* Draw the card's left border in red (overriding its status color) while a
+   parts reminder is showing, so it stands out at a glance in the list. */
+.ticket.has-parts-alert,
+.ticket.has-repair-alert { --status-dot: var(--danger); }
+
+/* ---------- Grouped check-in card (one client, several devices) ----------
+   Devices dropped off together are saved as separate tickets but share one
+   card: the client sits in the header, each device keeps its own row. */
+.ticket-group-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 14px 18px;
+}
+.ticket-group-identity { flex: 1; min-width: 0; }
+.ticket-group-head .ticket-phone { width: fit-content; max-width: 100%; margin-top: 6px; min-height: 36px; }
+.ticket-group-count {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+.ticket-group-add {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1.5px solid var(--accent);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+.ticket-group-add:hover { background: var(--accent); color: #fff; }
+.ticket-group-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ticket-group-add .icon { width: 16px; height: 16px; }
+.ticket-group-devices { display: flex; flex-direction: column; }
+.ticket-group-item {
+  border-top: 1px solid var(--border);
+  border-left: 4px solid var(--status-dot, var(--border));
+}
+.ticket-group-item.has-parts-alert,
+.ticket-group-item.has-repair-alert { --status-dot: var(--danger); }
+.ticket-head-compact { min-height: 88px; grid-template-areas: "thumb identity repair status activity"; }
+@media (max-width: 559px) {
+  .ticket-group-head { padding: 14px; }
+  /* Compact rows have no phone line — drop that row from the mobile grid. */
+  .ticket-head-compact {
+    grid-template-areas:
+      "thumb identity identity"
+      "repair repair status";
+  }
+}
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+.repair-loading {
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  padding: 30px 0;
+}
+
+.ticket-tel {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+.ticket-tel:hover { text-decoration: underline; }
+
+/* Status colour map — one palette powers card borders, pills, and filters. */
+.st-received {
+  --status-bg: #e8eef8;
+  --status-border: #c7d5ee;
+  --status-ink: #1f5fbf;
+  --status-dot: #1f5fbf;
+}
+.st-diagnosing {
+  --status-bg: #f1eafe;
+  --status-border: #dfcffb;
+  --status-ink: #7c3aed;
+  --status-dot: #7c3aed;
+}
+.st-parts {
+  --status-bg: #fffbeb;
+  --status-border: #f3d9a7;
+  --status-ink: #a85f12;
+  --status-dot: #c8791a;
+}
+/* Part to be Ordered reads as blocking (red); Part Ordered as in-flight
+   (blue) — so a glance at the board separates "someone must act" from
+   "we're waiting on the courier". */
+.st-parts-needed {
+  --status-bg: #fff5f4;
+  --status-border: #f6c9c4;
+  --status-ink: #c0341f;
+  --status-dot: #d0402a;
+}
+.st-parts-ordered {
+  --status-bg: #eef4ff;
+  --status-border: #cbd9f5;
+  --status-ink: #2b52b8;
+  --status-dot: #3560c9;
+}
+.st-progress {
+  --status-bg: #ecfdf5;
+  --status-border: #bfe8d8;
+  --status-ink: #047857;
+  --status-dot: #0d946b;
+}
+/* To Be Dropped by Ainsley — violet, the device has to go out to Ainsley's. */
+.st-drop-ainsley {
+  --status-bg: #f5f3ff;
+  --status-border: #ddd6fe;
+  --status-ink: #6d28d9;
+  --status-dot: #7c3aed;
+}
+/* Being Repaired by Ainsley — indigo, it's with Ainsley now. */
+.st-ainsley-repair {
+  --status-bg: #eef2ff;
+  --status-border: #c7d2fe;
+  --status-ink: #3730a3;
+  --status-dot: #4f46e5;
+}
+/* To Be Dropped by Tyrone — pink, the device has to go out to Tyrone's. */
+.st-drop-tyrone {
+  --status-bg: #fdf2f8;
+  --status-border: #fbcfe8;
+  --status-ink: #be185d;
+  --status-dot: #db2777;
+}
+/* Being Repaired by Tyrone — teal, it's with Tyrone now. */
+.st-tyrone-repair {
+  --status-bg: #f0fdfa;
+  --status-border: #99f6e4;
+  --status-ink: #0f766e;
+  --status-dot: #0d9488;
+}
+.st-repaired {
+  --status-bg: #ecfdf5;
+  --status-border: #bfe8d8;
+  --status-ink: #047857;
+  --status-dot: #047857;
+}
+.st-checked-out {
+  --status-bg: #ecfeff;
+  --status-border: #a5e9f2;
+  --status-ink: #0e7490;
+  --status-dot: #0891b2;
+}
+.st-pickedup {
+  --status-bg: #eef2f7;
+  --status-border: #d7dee8;
+  --status-ink: #607086;
+  --status-dot: #94a3b8;
+}
+.st-no-fix {
+  --status-bg: #f4f4f5;
+  --status-border: #d4d4d8;
+  --status-ink: #3f3f46;
+  --status-dot: #52525b;
+}
+/* No fix, device still waiting for the client — amber, it needs a call. */
+.st-no-fix-collect {
+  --status-bg: #fffbeb;
+  --status-border: #fcd34d;
+  --status-ink: #92400e;
+  --status-dot: #d97706;
+}
+.st-cancelled {
+  --status-bg: #fff5f5;
+  --status-border: #f4c7c3;
+  --status-ink: #b42318;
+  --status-dot: #b42318;
+}
+
+/* ---------- Mono utility (ticket IDs, PIN dots) ---------- */
+.mono { font-family: var(--font-mono); }
+
+/* ---------- Activity log (history timeline) ---------- */
+.activity-log-backdrop { z-index: 110; }
+/* Width is shared with .ticket-modal-panel — see that rule. The timeline
+   opens on top of the device modal, so anything narrower reads as a smaller
+   box floating inside it rather than a peer sheet. */
+.activity-log-section + .activity-log-section { margin-top: 18px; }
+.activity-log-note { margin-top: 8px; }
+.activity-log-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text-dim);
+  cursor: pointer;
+  flex: none;
+}
+.activity-log-btn .icon { width: 17px; height: 17px; }
+.activity-log-btn:hover,
+.activity-log-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline: none;
+}
+.activity-log-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+}
+.ticket-detail-hero-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.ticket-detail-hero-main { min-width: 0; flex: 1; }
+.history-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.history-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.history-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-top: 5px;
+}
+.history-msg { font-size: 0.88rem; font-weight: 500; }
+.history-when { font-size: 0.72rem; color: var(--text-dim); margin-top: 1px; }
+
+/* Subtle interaction polish */
+.text-input, .primary-btn, .ghost-btn, .chip, .nav-btn {
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* ---------- Issue picker modal ---------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  background: rgba(18, 24, 38, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+}
+.modal-backdrop[hidden] { display: none; }
+/* Applies to every modal that reuses this backdrop/panel pattern. Defined on
+   the element itself, so it replays each time `hidden` is removed. */
+.modal-backdrop:not([hidden]) { animation: modal-fade 0.18s ease; }
+.modal-backdrop:not([hidden]) .modal-panel { animation: modal-pop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes modal-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modal-pop {
+  from { opacity: 0; transform: translateY(18px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (min-width: 560px) {
+  .modal-backdrop { align-items: center; padding: 20px; }
+}
+.modal-panel {
+  position: relative;
+  z-index: 1;
+  background: var(--card);
+  width: 100%;
+  max-width: 480px;
+  max-height: min(82vh, 640px);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 -8px 30px rgba(18, 24, 38, 0.18);
+}
+@media (max-width: 559px) {
+  .modal-panel {
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+}
+@media (min-width: 560px) {
+  .modal-panel { border-radius: var(--radius); box-shadow: var(--shadow); }
+}
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.modal-header h3 { margin: 0; font-family: var(--font-display); font-size: 1.05rem; }
+.modal-eyebrow { margin: 0 0 2px; color: var(--text-dim); font-size: 0.7rem; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; }
+.modal-close {
+  background: var(--bg-soft);
+  border: none;
+  color: var(--text-dim);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.modal-close .icon { width: 17px; height: 17px; }
+.modal-close:hover { background: var(--border); }
+.modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  flex: 1;
+}
+/* Let the due-date popup escape the modal's scroll clipping while it's open. */
+.modal-body.due-popup-open { overflow: visible; }
+.modal-footer {
+  padding: 14px 18px max(env(safe-area-inset-bottom), 14px);
+  border-top: 1px solid var(--border);
+  flex: none;
+}
+/* Log device: the reason Continue/Save didn't go through, as a toast just
+   above the footer buttons (always in view, unlike the bottom of the form). */
+.modal-footer .form-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: var(--radius-md);
+  background: #fef2f2;
+  color: #b91c1c;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: 0 6px 18px rgba(185, 28, 28, 0.12);
+  animation: form-toast-in 0.18s ease-out;
+}
+.modal-footer .form-toast::before {
+  content: "!";
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: #dc2626;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.modal-footer .form-toast[hidden] { display: none; }
+@keyframes form-toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.modal-footer .primary-btn { width: 100%; }
+.modal-footer .form-actions { margin-top: 0; }
+.modal-footer .form-actions .ghost-btn,
+.modal-footer .form-actions .primary-btn { flex: 1; width: auto; }
+
+/* Two-choice dialogs (Apple HIG alerts / Material dialogs): equal-weight
+   buttons with verb labels, the preferred action last (right), 44px targets;
+   stacked on phones with the preferred action on top. */
+.modal-footer.dialog-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.modal-footer.dialog-actions > button {
+  flex: 1 1 0;
+  width: auto;
+  min-height: 44px;
+  padding: 10px 16px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.modal-footer.dialog-actions > .ghost-btn { color: var(--text); }
+@media (max-width: 420px) {
+  .modal-footer.dialog-actions { flex-direction: column-reverse; }
+}
+.confirm-dialog .modal-body { display: grid; align-content: start; gap: 12px; }
+/* A short question shouldn't take over the phone: bottom sheet, sized to fit. */
+@media (max-width: 559px) {
+  .modal-panel.confirm-dialog {
+    height: auto;
+    max-height: 90dvh;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+}
+.confirm-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+.confirm-summary-label { min-width: 0; color: var(--text-dim); font-size: 0.88rem; overflow-wrap: anywhere; }
+.confirm-summary-amount { flex: none; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.confirm-text { margin: 0; font-size: 0.92rem; line-height: 1.5; }
+.confirm-note {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.confirm-note .icon { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--warn); }
+.confirm-note strong, .confirm-footnote strong { color: var(--text); font-weight: 600; }
+.confirm-footnote { margin: 0; color: var(--text-dim); font-size: 0.8rem; }
+.confirm-footnote[hidden] { display: none; }
+.add-price-device-body {
+  display: grid;
+  gap: 8px;
+}
+.add-price-device-body .settings-help { margin-bottom: 0; }
+.add-price-device-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(110px, 0.8fr);
+  gap: 10px;
+}
+@media (max-width: 480px) {
+  .add-price-device-grid { grid-template-columns: 1fr; }
+  .price-empty-add { width: 100%; justify-content: center; }
+}
+#technicianModal .modal-panel {
+  max-width: min(760px, calc(100vw - 32px));
+  max-height: min(92vh, 760px);
+}
+#technicianModal .modal-body {
+  min-height: 360px;
+  overflow: visible;
+}
+.technician-modal-footer {
+  display: flex;
+  gap: 8px;
+}
+.technician-modal-footer .ghost-btn,
+.technician-modal-footer .primary-btn {
+  flex: 1;
+  width: auto;
+}
+
+/* ---------- Ticket detail sheet ---------- */
+/* Grouped deliberately: the timeline modal opens over the device modal, and
+   the two are only visually coherent if they're exactly the same width. */
+.ticket-modal-panel,
+.activity-log-panel { max-width: 560px; }
+.ticket-detail-hero { display: flex; align-items: center; gap: 12px; padding: 2px 0 16px; border-bottom: 1px solid var(--border); }
+.ticket-device-icon { width: 42px; height: 42px; display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--accent); }
+.ticket-device-icon .icon { width: 22px; height: 22px; }
+.ticket-detail-title { margin: 0; font-size: 1.05rem; font-family: var(--font-display); }
+.ticket-detail-issue { margin: 2px 0 0; color: var(--danger); font-size: 0.84rem; font-weight: 500; overflow-wrap: anywhere; }
+.ticket-detail-id { margin: 2px 0 0; font-size: 0.72rem; color: var(--text-dim); }
+.ticket-detail-section { margin-top: 18px; }
+.ticket-detail-section .field-label { margin-bottom: 8px; }
+.ticket-detail-grid { border-top: 1px solid var(--border); }
+.ticket-detail-row { display: grid; grid-template-columns: 26px minmax(88px, 0.6fr) minmax(0, 1.4fr) auto; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 0.88rem; }
+.ticket-detail-row .icon { width: 17px; height: 17px; color: var(--text-dim); }
+.ticket-detail-label { color: var(--text-dim); }
+.ticket-detail-value { min-width: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+.ticket-detail-value.money-positive { color: var(--price); }
+.ticket-detail-value.money-due { color: var(--danger); }
+.ticket-detail-value.repair-due-alert-text { color: var(--danger); }
+.ticket-detail-value .ticket-tel { font-size: inherit; }
+.ticket-detail-edit-btn { width: 28px; height: 28px; padding: 0; flex: none; }
+.ticket-detail-edit-btn .icon { width: 14px; height: 14px; }
+.ticket-issues-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ticket-detail-section .ticket-issues-head .field-label { margin-bottom: 0; }
+.ticket-issues-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.ticket-issues-price:not(:empty) { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-soft); }
+.ticket-issues-price-note { margin: 0; font-size: 0.84rem; color: var(--text-dim); }
+.ticket-issues-price .price-suggest-lines + .ticket-issues-price-note { margin-top: 8px; }
+.ticket-detail-value.ticket-detail-editing { grid-column: 3 / span 2; display: flex; align-items: center; gap: 6px; text-align: left; }
+.ticket-detail-value.ticket-detail-editing .ticket-inline-input { flex: 1; min-width: 0; padding: 6px 8px; font-size: 0.85rem; }
+.ticket-detail-value.ticket-detail-editing .icon-btn { width: 28px; height: 28px; padding: 0; flex: none; }
+.ticket-detail-value.ticket-detail-editing .icon-btn .icon { width: 14px; height: 14px; }
+.ticket-inline-input.field-error-input { border-color: var(--danger); }
+.ticket-media-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.ticket-media-gallery .ops-empty { grid-column: 1 / -1; }
+.ticket-media-item {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--card-hover);
+  border: 1px solid var(--border);
+}
+.ticket-media-link {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.ticket-media-item img,
+.ticket-media-item video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ticket-media-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  pointer-events: none;
+}
+.ticket-media-play .icon { width: 22px; height: 22px; }
+.ticket-media-delete {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ticket-media-delete .icon { width: 12px; height: 12px; }
+.ticket-media-add-btn { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ticket-media-add-btn.is-uploading { opacity: 0.6; pointer-events: none; }
+.ticket-media-add-row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* A PDF on a repair: a document tile with its name; it opens in its own tab. */
+.ticket-media-item.is-pdf { background: var(--card); }
+.ticket-media-item.is-pdf .ticket-media-link { display: flex; text-decoration: none; }
+.ticket-media-pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 100%; height: 100%; padding: 8px 6px; text-align: center; color: var(--text); }
+.ticket-media-pdf .icon { width: 24px; height: 24px; color: #c2410c; }
+.ticket-media-pdf-tag { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.05em; color: #c2410c; }
+.ticket-media-pdf-name { font-size: 0.68rem; line-height: 1.2; color: var(--text-dim); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+.form-media-pending { margin-bottom: 8px; }
+.media-viewer-backdrop {
+  z-index: 5200;
+  align-items: stretch;
+  padding: 0;
+  background: rgba(5, 10, 20, 0.9);
+}
+.media-viewer-panel {
+  width: 100%;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  color: #fff;
+  background: #050a14;
+}
+.media-viewer-topbar,
+.media-viewer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: max(env(safe-area-inset-top), 14px) 16px 12px;
+}
+.media-viewer-footer {
+  padding: 12px 16px max(env(safe-area-inset-bottom), 14px);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+.media-viewer-topbar h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+}
+.media-viewer-topbar .modal-eyebrow { color: rgba(255, 255, 255, 0.62); }
+.media-viewer-close,
+.media-viewer-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  cursor: pointer;
+}
+.media-viewer-close {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-sm);
+}
+.media-viewer-close .icon,
+.media-viewer-nav .icon {
+  width: 20px;
+  height: 20px;
+}
+.media-viewer-stage-wrap {
+  position: relative;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+}
+.media-viewer-stage {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 56px;
+}
+.media-viewer-media {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+video.media-viewer-media {
+  width: min(100%, 1080px);
+  height: auto;
+  max-height: 100%;
+  background: #000;
+}
+.media-viewer-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: 42px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  transform: translateY(-50%);
+}
+.media-viewer-prev { left: 10px; }
+.media-viewer-next { right: 10px; }
+.media-viewer-nav:disabled {
+  opacity: 0;
+  pointer-events: none;
+}
+.media-viewer-counter {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.84rem;
+}
+.media-viewer-footer .ghost-btn {
+  width: auto;
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.media-viewer-footer .ghost-btn[hidden] { display: none; }
+@media (min-width: 760px) {
+  .media-viewer-backdrop { padding: 18px; }
+  .media-viewer-panel {
+    min-height: 0;
+    height: min(920px, calc(100dvh - 36px));
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.38);
+  }
+}
+@media (max-width: 520px) {
+  .media-viewer-stage { padding: 8px 0; }
+  .media-viewer-nav {
+    top: auto;
+    bottom: 12px;
+    transform: none;
+  }
+}
+.field-optional { color: var(--text-dim); font-weight: 400; text-transform: none; }
+.ticket-detail-notes { margin: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 11px 12px; color: var(--text-dim); font-size: 0.88rem; white-space: pre-wrap; }
+.ticket-modal-footer {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
+}
+.ticket-modal-footer .primary-btn,
+.ticket-modal-footer .ghost-btn {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding-inline: 8px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+  font-size: clamp(0.72rem, 2.5vw, 0.92rem);
+}
+.ticket-modal-footer .icon {
+  width: 16px;
+  height: 16px;
+}
+.ticket-modal-footer .danger-btn {
+  margin-left: 0;
+}
+.ticket-modal-footer .danger-btn .icon {
+  width: 18px;
+  height: 18px;
+}
+@media (max-width: 420px) {
+  .ticket-modal-footer {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .ticket-modal-footer .primary-btn,
+  .ticket-modal-footer .ghost-btn {
+    min-height: 40px;
+    padding-inline: 5px;
+    gap: 4px;
+  }
+}
+

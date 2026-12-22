@@ -1,0 +1,561 @@
+/* ---------- "Ready for collection" notice ---------- */
+.ready-notice-panel { max-width: 560px; }
+.ready-notice-panel textarea { resize: vertical; min-height: 150px; line-height: 1.5; }
+.ready-notice-panel .form-actions { flex-wrap: wrap; }
+.ready-notice-sent { margin-bottom: 12px; }
+
+/* ---------- Device permissions (assets/device-access.js) ----------
+   A "hide-<section>" class on <html> removes that section everywhere it can
+   be reached: its sidebar button and sub-tabs, the phone bottom bar, and the
+   view itself. The class is set before first paint by index.html's <head>. */
+html.hide-invoiceFigures .inv-summary,
+html.hide-dashboard .nav-btn[data-target="dashboard"],
+html.hide-dashboard #view-dashboard,
+html.hide-targets .nav-btn[data-target="targets"],
+html.hide-targets .nav-btn[data-target="targets"] + .appt-sidebar-subnav,
+html.hide-targets #view-targets,
+html.hide-accounting .nav-btn[data-target="account"],
+html.hide-accounting .nav-btn[data-target="account"] + .appt-sidebar-subnav,
+html.hide-accounting #view-account,
+html.hide-partsOrders .nav-btn[data-target="partsOrders"],
+html.hide-partsOrders .nav-btn[data-target="partsOrders"] + .appt-sidebar-subnav,
+html.hide-partsOrders #view-partsOrders {
+  display: none !important;
+}
+
+.devices-note {
+  margin: 0 0 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+/* These rows set their own display, which would otherwise beat [hidden]. */
+.devices-settings [hidden] { display: none !important; }
+.devices-form { display: flex; flex-direction: column; gap: 6px; max-width: 460px; margin-bottom: 12px; }
+.devices-form .primary-btn { align-self: flex-start; margin-top: 6px; }
+.devices-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.device-card {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.device-card-head { display: flex; align-items: center; gap: 10px; }
+.device-card-head .device-name { flex: 1; min-width: 0; font-weight: 600; }
+.device-badge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+.device-meta { margin: 8px 0 4px; }
+.device-can-see { margin-top: 10px; }
+.device-toggles { max-width: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+
+/* ---------- Record payment (Device details, assets/intake.js) ---------- */
+.ticket-record-payment-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+}
+.ticket-record-payment-btn small { font-size: 0.78rem; font-weight: 500; opacity: 0.85; }
+.ticket-record-payment-btn small::before { content: "·"; margin-right: 8px; }
+.record-pay-amount { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+
+/* Master "show everything" switch on each device card (assets/device-access.js). */
+.device-master {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  cursor: pointer;
+}
+.device-master-input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.device-master-track {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: #c3ccd8;
+  transition: background 0.15s ease;
+}
+.device-master-track::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.3);
+  transition: transform 0.15s ease;
+}
+.device-master-input:checked + .device-master-track { background: var(--accent); }
+.device-master-input:checked + .device-master-track::after { transform: translateX(18px); }
+.device-master-input:indeterminate + .device-master-track { background: #8aa4d1; }
+.device-master-input:indeterminate + .device-master-track::after { transform: translateX(9px); }
+.device-master-input:focus-visible + .device-master-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.device-master-text strong { display: block; font-size: 0.9rem; }
+.device-master-text small { display: block; color: var(--text-dim); font-size: 0.76rem; }
+
+/* ---------- Repairs: order and date logged (assets/intake.js) ---------- */
+.intake-date-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: -6px 0 14px;
+}
+/* "Parts to order at top" switch on the Repairs list. */
+.repairs-pin-parts { cursor: pointer; user-select: none; }
+.repairs-pin-parts input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.repairs-pin-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background 0.15s;
+}
+.repairs-pin-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+  transition: transform 0.15s;
+}
+.repairs-pin-parts input:checked + .repairs-pin-switch { background: var(--accent); }
+.repairs-pin-parts input:checked + .repairs-pin-switch::after { transform: translateX(14px); }
+.repairs-pin-parts input:focus-visible + .repairs-pin-switch { outline: 2px solid var(--accent); outline-offset: 2px; }
+.intake-date-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.intake-date-select,
+.intake-date-input {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--text);
+  font: 500 0.86rem var(--font-display);
+}
+/* Same chevron as the status filter (.intake-status-filter-wrap::after):
+   the browser's own arrow sits cramped against the edge and differs per
+   platform. A single down chevron, 12px in from the edge, with room so the
+   text never runs under it — the trailing-indicator spacing both Apple's and
+   Google's guidelines use for pop-up / dropdown menus. */
+.intake-date-select {
+  min-height: 40px;
+  padding: 8px 36px 8px 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23607086' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+.intake-date-select:focus-visible,
+.intake-date-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.intake-date-custom { display: inline-flex; align-items: center; gap: 8px; color: var(--text-dim); font-size: 0.82rem; }
+.intake-date-custom[hidden] { display: none; }
+@media (max-width: 640px) {
+  .intake-date-bar { margin-top: -4px; }
+  .intake-date-field { flex: 1 1 140px; }
+  .intake-date-field .intake-date-select { flex: 1; min-width: 0; min-height: 44px; font-size: 16px; }
+  /* Stacked on a phone: a fixed label column keeps both boxes aligned. */
+  .intake-date-field > span { flex: none; width: 56px; }
+  .intake-date-custom { flex: 1 1 100%; }
+  .intake-date-custom .intake-date-input { flex: 1; min-width: 0; min-height: 44px; font-size: 16px; }
+}
+
+/* Accessories left with the device (Check In step 2 and the repair modal).
+   Reuses the issue chips; "Nothing" sits with the items. */
+.accessory-picker .accessory-other-input { margin-top: 10px; }
+.accessory-picker .issue-tags { margin-bottom: 0; }
+.accessory-none { margin: 0; color: var(--text-dim); font-size: 0.85rem; }
+.accessory-empty { margin: 0; }
+.accessory-chip { font-size: 0.8rem; }
+.accessory-chip .icon { width: 13px; height: 13px; vertical-align: -2px; }
+/* A description line per ticked item, with a dropdown of suggestions. */
+.accessory-details:empty { display: none; }
+.accessory-details {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  animation: accessory-details-in 0.16s ease-out;
+}
+.accessory-details-title { margin: 0; font-size: 0.8rem; font-weight: 600; color: var(--text-dim); }
+.accessory-detail-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+.accessory-detail-name { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; font-weight: 600; font-size: 0.88rem; color: #15803d; }
+.accessory-detail-name .icon { width: 16px; height: 16px; }
+.accessory-detail-input {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  background: #fff;
+  line-height: 1.4;
+  resize: none;
+  overflow: hidden;
+}
+@media (max-width: 520px) {
+  .accessory-detail-row { grid-template-columns: 1fr; gap: 4px; }
+  /* Two lines on a phone, so the whole "Describe the …" hint shows. */
+  .accessory-detail-input { min-height: 62px; }
+}
+@keyframes accessory-details-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Refund — in Device details' footer, where WhatsApp used to be. */
+.ticket-modal-footer .ticket-refund-btn { color: var(--danger, #b42318); border-color: #f1c7c2; }
+.ticket-modal-footer .ticket-refund-btn:hover:not(:disabled) { background: rgba(180, 35, 24, 0.06); }
+.ticket-refund-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ticket-whatsapp-link { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: 0.85rem; color: #15803d; text-decoration: none; white-space: nowrap; }
+.ticket-whatsapp-link .icon { width: 15px; height: 15px; }
+.ticket-whatsapp-link:hover { text-decoration: underline; }
+/* Full / Partial chooser */
+.refund-kind-panel { max-width: 440px; }
+.refund-kind-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.refund-kind-option { display: grid; gap: 4px; padding: 16px 12px; text-align: center; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-soft); cursor: pointer; font: inherit; color: inherit; }
+.refund-kind-option:hover:not(:disabled), .refund-kind-option:focus-visible { border-color: #e9a59d; background: #fff5f4; }
+.refund-kind-option:disabled { opacity: 0.5; cursor: not-allowed; }
+.refund-kind-option strong { font-size: 1rem; }
+.refund-kind-option span { font-size: 1.1rem; font-weight: 700; color: #b42318; font-variant-numeric: tabular-nums; }
+.refund-kind-option small { color: var(--text-dim); font-size: 0.78rem; }
+@media (max-width: 420px) { .refund-kind-options { grid-template-columns: 1fr; } }
+.ticket-refund-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.ticket-refund-list li { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-soft); }
+.ticket-refund-list strong { font-variant-numeric: tabular-nums; }
+.ticket-refund-list span { color: var(--text-dim); font-size: 0.8rem; }
+.ticket-refund-list p { margin: 4px 0 0; font-size: 0.85rem; }
+.refund-close-option { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 4px; font-size: 0.9rem; cursor: pointer; }
+.refund-close-option input { margin-top: 3px; }
+
+/* ---------- Devices Under Warranty ---------- */
+.warranty-list { display: grid; gap: 10px; }
+.warranty-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 16px; border: 1px solid var(--border); border-left: 4px solid #0d946b; border-radius: var(--radius-md); background: var(--surface, #fff); }
+.warranty-card-main { flex: 1 1 280px; min-width: 0; }
+.warranty-card-main p { margin: 0; }
+.warranty-card-who { font-size: 0.95rem; }
+.warranty-card-device { margin-top: 2px !important; color: var(--text-dim); }
+.warranty-card-dates { margin-top: 6px !important; font-size: 0.85rem; color: var(--text-dim); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.warranty-days { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #ecfdf5; border: 1px solid #bfe8d8; color: #047857; font-weight: 600; font-size: 0.78rem; }
+.warranty-days.is-ending { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+.warranty-card-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.warranty-card-actions .ghost-btn, .warranty-card-actions .primary-btn { display: inline-flex; align-items: center; gap: 6px; }
+.warranty-claims { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.warranty-claims li { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; }
+.warranty-claim-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.warranty-claim-terms { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-soft); font-size: 0.85rem; line-height: 1.45; }
+.warranty-claim-tag { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; width: fit-content; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: #ecfdf5; border: 1px solid #bfe8d8; color: #047857; font-size: 0.74rem; font-weight: 600; }
+.warranty-claim-tag .icon { width: 12px; height: 12px; }
+@media (max-width: 559px) { .warranty-card-actions { width: 100%; } .warranty-card-actions > * { flex: 1; justify-content: center; } }
+
+/* A repair just created (e.g. by Claim warranty) — briefly highlighted so
+   it's obvious where it landed on the Repairs list. */
+.ticket.is-just-created,
+.ticket-group-item.is-just-created { animation: just-created 6s ease-out; }
+@keyframes just-created {
+  0%, 60% { box-shadow: 0 0 0 3px #0d946b, 0 0 0 8px rgba(13, 148, 107, 0.18); background-color: #ecfdf5; }
+  100% { box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticket.is-just-created, .ticket-group-item.is-just-created { animation: none; box-shadow: 0 0 0 3px #0d946b; }
+}
+
+/* Sidebar sub-category (Devices Under Warranty under Completed Repairs):
+   one level further in, with a connector from its parent. */
+.view-nav .appt-sidebar-subnav .appt-subnav-btn.appt-subnav-nested {
+  margin-left: 18px;
+  padding-left: 26px;
+  font-size: 0.8rem;
+}
+.view-nav .appt-sidebar-subnav .appt-subnav-btn.appt-subnav-nested::before {
+  left: 8px;
+  top: 0;
+  width: 9px;
+  height: 50%;
+  border: 0;
+  border-left: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  border-radius: 0 0 0 4px;
+  transform: none;
+  opacity: 0.55;
+}
+.view-nav .appt-sidebar-subnav .appt-subnav-btn.appt-subnav-nested.active::before { background: none; opacity: 1; }
+.view-nav .appt-sidebar-subnav .appt-subnav-btn.is-parent-of-active { color: var(--accent); font-weight: 600; }
+.view-nav .appt-sidebar-subnav .appt-subnav-btn.is-parent-of-active::before { background: currentColor; }
+
+
+/* Secondary reminder action on repair cards. */
+.ticket-reminder-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text-dim);
+  padding: 5px 10px;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ticket-reminder-btn .icon { width: 14px; height: 14px; flex: none; }
+.ticket-reminder-btn:hover,
+.ticket-reminder-btn:focus-visible { border-color: #c8791a; background: #fffbeb; color: #a85f12; }
+.ticket-reminder-btn:focus-visible { outline: 2px solid #c8791a; outline-offset: 2px; }
+.repair-reminder-when { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.repair-reminder-chip { min-height: 34px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer; }
+.repair-reminder-chip:hover { border-color: var(--accent); }
+.repair-reminder-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.repair-reminder-grid { margin-top: 12px; }
+#repairReminderSub { margin-bottom: 12px; }
+
+/* Settings → Devices: the device you're on, bracketed in the accent colour. */
+.device-card.is-this-device {
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft, rgba(31, 95, 191, 0.12)), var(--shadow);
+}
+.device-card.is-this-device .device-badge { background: var(--accent); color: #fff; }
+
+.ticket-action-row { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+@media (max-width: 767.98px) {
+  .ticket-head .ticket-action-row {
+    flex: 0 0 100%;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .ticket-action-row > button {
+    flex: 1 1 102px;
+    justify-content: center;
+    min-width: 0;
+    min-height: var(--m-touch);
+    max-width: none;
+    padding: 6px 8px;
+    border-radius: 10px;
+    font-size: 0.84rem;
+    line-height: 1.2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ticket-action-row .ticket-tech-btn { flex-basis: 150px; }
+  .ticket-action-row .ticket-tech-btn.is-assigned span { white-space: nowrap; }
+  .ticket-action-row .icon { width: 16px; height: 16px; }
+}
+
+/* Settings → Failed saves */
+.save-failures-list { display: grid; gap: 8px; margin-top: 10px; }
+.save-failure { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); padding: 10px 12px; }
+.save-failure summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; cursor: pointer; }
+.save-failure-when { color: var(--text-dim); font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.save-failure-what { flex: 1; min-width: 0; }
+.save-failure-source { font-size: 0.74rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #fff5f4; color: #b42318; border: 1px solid #f1c7c2; }
+.save-failure-source.is-client { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
+.save-failure-error { margin: 8px 0 4px; color: var(--danger); font-weight: 500; }
+.save-failure-body { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 8px; background: var(--bg-soft); border-radius: var(--radius-sm); font-size: 0.78rem; white-space: pre-wrap; word-break: break-word; }
+
+/* "+N more" issues on a repair card, and its pop-up. */
+.issue-more-btn {
+  cursor: pointer;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  font-family: inherit;
+}
+.issue-more-btn:hover, .issue-more-btn:focus-visible { background: var(--accent); color: #fff; border-style: solid; outline: none; }
+.issues-popup-panel { max-width: 440px; }
+.issues-popup-list { gap: 8px; }
+.issues-popup-notes { margin-top: 14px; }
+.issues-popup-notes p:not(.field-label) { margin: 4px 0 0; font-size: 0.9rem; white-space: pre-wrap; }
+/* A short list shouldn't take over the phone: bottom sheet, sized to fit
+   (same as .confirm-dialog). */
+@media (max-width: 559px) {
+  .modal-panel.issues-popup-panel {
+    height: auto;
+    max-height: 90dvh;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+}
+
+/* Change status: searchable list with suggestions. */
+.status-picker { display: grid; gap: 8px; }
+.status-picker-search { position: relative; }
+.status-picker-search .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-dim); pointer-events: none; }
+.status-picker-search .text-input { padding-left: 36px; }
+.status-picker-list { display: grid; gap: 2px; max-height: min(52vh, 420px); overflow-y: auto; padding: 2px; }
+.status-picker-heading { margin: 8px 4px 2px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-dim); }
+.status-picker-heading:first-child { margin-top: 0; }
+.status-option {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  min-height: 42px; padding: 8px 12px;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text);
+  font: inherit; font-size: 0.92rem; text-align: left; cursor: pointer;
+}
+.status-option:hover, .status-option.is-active { background: var(--bg-soft); border-color: var(--border); }
+.status-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.status-option:disabled { opacity: 0.5; cursor: progress; }
+.status-option-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--status-dot, var(--text-dim)); }
+.status-option-label { flex: 1; min-width: 0; }
+.status-option.current .status-option-label { font-weight: 600; color: var(--status-ink, var(--text)); }
+.status-option-current { font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--status-bg, var(--bg-soft)); color: var(--status-ink, var(--text-dim)); border: 1px solid var(--status-border, var(--border)); }
+.status-picker-empty { margin: 8px 4px; color: var(--text-dim); }
+
+/* Parts & expenses queue (master device) */
+.parts-check-panel { max-width: 520px; }
+.parts-check-repair { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-soft); margin-bottom: 12px; }
+.parts-check-repair p { margin: 0; }
+.parts-check-meta { margin-top: 4px !important; color: var(--text-dim); font-size: 0.85rem; }
+.parts-check-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.parts-check-choice { display: grid; gap: 2px; padding: 12px 10px; text-align: center; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); cursor: pointer; font: inherit; color: inherit; }
+.parts-check-choice small { color: var(--text-dim); font-size: 0.75rem; }
+.parts-check-choice:hover { border-color: var(--accent); }
+.parts-check-choice.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.parts-check-detail { display: grid; gap: 6px; }
+.parts-check-detail[hidden] { display: none; }
+@media (max-width: 480px) { .parts-check-choices { grid-template-columns: 1fr; } }
+.device-badge-master { background: #92400e; color: #fff; }
+
+/* Pending expenses tab (master device) */
+.nav-btn[hidden] { display: none; }
+.nav-badge.nav-badge-warn { background: #d97706; }
+.pending-exp-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pending-exp-lock, .pending-exp-empty { padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.pending-exp-lock p, .pending-exp-empty p { margin: 0 0 8px; }
+.pending-exp-empty p:last-child { margin-bottom: 0; color: var(--text-dim); }
+.pending-exp-lock-row { display: flex; gap: 8px; }
+.pending-exp-lock-row .text-input { max-width: 200px; }
+.pending-exp-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.pending-exp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pending-exp-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.pending-exp-main { flex: 1; min-width: 0; }
+.pending-exp-main p { margin: 0; }
+.pending-exp-title { overflow-wrap: anywhere; }
+.pending-exp-id { color: var(--text-dim); font-size: 0.85rem; }
+.pending-exp-meta { margin-top: 2px !important; color: var(--text-dim); font-size: 0.88rem; }
+.pending-exp-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px !important; }
+.pending-exp-tag { padding: 2px 8px; border-radius: 999px; background: var(--bg-soft); border: 1px solid var(--border); font-size: 0.75rem; font-weight: 600; }
+.pending-exp-tag-order { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+@media (max-width: 560px) {
+  .pending-exp-row { flex-direction: column; align-items: stretch; }
+  .pending-exp-lock-row .text-input { max-width: none; }
+}
+
+/* Repair window: Supplier cost */
+.supplier-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.supplier-line { margin: 0; flex: 1; min-width: 200px; }
+.supplier-muted { margin: 0; color: var(--text-dim); }
+.supplier-profit { margin: 4px 0 0; font-size: 0.85rem; color: var(--text-dim); min-height: 1em; }
+.supplier-profit-inline { color: var(--text-dim); font-size: 0.88rem; }
+.supplier-form { display: grid; gap: 8px; }
+.supplier-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.supplier-actions-gap { flex: 1; }
+.small-btn { min-height: 32px; padding: 4px 10px; font-size: 0.85rem; }
+.supplier-profit .money-positive, .supplier-profit-inline .money-positive { color: var(--price); }
+.supplier-profit .money-due, .supplier-profit-inline .money-due { color: var(--danger); }
+
+/* Pending expenses: sections */
+.pending-exp-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 22px 0 4px; }
+.pending-exp-section-head:first-child { margin-top: 4px; }
+.pending-exp-section-head h3 { margin: 0; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+.pending-exp-count { min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--bg-soft); border: 1px solid var(--border); font-size: 0.78rem; line-height: 20px; text-align: center; color: var(--text-dim); }
+.pending-exp-help { margin: 0 0 10px; color: var(--text-dim); font-size: 0.88rem; }
+.pending-exp-result { margin-top: 6px !important; }
+.pending-exp-result .money-positive { color: var(--price); }
+.pending-exp-result .money-due { color: var(--danger); }
+.pending-exp-note { color: var(--text-dim); font-size: 0.85rem; }
+.pending-exp-btn { flex: none; min-width: 96px; }
+.pending-exp-editor { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); display: grid; gap: 8px; }
+.pending-exp-editor[hidden] { display: none; }
+.pending-exp-empty + .pending-exp-section-head { margin-top: 22px; }
+
+/* Pending expenses: profit summary */
+.pending-exp-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 4px 0 6px; }
+.pending-exp-stat { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); display: grid; gap: 2px; min-width: 0; }
+.pending-exp-stat span { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); }
+.pending-exp-stat strong { font-size: 1.25rem; overflow-wrap: anywhere; }
+.pending-exp-stat small { color: var(--text-dim); font-size: 0.78rem; }
+.pending-exp-stat .money-positive { color: var(--price); }
+.pending-exp-stat .money-due { color: var(--danger); }
+.pending-exp-stat-profit { border-color: var(--price); }
+@media (max-width: 560px) {
+  .pending-exp-summary { grid-template-columns: 1fr 1fr; }
+  .pending-exp-stat-profit { grid-column: 1 / -1; }
+}
+
+/* Pending expenses: stock search */
+.stock-pick-list { display: grid; gap: 4px; max-height: 260px; overflow-y: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-soft); }
+.stock-pick { display: grid; gap: 2px; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid transparent; border-radius: 6px; background: var(--card); color: inherit; font: inherit; cursor: pointer; }
+.stock-pick:hover, .stock-pick.is-active { border-color: var(--accent); }
+.stock-pick.is-selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.stock-pick-name { font-weight: 600; overflow-wrap: anywhere; }
+.stock-pick-meta { font-size: 0.8rem; color: var(--text-dim); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.stock-pick-match { padding: 0 6px; border-radius: 999px; background: #dcfce7; color: #166534; font-weight: 600; }
+.stock-pick-other { border: 1px dashed var(--border); background: transparent; }
+.stock-pick-other .stock-pick-name { font-weight: 600; color: var(--accent); }
+.stock-pick-empty { margin: 4px 6px; color: var(--text-dim); font-size: 0.88rem; }
+.stock-pick-other-form { display: grid; gap: 6px; margin-top: 6px; }
+.stock-pick-other-form[hidden] { display: none; }
+
+/* "Client paid" field (Pending expenses) */
+.client-paid-field { display: grid; grid-template-columns: auto minmax(110px, 160px) 1fr; align-items: center; gap: 4px 10px; margin-top: 10px; }
+.client-paid-field .field-label { margin: 0; }
+.client-paid-field .text-input { min-height: 38px; padding: 6px 10px; background: var(--card); }
+.client-paid-hint { color: var(--text-dim); font-size: 0.8rem; }
+.pending-exp-editor .client-paid-field { margin-top: 0; }
+@media (max-width: 560px) {
+  .client-paid-field { grid-template-columns: 1fr; }
+}
+
+/* Bank account: expenses come out of Cash on hand */
+.expense-cash-sync { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; padding: 10px 14px; border: 1px solid #fcd34d; border-radius: var(--radius-md); background: #fffbeb; color: #92400e; }
+.expense-cash-sync[hidden] { display: none; }
+.expense-cash-sync .icon { width: 18px; height: 18px; flex: none; }
+.expense-cash-sync span { flex: 1; min-width: 200px; }
+.acct-pill-expense { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+.acct-row-note { color: var(--text-dim); font-size: 0.75rem; }
+

@@ -1,0 +1,809 @@
+/* ---- On-screen reminder alerts ------------------------------------------ */
+/* Cards that interrupt whatever tab is open once a reminder falls due. Sits
+   below .modal-backdrop (5000) on purpose: an alert must never cover a form
+   someone is mid-way through filling in. */
+.reminder-alerts {
+  position: fixed;
+  /* Bottom-right, not top-right: every screen in this app puts its primary
+     action ("Add expense", "Add reminder", …) in the top-right corner, and an
+     alert that covers the button you were reaching for is worse than useless. */
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  right: 16px;
+  z-index: 4500;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--header-h) - 32px);
+  overflow-y: auto;
+}
+.reminder-alert {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
+  padding: 12px 14px;
+  animation: reminder-alert-in 0.22s ease-out;
+}
+.reminder-alert.is-cash { border-left-color: var(--price); }
+@keyframes reminder-alert-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.reminder-alert-head { display: flex; align-items: flex-start; gap: 10px; }
+.reminder-alert-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  background: #fdf3e6;
+  color: var(--warn);
+}
+.reminder-alert.is-cash .reminder-alert-icon { background: #e7f6ef; color: var(--price); }
+.reminder-alert-heading { min-width: 0; flex: 1; }
+.reminder-alert-eyebrow {
+  margin: 0;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.reminder-alert-title { margin: 2px 0 0; font-size: 0.95rem; line-height: 1.3; }
+.reminder-alert-due { margin: 3px 0 0; font-size: 0.78rem; color: var(--warn); font-weight: 600; }
+.reminder-alert.is-cash .reminder-alert-due { color: var(--price); }
+.reminder-alert-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+}
+.reminder-alert-close:hover { background: var(--bg-soft); color: var(--text); }
+.reminder-alert-minimize {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+}
+.reminder-alert-minimize:hover { background: var(--bg-soft); color: var(--text); }
+.reminder-alerts.is-minimized {
+  width: auto;
+  align-items: flex-end;
+}
+.reminder-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
+  padding: 10px 16px;
+  font: 500 0.86rem var(--font-display);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  animation: reminder-alert-in 0.22s ease-out;
+}
+.reminder-alert-pill:hover { background: var(--bg-soft); }
+.reminder-alert-pill .icon { width: 17px; height: 17px; flex: none; color: var(--warn); }
+.reminder-alert-pill-chevron { transform: rotate(180deg); }
+.reminder-alert-notes {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.reminder-alert-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.reminder-alert-actions .primary-btn,
+.reminder-alert-actions .ghost-btn { padding: 6px 12px; font-size: 0.8rem; }
+.reminder-alert-snooze {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+.reminder-alert-snooze .chip { padding: 3px 9px; font-size: 0.72rem; }
+.reminder-alert-custom-snooze { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.reminder-alert-custom-snooze input[type="datetime-local"] {
+  flex: 1 1 100%;
+  padding: 7px 9px;
+  font-size: 0.82rem;
+}
+.reminder-alert-custom-snooze .ghost-btn { flex: 1; padding: 6px 10px; font-size: 0.8rem; }
+.reminder-alert-more {
+  border: 1px dashed var(--border);
+  background: var(--card);
+  color: var(--text-dim);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.reminder-alert-more:hover { background: var(--card-hover); color: var(--text); }
+
+@media (max-width: 640px) {
+  .reminder-alerts {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: 70vh;
+  }
+}
+
+/* Due-count badge on the Reminders nav item. */
+.nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+/* New client collection bookings on the Appointments nav item — good news,
+   so green rather than the reminders' red. */
+.nav-badge.nav-badge-info { background: #16a34a; }
+/* …and those bookings in the Appointments list, for the visit that clears them. */
+.source-tag.source-tag-new { background: #16a34a; color: #fff; border-color: #16a34a; }
+.booking-row.is-new-booking { border-color: #86efac; box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.15); }
+
+/* ---- Cash-reclaim expenses ---------------------------------------------- */
+.reclaim-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  cursor: pointer;
+}
+.reclaim-toggle input { margin-top: 3px; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.reclaim-toggle span { display: block; }
+.reclaim-toggle strong { display: block; font-size: 0.86rem; }
+.reclaim-toggle small { display: block; color: var(--text-dim); font-size: 0.76rem; }
+.reclaim-fields {
+  border-left: 2px solid var(--price);
+  padding-left: 12px;
+}
+
+.reclaim-strip {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  margin: 12px 0 4px;
+}
+.reclaim-strip-head { display: flex; align-items: center; gap: 12px; }
+.reclaim-strip-icon { width: 22px; height: 22px; color: var(--price); }
+.reclaim-strip-head strong { font-size: 1.35rem; color: var(--price); }
+.reclaim-strip-count { margin-left: auto; font-size: 0.78rem; color: var(--text-dim); }
+.reclaim-strip-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.reclaim-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+.reclaim-strip-row.is-overdue { border-color: #e7b7b2; background: #fdf1f0; }
+.reclaim-strip-main { min-width: 0; }
+.reclaim-strip-main strong { font-size: 0.95rem; }
+.reclaim-strip-main span { font-size: 0.85rem; color: var(--text); margin-left: 6px; }
+.reclaim-strip-main small { display: block; font-size: 0.74rem; color: var(--text-dim); }
+.reclaim-collect-btn {
+  margin-left: auto;
+  flex: none;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--price);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.reclaim-collect-btn:hover { background: #e7f6ef; border-color: #9ad9b8; }
+.reclaim-collection-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.reclaim-collection-actions .reclaim-collect-btn { margin-left: 0; }
+.reclaim-collect-btn:disabled { opacity: 0.6; cursor: wait; }
+
+.reclaim-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fdf3e6;
+  color: var(--warn);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.reclaim-badge .icon { width: 12px; height: 12px; }
+.reclaim-badge.is-settled { background: #e7f6ef; color: var(--price); }
+.expense-row.is-owed { border-left: 3px solid var(--warn); }
+.rem-tag-cash { background: #e7f6ef; color: var(--price); }
+
+/* ---- Parts orders (top-level tab) ---------------------------------------- */
+.parts-order-topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* table-layout:auto otherwise starves this column down to its longest
+   unbroken word (e.g. "Aftermarket") once the other columns' fixed-width
+   chips/buttons stake their claim, wrapping the part name letter by letter
+   instead of by word. */
+.parts-order-table td:first-child,
+.parts-order-table th:first-child {
+  min-width: 260px;
+}
+.parts-order-status-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: var(--bg-soft);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.parts-order-status-ordered { background: #fdf3e6; color: var(--warn); }
+.parts-order-status-backordered { background: #fdecea; color: var(--danger); }
+.parts-order-status-arrived { background: #e7f6ef; color: var(--price); }
+.parts-order-arrived-toggle { border: 0; cursor: pointer; font-family: inherit; }
+.parts-order-arrived-toggle:hover,
+.parts-order-arrived-toggle:focus-visible { background: #ccefdc; outline: 2px solid var(--price); outline-offset: 2px; }
+.parts-order-source-filter {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 40px;
+  max-width: min(260px, 100%);
+  padding: 0 46px 0 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  font: 600 0.82rem var(--font-display);
+  cursor: pointer;
+  outline: none;
+  box-shadow: none;
+}
+.parts-order-source-filter:focus,
+.parts-order-source-filter:focus-visible { outline: none; box-shadow: none; border-color: var(--accent); }
+.parts-orders-toggle-all {
+  min-height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 600 0.8rem var(--font-display);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.parts-orders-toggle-all:hover,
+.parts-orders-toggle-all:focus-visible { text-decoration: underline; outline: none; }
+.parts-order-status-cancelled { background: var(--bg-soft); color: var(--text-dim); }
+.parts-order-row.is-cancelled { opacity: 0.65; }
+.parts-order-arrived-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #9ad9b8;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--price);
+  font: 500 0.82rem var(--font-display);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.parts-order-arrived-btn:hover { background: #e7f6ef; }
+.parts-order-payment-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font: 500 0.82rem var(--font-display);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.parts-order-payment-btn.is-pending {
+  border: 1px solid #f3d9a7;
+  background: #fffbeb;
+  color: var(--warn);
+}
+.parts-order-payment-btn.is-pending:hover { background: #fdf3e6; }
+.parts-order-payment-btn.is-collected {
+  border: 1px solid #9ad9b8;
+  background: var(--card);
+  color: var(--price);
+}
+.parts-order-payment-btn.is-collected:hover { background: #e7f6ef; }
+.parts-order-cost-sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: 0.76rem;
+}
+.parts-order-empty-cell { color: var(--text-dim); }
+.parts-order-customer-text { color: var(--text); }
+.parts-order-link-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  color: var(--accent);
+  font: 500 0.82rem var(--font-display);
+  width: 100%;
+  max-width: 220px;
+}
+.parts-order-link-chip .icon { width: 14px; height: 14px; flex: none; }
+.parts-order-destination-cell { display: flex; flex-direction: column; gap: 5px; }
+.parts-order-match-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.parts-order-match {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px dashed rgba(31, 95, 191, 0.4);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: 500 0.76rem var(--font-display);
+  cursor: pointer;
+  width: 100%;
+  max-width: 220px;
+  text-align: left;
+}
+.parts-order-match:hover { background: rgba(31, 95, 191, 0.08); }
+.parts-order-match .icon { width: 12px; height: 12px; flex: none; }
+.parts-order-link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 14px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.parts-order-link-list:empty { display: none; margin: 0; }
+.parts-order-inventory-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 6px 9px;
+  border: 1px dashed rgba(19, 126, 82, 0.44);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--price);
+  font: 600 0.72rem var(--font-display);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.parts-order-inventory-option:hover { background: rgba(19, 126, 82, 0.08); }
+.parts-order-inventory-option .icon { width: 13px; height: 13px; }
+.parts-order-inventory-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 230px;
+  padding: 6px 11px;
+  border: 1px solid rgba(19, 126, 82, 0.24);
+  border-radius: 8px;
+  background: rgba(19, 126, 82, 0.08);
+  color: var(--price);
+  font: 600 0.78rem var(--font-display);
+}
+.parts-order-inventory-chip .icon { width: 14px; height: 14px; flex: none; }
+.parts-order-inventory-new-fields > .form-grid { margin: 0; }
+.parts-order-inventory-note { margin: 14px 0 0; }
+.parts-order-chip-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.parts-order-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.parts-order-icon-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.parts-order-shipment-header td {
+  padding: 0 !important;
+  border-bottom: 0 !important;
+}
+.parts-order-shipment-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: var(--bg-soft);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.parts-order-shipment-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 4px;
+  margin: -4px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.parts-order-shipment-info:hover { background: rgba(15, 23, 42, 0.05); }
+.parts-order-shipment-info .icon { width: 20px; height: 20px; flex: none; color: var(--text-dim); }
+.parts-order-shipment-chevron {
+  transition: transform 0.15s ease;
+}
+.parts-order-shipment-chevron.is-collapsed { transform: rotate(-90deg); }
+.parts-order-shipment-info strong { display: block; }
+.parts-order-shipment-info small { display: block; color: var(--text-dim); font-size: 0.78rem; }
+.parts-order-shipment-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.parts-order-shipment-item td:first-child { padding-left: 30px; }
+.parts-order-review-row {
+  display: grid;
+  grid-template-columns: 1fr 70px 90px auto;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.parts-order-review-row .text-input { padding: 8px 10px; }
+@media (max-width: 480px) {
+  .parts-order-review-row { grid-template-columns: 1fr 1fr; grid-template-areas: "part part" "qty cost" "remove remove"; }
+  .parts-order-review-row input[data-review-field="part"] { grid-area: part; }
+  .parts-order-review-row input[data-review-field="quantity"] { grid-area: qty; }
+  .parts-order-review-row input[data-review-field="unitCost"] { grid-area: cost; }
+  .parts-order-review-row button { grid-area: remove; justify-self: end; }
+}
+
+/* ---- Reminder alert preferences (Settings › General) -------------------- */
+.settings-divider { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
+.alert-prefs { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; max-width: 460px; }
+.expense-remind-btn { color: var(--accent); }
+.alert-voice-field { max-width: 460px; margin-bottom: 12px; }
+.rem-tag-appointment { background: #eff6ff; color: #2563eb; }
+.reminder-alert.is-appointment { border-left-color: #2563eb; }
+.reminder-alert.is-appointment .reminder-alert-icon { background: #eff6ff; color: #2563eb; }
+.reminder-alert.is-appointment .reminder-alert-due { color: #2563eb; }
+
+/* ---- Offline indicator -------------------------------------------------- */
+/* Sits above the toast stack's anchor but below modals, so staff always know
+   when a price on screen is the saved copy rather than a live one. */
+.offline-pill {
+  position: fixed;
+  left: 50%;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 4400;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--text);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.offline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f0b429;
+  flex: none;
+}
+
+/* ---- Ticket notes (timeline modal) -------------------------------------- */
+.ticket-note-form { margin: 0 0 8px; }
+.ticket-note-input { width: 100%; }
+.ticket-note-list { display: flex; flex-direction: column; gap: 6px; }
+.ticket-note-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+/* The check-in note comes from the ticket form and prints on the customer's
+   invoice, so it reads as a quieter, non-removable entry. */
+.ticket-note-item.is-checkin { background: var(--card); border-style: dashed; }
+.ticket-note-body { flex: 1; min-width: 0; }
+.ticket-note-text { margin: 0; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ticket-note-when { display: block; margin-top: 2px; font-size: 0.72rem; color: var(--text-dim); }
+/* Edit and Delete on one row, far enough apart (gap + divider) that one isn't hit for the other. */
+.ticket-note-actions { flex: none; display: flex; align-items: center; gap: 14px; }
+.ticket-note-divider { width: 1px; height: 18px; background: var(--border); }
+.ticket-note-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+.ticket-note-action .icon { width: 16px; height: 16px; }
+.ticket-note-edit:hover, .ticket-note-edit:focus-visible { background: var(--card); color: var(--text); }
+.ticket-note-delete:hover, .ticket-note-delete:focus-visible { background: var(--card); color: var(--danger); }
+.ticket-note-item.is-editing { background: var(--card); border-color: var(--accent, #2f5fbf); }
+.ticket-note-item.is-editing .ticket-note-actions { display: none; }
+.ticket-note-edit-input { width: 100%; resize: none; min-height: 44px; font-size: 0.86rem; line-height: 1.4; }
+.ticket-note-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.ticket-note-empty { margin: 0; font-size: 0.82rem; color: var(--text-dim); }
+
+/* ============ ACCOUNT — card takings ledger ============
+   Money that has been taken but is sitting in someone else's account until
+   they transfer it across. The three states each get their own hue so the
+   answer to "what's actually owed to us" is readable without stopping to
+   read numbers: amber = still in flight, teal = landed and owed, green =
+   collected. Deliberately separate from the accent so a payment's state
+   never reads as "selected". */
+.acct-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin: 16px 0 4px;
+}
+.acct-tile {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.acct-tile strong {
+  font: 600 1.5rem/1.15 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.acct-tile small { color: var(--text-dim); font-size: 0.76rem; }
+.acct-tile-clickable {
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.acct-tile-clickable:hover { border-color: var(--accent); }
+.acct-tile-clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.acct-tile-clickable.is-active-filter { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+/* Only the two tiles that answer "where is the money" carry a rail; giving
+   every tile one would flatten them back into a uniform row. */
+.acct-tile-owed { border-left: 3px solid #0f7285; }
+.acct-tile-owed strong { color: #0f7285; }
+.acct-tile-pending { border-left: 3px solid var(--warn); }
+.acct-tile-pending strong { color: var(--warn); }
+.bank-tile-deposit { border-left: 3px solid var(--price); }
+.bank-tile-deposit strong, .bank-amount-deposit { color: var(--price); }
+.bank-tile-withdrawal { border-left: 3px solid var(--danger); }
+.bank-tile-withdrawal strong, .bank-amount-withdrawal, .money-negative { color: var(--danger) !important; }
+.acct-tile-cash { border-left: 3px solid #7c3aed; }
+.acct-tile-cash strong { color: #7c3aed; }
+.acct-pill-cash { background: #f1eafe; color: #7c3aed; }
+.acct-pill-bank { background: #eef4ff; color: #2b52b8; }
+.acct-pill-transfer { background: #fef3e2; color: #b4650a; }
+.bank-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bank-pill-deposit { background: #e2f2e7; color: var(--price); }
+.bank-pill-withdrawal { background: #fce8e6; color: var(--danger); }
+.bank-transaction-row > div:first-child { min-width: 0; }
+
+.acct-section { margin-top: 28px; }
+.acct-overdue {
+  border-color: var(--warn);
+  background: #fdf6ec;
+  color: #7c4409;
+}
+
+.acct-pill {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font: 600 0.72rem var(--font-display);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.acct-pill-pending { background: #fbf1dd; color: #8a5a10; }
+.acct-pill-settled { background: #ddf0f4; color: #0f7285; }
+.acct-pill-collected { background: #e2f2e7; color: var(--price); }
+.acct-pill-void { background: transparent; color: var(--text-dim); border: 1px solid var(--border); }
+
+.acct-row { align-items: flex-start; }
+.acct-row small { display: block; color: var(--text-dim); font-size: 0.76rem; }
+.acct-row small:empty { display: none; }
+.acct-row-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
+}
+.acct-row.is-void > div:first-child > strong,
+.acct-row.is-void > div:first-child > p { text-decoration: line-through; opacity: 0.65; }
+.acct-void-note { color: var(--danger) !important; }
+.acct-cardtype {
+  font: 500 0.7rem var(--font-display);
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-left: 4px;
+}
+
+/* Fee and net, side by side in the payment form: the customer's number and
+   the shop's number are different, and the form should say so before saving. */
+.acct-fee-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  background: var(--bg-soft);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+}
+.acct-fee-row strong {
+  font: 600 1.15rem var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Payout picker: a checklist that arrives pre-ticked, because the usual case
+   is "he sent the whole batch". */
+.acct-pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 42vh;
+  overflow-y: auto;
+  padding: 2px;
+}
+.acct-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  cursor: pointer;
+  background: var(--card);
+}
+.acct-pick.is-picked { border-color: var(--accent); background: var(--accent-soft); }
+.acct-pick input { margin-top: 3px; flex: none; }
+.acct-pick-body { display: flex; flex-direction: column; gap: 1px; }
+.acct-pick-body strong { font-variant-numeric: tabular-nums; }
+.acct-pick-body small { color: var(--text-dim); font-size: 0.76rem; }
+.acct-payout-actions { display: flex; gap: 6px; }
+.acct-payout-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.acct-payout-total span { color: var(--text-dim); font-size: 0.82rem; }
+.acct-payout-total strong {
+  font: 600 1.35rem var(--font-display);
+  font-variant-numeric: tabular-nums;
+  color: var(--price);
+}
+.chip-count {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.chip.active .chip-count { background: rgba(255, 255, 255, 0.25); }
+
+@media (max-width: 560px) {
+  .acct-row-side { align-items: flex-start; }
+  .bank-transaction-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .bank-transaction-row .acct-row-side { align-items: flex-end; }
+}
+/* "$0.75" and "$0.00" side by side need almost no width, and this row sits
+   inside a modal that is narrower than the viewport — stacking it at 560px
+   spent ~50px of height for nothing and pushed the form's last field out of
+   view. Only stack it where the two figures genuinely collide. */
+@media (max-width: 330px) {
+  .acct-fee-row { grid-template-columns: 1fr; gap: 6px; }
+}
+/* This form is filled in on a phone at the counter, so it has to fit without
+   scrolling past "Save". The shared grid drops to one column under 460px,
+   which stacks all seven fields and pushes the button off screen; these four
+   are short enough to stay paired on a 360px phone. */
+@media (max-width: 460px) {
+  #cardPayForm .form-grid { grid-template-columns: 1fr 1fr; }
+}
+.ticket-card-hint { color: var(--text-dim); font-weight: 400; font-size: 0.82em; }
+.acct-settings-grid { max-width: 560px; margin-bottom: 12px; }
+.acct-overview-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* The card payment form is the one modal staff fill in at the counter with a
+   customer waiting, so it earns more of the screen than the shared 82vh/640px
+   allowance gives it — scrolling to reach "Save" while someone stands there is
+   the whole complaint. Scoped rather than raising the global cap, which every
+   other modal is sized against. */
+#cardPayFormModal .modal-panel { max-height: min(92vh, 720px); }
+
+/* Partial cash collections keep the original expense and remaining debt visible. */
+.collection-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+.collection-totals > div { background: var(--bg-soft); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px; }
+.collection-totals span, .collection-history-row small { display: block; color: var(--text-dim); font-size: 0.78rem; }
+.collection-totals strong { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.collection-history-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding: 12px 0; }
+.collection-history-row > div { min-width: 0; overflow-wrap: anywhere; }
+.collection-history-row.is-voided { color: var(--text-dim); }
+#expenseCollectionStatus { font-size: 0.85rem; }
+#expenseCollectionFill { margin-top: 6px; }
+@media (max-width: 480px) {
+  .collection-totals { gap: 6px; }
+  .collection-totals > div { padding: 8px; }
+  .reclaim-strip-row { flex-wrap: wrap; }
+}
+
+
+/* ======================================================================
+   Mobile phone layout (≤767px)
+   ----------------------------------------------------------------------
+   One place for the phone experience instead of more one-off overrides
+   in the scattered breakpoints above. Tablet and desktop are untouched:
+   everything below sits inside the phone media query except the bottom
+   bar's default `display: none`.
+   ====================================================================== */
+.bottom-nav { display: none; }
+

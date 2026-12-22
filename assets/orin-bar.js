@@ -67,6 +67,8 @@
     return el;
   }
 
+  const besideChat = () => window.RPC_CURRENT_VIEW === "orin" && window.matchMedia("(min-width: 1200px)").matches;
+
   function openBar() {
     if (!available()) return;
     ensureBar();
@@ -76,6 +78,8 @@
     bar.useRepair = true;
     bar.query = "";
     $("orinBar").hidden = false;
+    // Beside the Sorin chat on a computer, it's a side panel: the chat stays usable (style-forecast.css).
+    $("orinBar").querySelector(".orin-bar-panel").setAttribute("aria-modal", String(!besideChat()));
     document.body.classList.add("orin-bar-open");
     const input = $("orinBarInput");
     input.value = "";
@@ -373,7 +377,9 @@
     }
     refreshRecords("");
     render();
-    input.focus();
+    // Don't take the cursor from someone typing in the chat beside it.
+    const at = document.activeElement;
+    if (!at || at === document.body || $("orinBar").contains(at)) input.focus();
   }
 
   async function onBarUndo(btn) {
