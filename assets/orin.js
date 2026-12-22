@@ -263,7 +263,7 @@
           </form>
         </div>
         <aside class="orin-notes" id="orinNotes" aria-label="Your notes" hidden>
-          <div class="orin-notes-head"><strong>Notes</strong><button type="button" class="ghost-btn orin-notes-close" id="orinNotesClose" aria-label="Close notes">&times;</button></div>
+          <div class="orin-notes-head"><strong>Notes</strong><span class="orin-notes-actions"><button type="button" class="ghost-btn orin-notes-remove" id="orinNotesRemove" title="Remove Notes from this device (your text is kept)">Remove</button><button type="button" class="ghost-btn orin-notes-close" id="orinNotesClose" title="Hide notes" aria-label="Hide notes">&times;</button></span></div>
           <textarea id="orinNotesText" class="text-input orin-notes-text" placeholder="Jot things down while you work through prompts…" aria-label="Notes"></textarea>
           <p class="orin-fine">Private to you. Saved on this device only and never sent to Sorin. Shown in Admin Mode.</p>
         </aside>
@@ -372,7 +372,16 @@
   // ---- Private notes (Admin Mode) ----------------------------------------------------
   // A scratchpad beside the chat for the owner: kept in this browser only, never added to
   // the chat box or sent to Sorin. It's shown only while Admin Mode is on.
+  // It can be hidden (the Notes button in the header brings it back) or removed, button and
+  // all (Sorin settings → Display brings it back). Both are per device and keep the text.
   const NOTES_KEY = "rpc_orin_notes";
+  const NOTES_PANEL_KEY = "rpc_orin_notes_panel"; // "shown" (default) | "hidden" | "removed"
+  let notesPanel = store.get(NOTES_PANEL_KEY) || "shown";
+  function setNotesPanel(next) {
+    notesPanel = next;
+    store.set(NOTES_PANEL_KEY, next);
+    renderNotes(status?.role === "owner");
+  }
   function bindNotes() {
     const text = $("orinNotesText");
     if (!text) return;
@@ -381,17 +390,35 @@
     const save = () => { try { localStorage.setItem(NOTES_KEY, text.value); } catch (_) { /* private mode */ } };
     text.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(save, 300); });
     text.addEventListener("blur", () => { clearTimeout(timer); save(); });
-    const setOpen = (open) => { $("orinNotes").classList.toggle("is-open", open); $("orinNotesToggle").setAttribute("aria-expanded", String(open)); };
-    $("orinNotesToggle").addEventListener("click", () => setOpen(!$("orinNotes").classList.contains("is-open")));
-    $("orinNotesClose").addEventListener("click", () => setOpen(false));
+    // On phones the panel is a full-screen sheet that starts closed each time; on wide
+    // screens it's a column whose shown/hidden state is remembered.
+    const wide = window.matchMedia("(min-width: 900px)");
+    const setOpen = (open) => {
+      if (wide.matches) return setNotesPanel(open ? "shown" : "hidden");
+      $("orinNotes").classList.toggle("is-open", open);
+      renderNotes(status?.role === "owner");
+    };
+    $("orinNotesToggle").addEventListener("click", () => setOpen($("orinNotesToggle").getAttribute("aria-expanded") !== "true"));
+    $("orinNotesClose").addEventListener("click", () => { setOpen(false); $("orinNotesToggle").focus(); });
+    $("orinNotesRemove").addEventListener("click", () => {
+      clearTimeout(timer); save();
+      setNotesPanel("removed");
+      window.RPC_TOAST?.("Notes removed from this device. Your text is kept — bring it back in Sorin settings → Display.");
+    });
+    wide.addEventListener?.("change", () => renderNotes(status?.role === "owner"));
   }
   function renderNotes(isOwner) {
     const panel = $("orinNotes");
     if (!panel) return;
-    panel.hidden = !isOwner;
-    $("orinNotesToggle").hidden = !isOwner;
-    document.querySelector("#view-orin .orin-page")?.classList.toggle("has-notes", !!isOwner);
-    if (!isOwner) panel.classList.remove("is-open");
+    const available = !!isOwner && notesPanel !== "removed";
+    const shown = available && notesPanel !== "hidden";
+    if (!available) panel.classList.remove("is-open");
+    panel.hidden = !available;
+    panel.classList.toggle("is-collapsed", !shown);
+    panel.closest(".orin-page")?.classList.toggle("has-notes", shown);
+    const toggle = $("orinNotesToggle");
+    toggle.hidden = !available;
+    toggle.setAttribute("aria-expanded", String(window.matchMedia("(min-width: 900px)").matches ? shown : panel.classList.contains("is-open")));
   }
 
   function renderOwnerButton() {
@@ -3197,7 +3224,7 @@
   }
 
   // Sorin settings are split into tabs; the last one opened is reopened.
-  const SETTINGS_TABS = [["usage", "Usage"], ["ai", "AI & budget"], ["voice", "Voice"], ["shortcuts", "Shortcuts"], ["suppliers", "Suppliers"], ["permissions", "What Sorin can change"], ["reports", "Scheduled reports"], ["security", "Owner PIN"]];
+  const SETTINGS_TABS = [["usage", "Usage"], ["ai", "AI & budget"], ["voice", "Voice"], ["display", "Display"], ["shortcuts", "Shortcuts"], ["suppliers", "Suppliers"], ["permissions", "What Sorin can change"], ["reports", "Scheduled reports"], ["security", "Owner PIN"]];
   let settingsTab = "usage";
   const supplierRow = (x) => `<div class="orin-sup-row">
       <input class="text-input" data-sup-name maxlength="60" placeholder="Name, e.g. MobileSentrix" aria-label="Supplier name" value="${esc(x.name || "")}" />
@@ -3388,6 +3415,9 @@
             <p class="orin-fine" id="orinVoiceNote">${data.geminiVoiceReady
               ? "Gemini voices are free on the free tier but limited per minute and per day. When the limit is reached, Sorin reads with the device's voice until it resets."
               : "The Gemini voice needs GEMINI_API_KEY on the server — until then Sorin uses the device's voice."}</p>
+          </section>
+          <section class="orin-settings-form" data-orin-tab="display">
+            <label class="reclaim-toggle"><input type="checkbox" id="orinSetNotes" ${notesPanel === "removed" ? "" : "checked"} /><span><strong>Notes (this device)</strong><small>Your private notes beside the chat. Turn off to remove the panel and its button; what you've written is kept on this device.</small></span></label>
           </section>
           <section class="orin-settings-form orin-qr-settings" data-orin-tab="shortcuts" aria-labelledby="orinQrTitle">
             <h4 id="orinQrTitle">Saved shortcuts</h4>
@@ -3605,6 +3635,7 @@
       } catch (err) { window.RPC_TOAST?.(err.message); btn.disabled = false; }
     };
     $("orinSetHold").onchange = (e) => { try { localStorage.setItem("rpc_hold_dictate", e.target.checked ? "1" : "0"); } catch (_) { /* private mode */ } };
+    $("orinSetNotes").onchange = (e) => setNotesPanel(e.target.checked ? "shown" : "removed");
     $("orinSetVoiceEngine").onchange = () => { $("orinVoicePick").hidden = $("orinSetVoiceEngine").value !== "gemini"; };
     $("orinVoiceSample").onclick = async () => {
       const btn = $("orinVoiceSample");
