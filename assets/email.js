@@ -4,6 +4,8 @@
    • Settings → Email: link the mailboxes invoices are sent from (Gmail
      with an app password, Zoho Mail, or any SMTP server), test them, pick
      the default.
+   • The same dialog sends payment reminders (Invoices → Remind), by email
+     or WhatsApp, with their own wording.
    • "Send invoice" dialog (Zoho-style): From / To / Cc / Subject /
      Message, attach the invoice PDF, optional "View invoice" link.
    The server side is lib/email.js via api/invoice.js. Uses
@@ -406,6 +408,8 @@
   // Subject + message from the saved email design (Settings → Email →
   // Email design), with this invoice's details filled in by the server.
   async function draftFor(invoice, senderName) {
+    // A reminder's amounts must be right, so there's no made-up fallback.
+    if (composing?.reminder) return request({ action: "reminderDraft", id: invoice.id, senderName: senderName || "" });
     try {
       return await request({ action: "emailDraft", id: invoice.id, senderName: senderName || "" });
     } catch (_) {
@@ -423,10 +427,14 @@
     modal.innerHTML = `
       <div class="modal-panel email-compose-panel" role="dialog" aria-modal="true" aria-labelledby="emailComposeTitle">
         <div class="modal-header">
-          <div><p class="modal-eyebrow">Email invoice</p><h3 id="emailComposeTitle">Send invoice</h3></div>
+          <div><p class="modal-eyebrow" id="emailComposeEyebrow">Email invoice</p><h3 id="emailComposeTitle">Send invoice</h3></div>
           <button type="button" class="modal-close" data-compose-close aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
         </div>
         <div class="modal-body">
+          <div class="email-seg email-via" id="emailComposeVia" role="radiogroup" aria-label="Send the reminder by" hidden>
+            <button type="button" role="radio" data-compose-via="email">Email</button>
+            <button type="button" role="radio" data-compose-via="whatsapp">WhatsApp</button>
+          </div>
           <div id="emailComposeEmpty" class="email-empty" hidden>
             <svg class="icon" aria-hidden="true"><use href="#i-mail"></use></svg>
             <p><strong>Link an email account first.</strong><br>Invoices are sent from your own mailbox (e.g. the shop's Gmail) so replies come back to you.</p>
@@ -449,8 +457,13 @@
               <label class="email-check"><input type="checkbox" id="emailComposeLink" checked /><span>Include a “View invoice” button (online link)</span></label>
             </div>
             <p id="emailComposeHistory" class="email-history" hidden></p>
-            <p id="emailComposeError" class="field-error" hidden></p>
           </form>
+          <form id="whatsappComposeForm" class="email-compose" autocomplete="off" hidden>
+            <label class="email-row"><span>To</span><input id="whatsappComposeTo" class="text-input" type="tel" placeholder="868 123 4567" /></label>
+            <label class="email-row email-row-top"><span>Message</span><textarea id="whatsappComposeMessage" class="text-input" rows="9"></textarea></label>
+            <p id="whatsappComposeHistory" class="email-history" hidden></p>
+          </form>
+          <p id="emailComposeError" class="field-error" hidden></p>
         </div>
         <div class="modal-footer"><div class="form-actions">
           <button type="button" class="ghost-btn" data-compose-close>Cancel</button>
@@ -464,6 +477,8 @@
       window.RPC_INVOICE_CLOSE_EDITOR?.();
       window.RPC_OPEN_SETTINGS_PANEL?.("email");
     }));
+    modal.querySelectorAll("[data-compose-via]").forEach((b) => b.addEventListener("click", () => setVia(b.dataset.composeVia)));
+    modal.querySelectorAll("form").forEach((f) => f.addEventListener("submit", (e) => e.preventDefault()));
     $("emailComposeAddCc").addEventListener("click", () => {
       $("emailComposeCcRow").hidden = false;
       $("emailComposeAddCc").hidden = true;
@@ -473,14 +488,15 @@
       // Keep the sign-off in step with the chosen sender if it's untouched.
       const msg = $("emailComposeMessage");
       if (composing && msg.value === composing.lastDefault) {
-        const draft = await draftFor(composing.invoice, senderById($("emailComposeFrom").value)?.fromName);
+        const draft = await draftFor(composing.invoice, senderById($("emailComposeFrom").value)?.fromName).catch(() => null);
+        if (!draft) return;
         if (composing && msg.value === composing.lastDefault) {
           composing.lastDefault = draft.message;
           msg.value = draft.message;
         }
       }
     });
-    $("emailComposeSend").addEventListener("click", sendCompose);
+    $("emailComposeSend").addEventListener("click", () => (composing?.via === "whatsapp" ? sendWhatsApp() : sendCompose()));
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !modal.hidden) { e.stopPropagation(); closeCompose(); }
     }, true);
@@ -489,11 +505,41 @@
 
   const senderById = (id) => senders.find((s) => s.id === id);
 
-  async function openCompose(invoice, { onSent } = {}) {
+  // Which way a reminder goes: shows that form and its button.
+  function setVia(via) {
+    if (!composing) return;
+    composing.via = via;
+    const whatsapp = via === "whatsapp";
+    const noSender = !whatsapp && !senders.length;
+    setSeg("[data-compose-via]", "composeVia", via);
+    $("emailComposeEmpty").hidden = !noSender;
+    $("emailComposeForm").hidden = whatsapp || noSender;
+    $("whatsappComposeForm").hidden = !whatsapp;
+    $("emailComposeSend").hidden = noSender;
+    $("emailComposeSend").innerHTML = whatsapp
+      ? `<svg class="icon"><use href="#i-chat"></use></svg>Open WhatsApp`
+      : `<svg class="icon"><use href="#i-mail"></use></svg>${composing.reminder ? "Send reminder" : "Send"}`;
+    $("emailComposeError").hidden = true;
+  }
+
+  function reminderHistory(invoice) {
+    const last = (invoice.reminders || []).at(-1);
+    if (!last) return "";
+    const when = new Date(last.sentAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    const count = invoice.reminders.length;
+    return `Already reminded ${count === 1 ? "once" : count + " times"} — last on ${when} by ${last.via === "whatsapp" ? "WhatsApp" : "email"}.`;
+  }
+
+  // `reminder: true` = a payment reminder, by email or WhatsApp.
+  async function openCompose(invoice, { onSent, reminder = false } = {}) {
     const modal = ensureCompose();
     document.body.appendChild(modal); // on top of whatever opened it
-    composing = { invoice, onSent, lastDefault: "" };
-    $("emailComposeTitle").textContent = `Send invoice ${invoice.number}`;
+    const mine = composing = { invoice, onSent, reminder, via: "email", lastDefault: "" };
+    $("emailComposeEyebrow").textContent = reminder ? "Payment reminder" : "Email invoice";
+    $("emailComposeTitle").textContent = reminder ? `Remind ${invoice.billTo?.name || "customer"} · ${invoice.number}` : `Send invoice ${invoice.number}`;
+    $("emailComposeVia").hidden = !reminder;
+    $("whatsappComposeForm").hidden = true;
+    $("emailComposeSend").disabled = reminder; // until its wording has loaded
     $("emailComposeError").hidden = true;
     modal.hidden = false;
     try {
@@ -502,20 +548,38 @@
       $("emailComposeError").textContent = "Couldn't load email accounts: " + (ex.message || ex);
       $("emailComposeError").hidden = false;
     }
+    if (composing !== mine) return; // closed, or another invoice opened, while loading
     const none = !senders.length;
-    $("emailComposeEmpty").hidden = !none;
-    $("emailComposeForm").hidden = none;
-    $("emailComposeSend").hidden = none;
-    if (none) return;
+    const preferWhatsApp = reminder && (none || !invoice.billTo?.email) && !!window.RPC_WHATSAPP_NUMBER?.(invoice.billTo?.phone);
+    setVia(preferWhatsApp ? "whatsapp" : "email");
+    if (none && !reminder) return;
     let last = "";
     try { last = localStorage.getItem(LAST_SENDER_KEY) || ""; } catch (_) {}
-    const chosen = senderById(last) || senders.find((s) => s.isDefault) || senders[0];
+    const chosen = senderById(last) || senders.find((s) => s.isDefault) || senders[0] || {};
     $("emailComposeFrom").innerHTML = senders.map((s) => `<option value="${esc(s.id)}"${s.id === chosen.id ? " selected" : ""}>${esc(s.fromName ? `${s.fromName} <${s.fromEmail}>` : s.fromEmail)}${s.isDefault ? " (default)" : ""}</option>`).join("");
     $("emailComposeTo").value = invoice.billTo?.email || "";
     $("emailComposeCc").value = "";
     $("emailComposeCcRow").hidden = true;
     $("emailComposeAddCc").hidden = false;
-    const draft = await draftFor(invoice, chosen.fromName);
+    if (reminder) {
+      $("emailComposeSubject").value = $("emailComposeMessage").value = $("whatsappComposeMessage").value = "";
+      $("whatsappComposeTo").value = invoice.billTo?.phone || "";
+    }
+    let draft;
+    try {
+      draft = await draftFor(invoice, chosen.fromName);
+    } catch (ex) {
+      if (composing !== mine) return;
+      $("emailComposeError").textContent = String(ex.message || ex);
+      $("emailComposeError").hidden = false;
+      return;
+    }
+    if (composing !== mine) return;
+    if (reminder) {
+      composing.invoice = invoice = { ...invoice, ...draft.invoice };
+      $("whatsappComposeMessage").value = draft.whatsapp;
+      $("emailComposeSend").disabled = false;
+    }
     $("emailComposeSubject").value = draft.subject;
     composing.lastDefault = draft.message;
     $("emailComposeMessage").value = draft.message;
@@ -528,6 +592,14 @@
     if (lastSent) {
       const when = new Date(lastSent.sentAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
       $("emailComposeHistory").textContent = `Already emailed ${history.length === 1 ? "once" : history.length + " times"} — last sent ${when} to ${(lastSent.to || []).join(", ")}.`;
+    }
+    if (reminder) {
+      for (const id of ["emailComposeHistory", "whatsappComposeHistory"]) {
+        $(id).textContent = reminderHistory(invoice);
+        $(id).hidden = !$(id).textContent;
+      }
+      if (composing.via === "whatsapp") { $("whatsappComposeMessage").focus(); return; }
+      if (none) return;
     }
     (invoice.billTo?.email ? $("emailComposeSubject") : $("emailComposeTo")).focus();
   }
@@ -558,11 +630,12 @@
     btn.disabled = true;
     const original = btn.innerHTML;
     btn.textContent = "Sending…";
-    const { invoice, onSent } = composing;
+    const { invoice, onSent, reminder } = composing;
     const senderId = $("emailComposeFrom").value;
     try {
       const res = await request({
         action: "email",
+        reminder,
         id: invoice.id,
         senderId,
         to,
@@ -574,7 +647,7 @@
       });
       try { localStorage.setItem(LAST_SENDER_KEY, senderId); } catch (_) {}
       closeCompose();
-      notify(`Invoice ${invoice.number} emailed to ${res.sent.to.join(", ")}.`);
+      notify(`${reminder ? "Reminder for invoice" : "Invoice"} ${invoice.number} emailed to ${res.sent.to.join(", ")}.`);
       if (onSent) onSent(res.invoice, res.invoiceUrl);
     } catch (ex) {
       err.textContent = "Couldn't send: " + (ex.message || ex);
@@ -582,6 +655,31 @@
     } finally {
       btn.disabled = false;
       btn.innerHTML = original;
+    }
+  }
+
+  // Opens WhatsApp with the reminder typed in; staff press send there.
+  async function sendWhatsApp() {
+    const err = $("emailComposeError");
+    err.hidden = true;
+    const phone = $("whatsappComposeTo").value.trim();
+    const number = window.RPC_WHATSAPP_NUMBER?.(phone);
+    const message = $("whatsappComposeMessage").value.trim();
+    if (!number || !message) {
+      err.textContent = number ? "Write a message first." : "Enter the customer's WhatsApp number.";
+      err.hidden = false;
+      $(number ? "whatsappComposeMessage" : "whatsappComposeTo").focus();
+      return;
+    }
+    const { invoice, onSent } = composing;
+    window.open(`https://wa.me/${number}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+    closeCompose();
+    try {
+      const res = await request({ action: "logReminder", id: invoice.id, to: phone });
+      notify(`Reminder for invoice ${invoice.number} is ready in WhatsApp — press send there.`);
+      if (onSent) onSent(res.invoice);
+    } catch (ex) {
+      notify(`WhatsApp opened, but the reminder wasn't recorded on invoice ${invoice.number}: ${ex.message || ex}`, "error");
     }
   }
 

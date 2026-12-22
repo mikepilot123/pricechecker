@@ -1,7 +1,7 @@
 import { ensureSchema, blockWritesOnReadOnlyDeployment } from "../lib/db.js";
 import { recordSaveFailure, isReadAction } from "../lib/save-failures.js";
-import { readyEmailDraft, sendReadyEmail, deleteSender, EMAIL_PLACEHOLDERS, EMAIL_TEMPLATE_DEFAULTS, fillPlaceholders, getEmailTemplate, invoiceEmailHtml, listSenders, resetEmailTemplate, sampleInvoice, saveEmailTemplate, saveSender, sendInvoiceMail, setDefaultSender, testSender } from "../lib/email.js";
-import { checkinInvoice, createInvoice, DEFAULT_INVOICE_NOTES, findCheckinInvoice, deleteInvoice, recordInvoiceEmail, getInvoiceById, getInvoiceByToken, getInvoiceForTicket, INVOICE_BUSINESS, invoiceHtml, invoiceWhatsAppUrl, listInvoices, sendInvoiceEmail, syncInvoicePaymentForTicket, updateInvoice } from "../lib/invoices.js";
+import { readyEmailDraft, sendReadyEmail, deleteSender, EMAIL_PLACEHOLDERS, EMAIL_TEMPLATE_DEFAULTS, fillPlaceholders, getEmailTemplate, invoiceEmailHtml, invoiceReminderDraft, listSenders, resetEmailTemplate, sampleInvoice, saveEmailTemplate, saveSender, sendInvoiceMail, setDefaultSender, testSender } from "../lib/email.js";
+import { checkinInvoice, createInvoice, DEFAULT_INVOICE_NOTES, findCheckinInvoice, deleteInvoice, recordInvoiceEmail, recordInvoiceReminder, getInvoiceById, getInvoiceByToken, getInvoiceForTicket, INVOICE_BUSINESS, invoiceHtml, invoiceWhatsAppUrl, listInvoices, sendInvoiceEmail, syncInvoicePaymentForTicket, updateInvoice } from "../lib/invoices.js";
 import { isRepairSyncPaymentUpdate } from "../lib/invoice-payment-sync.js";
 import { applyCors, checkPin } from "../lib/security.js";
 import { getTicketById, listTicketNotes, addTicketNote, updateTicket } from "../lib/tickets.js";
@@ -133,6 +133,10 @@ function escapeHtml(value) {
 //                manage those mailboxes (Settings → Email)
 //   emailTemplate / saveEmailTemplate / resetEmailTemplate / previewEmail —
 //                the customer email's design (Settings → Email → Email design)
+//   reminderDraft – { id, senderName } → payment reminder wording (email and
+//                WhatsApp) with the invoice as it stands now
+//   logReminder – { id, to } records a reminder opened in WhatsApp
+//                (emailed ones: `email` with reminder: true)
 //   emailDraft – { id, senderName } → subject + message from the template
 // No action = the original one-device create-and-send call, still accepted
 // so a browser running an older copy of the app keeps working.
@@ -198,6 +202,18 @@ async function createAndDeliverInvoice(req, res) {
       message: fillPlaceholders(template.message, invoice, senderName),
     });
   }
+  if (action === "reminderDraft") {
+    const invoice = await invoiceToRemind(body.id);
+    const invoiceUrl = publicInvoiceUrl(req, invoice.token);
+    const draft = invoiceReminderDraft(invoice, { senderName: String(body.senderName || "").slice(0, 120), invoiceUrl });
+    return res.status(200).json({ ok: true, ...draft, invoice });
+  }
+  if (action === "logReminder") {
+    const invoice = await invoiceToRemind(body.id);
+    const to = String(body.to || "").trim().slice(0, 40);
+    const updated = await recordInvoiceReminder(invoice.id, { via: "whatsapp", to: to ? [to] : [], sentAt: new Date().toISOString() });
+    return res.status(200).json({ ok: true, invoice: updated });
+  }
   // "Ready for collection" email, offered when a repair is marked Repaired.
   if (action === "readyEmailDraft" || action === "sendReadyEmail") {
     const ticket = await getTicketById(body.ticketId);
@@ -255,11 +271,12 @@ async function createAndDeliverInvoice(req, res) {
     return res.status(200).json({ ok: true, ...(await testSender(body.id)), senders: await listSenders() });
   }
   if (action === "email") {
-    const invoice = await getInvoiceById(body.id);
+    const invoice = body.reminder ? await invoiceToRemind(body.id) : await getInvoiceById(body.id);
     // The email's "View invoice" button opens the PDF.
     const invoiceUrl = publicInvoiceUrl(req, invoice.token) + "&format=pdf";
     const sent = await sendInvoiceMail({ ...body, invoice, invoiceUrl });
-    const updated = await recordInvoiceEmail(invoice.id, sent);
+    let updated = await recordInvoiceEmail(invoice.id, sent);
+    if (body.reminder) updated = await recordInvoiceReminder(invoice.id, { via: "email", to: sent.to, sentAt: sent.sentAt });
     return res.status(200).json({ ok: true, sent, invoice: updated, invoiceUrl });
   }
   if (action === "delete") {
@@ -317,6 +334,14 @@ async function createAndDeliverInvoice(req, res) {
   });
 }
 
+
+// Checked against the saved invoice, so a customer who paid a minute ago on
+// another device isn't chased.
+async function invoiceToRemind(id) {
+  const invoice = await getInvoiceById(id);
+  if (Number(invoice.balanceDue || 0) <= 0.004) throw new Error(`Invoice ${invoice.number} has no balance due, so there's nothing to remind the customer about.`);
+  return invoice;
+}
 
 const READY_NOTE = "Ready-for-collection email sent to";
 
