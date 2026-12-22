@@ -491,12 +491,13 @@ installed to a home screen and opened offline.
 
 ```
 index.html                 # markup (Prices + Check In views)
-assets/style.css           # styling (mobile-first, dark theme)
+assets/style*.css          # styling (mobile-first), in the order index.html lists them
 assets/app.js              # CSV fetch + parse + catalog merge + Prices UI
 assets/prices-admin.js     # Settings → Repair prices bulk editor
 assets/inventory.js        # Inventory tab UI and stock list loader
-assets/intake.js           # device check-in UI (talks to Apps Script backend)
-assets/dashboard.js        # Dashboard, Targets, Expenses, and Reminders tabs
+assets/intake.js           # Repairs tab and check-in; its parts are assets/intake-*.js
+assets/dashboard.js        # Dashboard, Targets, Expenses, Reminders; parts in dashboard-*.js
+assets/orin.js             # Sorin chat; its parts are assets/orin-*.js (orin-bar.js = search bar)
 api/inventory.js           # Vercel API for inventory reads
 api/prices.js              # Vercel API for the price catalog (public reads)
 lib/prices.js              # price catalog queries

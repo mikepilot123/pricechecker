@@ -9,6 +9,10 @@
 //   /                     attach a repair status (outside text fields or in Sorin's composer)
 //   /                     saved shortcuts (outside text fields; in Sorin’s chat box typing / lists them)
 //   Esc                   closes the bar
+//
+// The bar has its own conversation with Sorin, separate from the chat's, so the two can
+// work at the same time. Closing the bar doesn't stop its answer: it carries on, says so
+// when it's done, and is there when the bar is opened again (Stop cancels it).
 (() => {
   "use strict";
   const API = () => window.RPC_ORIN_API;
@@ -63,6 +67,8 @@
     return el;
   }
 
+  const besideChat = () => window.RPC_CURRENT_VIEW === "orin" && window.matchMedia("(min-width: 1200px)").matches;
+
   function openBar() {
     if (!available()) return;
     ensureBar();
@@ -72,12 +78,15 @@
     bar.useRepair = true;
     bar.query = "";
     $("orinBar").hidden = false;
+    // Beside the Sorin chat on a computer, it's a side panel: the chat stays usable (style-forecast.css).
+    $("orinBar").querySelector(".orin-bar-panel").setAttribute("aria-modal", String(!besideChat()));
     document.body.classList.add("orin-bar-open");
     const input = $("orinBarInput");
     input.value = "";
-    input.disabled = false;
+    input.readOnly = !!bar.running;
     $("orinBar").querySelector("[data-bar-mic]").hidden = !Recognition;
-    if (threadLive()) renderThread();
+    if (bar.running) renderThread(true);
+    else if (threadLive()) renderThread();
     else { bar.thread = null; hideAnswer(); }
     renderContext();
     refreshRecords("");
@@ -88,7 +97,6 @@
 
   function closeBar() {
     if (!bar.open) return;
-    bar.running?.abort();
     bar.open = false;
     clearTimeout(bar.timer);
     bar.seq++;
@@ -211,6 +219,7 @@
   function onBarClick(e) {
     if (e.target.closest("[data-bar-close]")) { closeBar(); return; }
     if (e.target.closest("[data-bar-mic]")) { toggleBarDictation(); return; }
+    if (e.target.closest("[data-bar-stop]")) { bar.running?.abort(); return; }
     if (e.target.closest("[data-bar-new]")) { newThread(); return; }
     if (e.target.closest("[data-bar-drop-ctx]")) { bar.useRepair = false; renderContext(); render(); $("orinBarInput").focus(); return; }
     const item = e.target.closest("[data-bar-item]");
@@ -278,7 +287,7 @@
     const turns = t.turns.map((turn, i) => `
       <div class="orin-bar-turn">
         <p class="orin-bar-q">${esc(turn.q)}</p>
-        ${turn.pending ? `<p class="orin-bar-working"><span class="orin-dots"><i></i><i></i><i></i></span><span>Sorin is working…</span></p>`
+        ${turn.pending ? `<p class="orin-bar-working"><span class="orin-dots"><i></i><i></i><i></i></span><span>Sorin is working…</span><button type="button" class="orin-bar-link" data-bar-stop>Stop</button></p>`
           : `<p class="orin-bar-a${turn.error ? " is-error" : ""}">${esc(turn.a)}</p>`}
         ${!turn.pending && i === t.turns.length - 1 ? `<div class="orin-bar-actions">
           ${(turn.undos || []).map((u, j) => `<button type="button" class="orin-chip orin-undo" data-bar-undo="${j}"><svg class="icon" aria-hidden="true"><use href="#i-undo"></use></svg>Undo: ${esc(u.label || "this change")}</button>`).join("")}
@@ -307,8 +316,10 @@
     const input = $("orinBarInput");
     const controller = new AbortController();
     bar.running = controller;
-    input.disabled = true;
+    input.readOnly = true;
     input.value = "";
+    bar.query = "";
+    bar.items = [];
     $("orinBarList").innerHTML = "";
     if (!threadLive()) bar.thread = { conversationId: "", turns: [], at: Date.now() };
     const turn = { q: question, a: "", pending: true, undos: [], drafts: 0 };
@@ -346,13 +357,10 @@
         }
       }
     } catch (err) {
-      out.error = err.name === "AbortError" ? "" : (err.message || "Sorin couldn't do that.");
+      out.error = err.name === "AbortError" ? "Stopped." : (err.message || "Sorin couldn't do that.");
     }
     bar.running = null;
-    if (!bar.open) return;
-    input.disabled = false;
-    input.value = "";
-    bar.query = "";
+    input.readOnly = false;
     // A request that failed part-way may still have changed something.
     API().changed(out.tools);
     turn.pending = false;
@@ -361,9 +369,17 @@
     if (out.conversationId) bar.thread.conversationId = out.conversationId;
     bar.thread.at = Date.now();
     renderThread();
+    if (!bar.open) {
+      // Closed while it worked: say it's done; the answer waits in the bar.
+      const short = turn.a.replace(/\s+/g, " ");
+      toast(`Sorin (search): ${short.length > 140 ? short.slice(0, 139).trimEnd() + "…" : short} Open Search or ask (${MOD} K) to see it.`, turn.error ? undefined : { tone: "success" });
+      return;
+    }
     refreshRecords("");
     render();
-    input.focus();
+    // Don't take the cursor from someone typing in the chat beside it.
+    const at = document.activeElement;
+    if (!at || at === document.body || $("orinBar").contains(at)) input.focus();
   }
 
   async function onBarUndo(btn) {

@@ -17,7 +17,7 @@
    The prices/intake API and Google Sheet are never touched here — those go
    straight to the network and have their own localStorage fallbacks. */
 
-const VERSION = "cash-intelligence-2";
+const VERSION = "split-1";
 const CACHE = `rpc-shell-${VERSION}`;
 
 // How long any single network request may take before we stop waiting and
@@ -35,16 +35,31 @@ const SHELL = [
   "./",
   "./index.html",
   "./assets/style.css",
+  "./assets/style-repairs.css",
+  "./assets/style-bookings.css",
+  "./assets/style-accounts.css",
+  "./assets/style-invoices.css",
+  "./assets/style-devices.css",
+  "./assets/style-sorin.css",
+  "./assets/style-forecast.css",
   "./assets/device-access.js",
   "./assets/device-search.js",
   "./assets/app.js",
   "./assets/price-catalog.js?v=1",
+  "./assets/dashboard-expenses.js",
+  "./assets/dashboard-reminders.js",
   "./assets/dashboard.js",
   "./assets/agenda.js",
   "./assets/appointments.js",
   "./assets/leads.js",
   "./assets/supplier-contacts.js",
   "./assets/inventory.js",
+  "./assets/intake-media.js",
+  "./assets/intake-invoices.js",
+  "./assets/intake-checkin.js",
+  "./assets/intake-money.js",
+  "./assets/intake-expenses.js",
+  "./assets/intake-collection.js",
   "./assets/intake.js",
   "./assets/invoice.js",
   "./lib/invoice-pdf.js",
@@ -59,6 +74,9 @@ const SHELL = [
   "./assets/form-drafts.js",
   "./assets/forecast.js",
   "./assets/predictive.js",
+  "./assets/orin-voice.js",
+  "./assets/orin-parts.js",
+  "./assets/orin-settings.js",
   "./assets/orin.js",
   "./assets/sorin-intelligence.js",
   "./assets/intel.js",
