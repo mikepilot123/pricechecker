@@ -220,6 +220,7 @@
               <div><h2 id="orinTitle">Sorin</h2><p>Your intelligent business assistant</p></div>
             </div>
             <div class="orin-controls">
+              <button type="button" class="ghost-btn orin-bar-open orin-bar-page" data-orin-bar-open title="Search, or ask a second Sorin while this chat keeps going (Ctrl/Cmd+K)" aria-label="Search or ask"><svg class="icon"><use href="#i-search"></use></svg><span class="orin-bar-page-label">Search or ask</span><kbd class="orin-kbd" aria-hidden="true">${/Mac|iPhone|iPad/i.test(navigator.platform || "") ? "⌘" : "Ctrl"} K</kbd></button>
               <button type="button" class="ghost-btn orin-icon-btn orin-speak-btn" id="orinSpeakBtn" aria-pressed="false" hidden><svg class="icon"><use href="#i-speaker"></use></svg></button>
               <button type="button" class="ghost-btn orin-owner" id="orinOwner"></button>
               <button type="button" class="ghost-btn" id="orinIntelligenceBtn" title="Sorin's findings, forecasts and watchlist" hidden>Findings</button>
