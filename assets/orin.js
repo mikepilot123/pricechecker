@@ -35,7 +35,7 @@
 
   const TOOL_LABELS = {
     search_repairs: "Searching repairs", get_repair: "Reading the repair", work_in_progress: "Checking work in progress",
-    customer_history: "Looking up the customer", price_lookup: "Checking prices", inventory_lookup: "Checking stock",
+    customer_history: "Looking up the customer", price_lookup: "Checking prices", price_categories: "Checking the price list", merge_price_categories: "Merging the categories", move_price_models: "Moving the devices", rename_price_model: "Renaming the device", rename_price_option: "Renaming the repair", remove_price: "Removing the price", edit_saved_search: "Updating saved searches", inventory_lookup: "Checking stock",
     upcoming_appointments: "Checking appointments", supplier_contacts: "Checking the supplier list", add_supplier_contact: "Adding the supplier", update_supplier_contact: "Updating the supplier", remove_supplier_contact: "Removing the supplier", open_reminders: "Checking reminders", agenda: "Checking the agenda", leads_overview: "Reviewing leads",
     business_summary: "Calculating the period's figures", outstanding_balances: "Totalling balances owed",
     expense_breakdown: "Breaking down expenses", cash_position: "Checking cash and bank", repair_profitability: "Working out repair profitability",
@@ -1329,7 +1329,8 @@
     create_lead: ["leads"], update_lead: ["leads"], add_lead_note: ["leads"],
     add_supplier_contact: ["supplierContacts"], update_supplier_contact: ["supplierContacts"], remove_supplier_contact: ["supplierContacts"],
     set_parts_order_status: ["partsOrders"],
-    update_price: ["prices"], create_price: ["prices"],
+    update_price: ["prices"], create_price: ["prices"], merge_price_categories: ["prices"], move_price_models: ["prices"],
+    rename_price_model: ["prices"], rename_price_option: ["prices"], remove_price: ["prices"], edit_saved_search: ["prices"],
     update_inventory: ["inventory"], create_inventory_item: ["inventory"],
     edit_invoice: ["invoices"],
     log_expenses: ["expenses"], log_expense: ["expenses"],
@@ -1342,6 +1343,7 @@
     repairPayment: ["tickets", "invoices", "accounting"], checkIn: ["tickets"], expenseNew: ["expenses"],
     repair: ["tickets"], reminderNew: ["reminders"], reminder: ["reminders"], appointmentNew: ["appointments"], appointment: ["appointments"],
     leadNew: ["leads"], lead: ["leads"], supplierContactNew: ["supplierContacts"], supplierContact: ["supplierContacts"], supplierContactRemoved: ["supplierContacts"], parts: ["partsOrders"], price: ["prices"], stock: ["inventory"],
+    priceCategory: ["prices"], priceModelRenamed: ["prices"], priceOptionRenamed: ["prices"], priceModelRemoved: ["prices"], priceSearch: ["prices"],
   };
   const AREA_RELOADS = {
     agenda: () => window.dispatchEvent(new Event("rpc-enter-agenda")),
