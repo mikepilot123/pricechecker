@@ -99,6 +99,7 @@ export function deriveBrand(name, tabKey) {
   const n = name.toLowerCase();
   if (n.startsWith("ipad")) return "iPad";
   if (n.startsWith("iphone")) return "iPhone";
+  if (n.startsWith("apple watch") || n.startsWith("iwatch")) return "Apple Watch";
   if (n.startsWith("pixel")) return "Pixel";
   if (tabKey === "techno" || n.startsWith("techno") || n.startsWith("tecno")) return "Techno";
   if (tabKey === "samsung" || n.startsWith("samsung")) return "Samsung";

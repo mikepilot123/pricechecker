@@ -1,4 +1,4 @@
-import { TABS, rowsToModels, deriveBrand, priceModelKey, mergePriceOverrides, fetchTab } from "./price-catalog.js?v=1";
+import { TABS, rowsToModels, deriveBrand, priceModelKey, mergePriceOverrides, fetchTab } from "./price-catalog.js?v=2";
 
 /* ============================================================
    Repair Price Checker
@@ -245,6 +245,8 @@ function renderInfo() {
 
 function buildChips() {
   const brands = ["all", ...new Set(MODELS.map((m) => m.brand))];
+  // The chosen category was merged or renamed away: show everything, not an empty list.
+  if (!brands.includes(activeBrand)) activeBrand = "all";
   const labels = { all: "All", iPhone: "iPhone", iPad: "iPad", Pixel: "Pixel", Techno: "Techno", Samsung: "Samsung", Other: "Other" };
   els.chips.innerHTML = "";
   brands.forEach((b) => {

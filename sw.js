@@ -17,7 +17,7 @@
    The prices/intake API and Google Sheet are never touched here — those go
    straight to the network and have their own localStorage fallbacks. */
 
-const VERSION = "split-1";
+const VERSION = "prices-2";
 const CACHE = `rpc-shell-${VERSION}`;
 
 // How long any single network request may take before we stop waiting and
@@ -45,7 +45,7 @@ const SHELL = [
   "./assets/device-access.js",
   "./assets/device-search.js",
   "./assets/app.js",
-  "./assets/price-catalog.js?v=1",
+  "./assets/price-catalog.js?v=2",
   "./assets/dashboard-expenses.js",
   "./assets/dashboard-reminders.js",
   "./assets/dashboard.js",
