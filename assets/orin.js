@@ -90,8 +90,22 @@
   let statusRequestId = 0;
   let statusLoading = false;
   let intelligence;
-  let conversationId = "";
-  let busy = null; // AbortController while answering
+  // ---- Chats: several can be working at once ---------------------------------------
+  // `chat` is the one on screen. Leaving it while Sorin is still working (or with a card
+  // still to save) parks it in `parked`: its messages move off the page, where its answer
+  // keeps filling in, and come back when it's opened again.
+  const newChat = () => ({
+    conversationId: "", title: "",
+    busy: null, // AbortController while answering
+    reading: false, // busy with a PDF, which can't be stopped
+    answering: null, // settles when the answer in progress has finished or stopped
+    unseen: false, // finished while another chat was on screen
+    owner: false, // asked in Admin Mode: only shown again in Admin Mode
+    asked: [], recall: 0, // earlier questions, for the up arrow
+    page: null, nodes: null, // what it was about and its messages, while parked
+  });
+  let chat = newChat();
+  const parked = new Set();
   let pageContext = null;
   let replyQuote = "";
 
@@ -115,7 +129,7 @@
   let lastWarm = 0;
   function warm() {
     const now = Date.now();
-    if (now - lastWarm < 60000 || busy || !credential()) return;
+    if (now - lastWarm < 60000 || chat.busy || !credential()) return;
     lastWarm = now;
     post({ action: "warm" }).catch(() => { lastWarm = 0; });
   }
@@ -231,6 +245,7 @@
             </div>
           </header>
           <div class="orin-banner" id="orinBanner" hidden></div>
+          <div class="orin-parked" id="orinParked" role="group" aria-label="Other chats" hidden></div>
           <div class="orin-thread" id="orinThread" aria-live="polite"></div>
           <form class="orin-composer" id="orinForm" autocomplete="off">
             <div class="orin-context" id="orinContext" hidden></div>
@@ -322,13 +337,14 @@
       if (opt) pickMention(Number(opt.dataset.mention));
     });
     $("orinMentions").addEventListener("click", (e) => { const b = e.target.closest("[data-unmention]"); if (b) { mentions.splice(Number(b.dataset.unmention), 1); renderMentions(); $("orinInput").focus(); } });
-    $("orinStop").addEventListener("click", () => { busy?.abort(); stopSpeaking(); });
+    $("orinStop").addEventListener("click", () => { chat.busy?.abort(); stopSpeaking(); });
     $("orinMic").addEventListener("click", toggleDictation);
     $("orinSpeakBtn").addEventListener("click", () => { unlockSpeech(); setSpeakAll(!speakAll); });
     $("orinMic").hidden = !Recognition;
     $("orinSpeakBtn").hidden = !synth;
     setSpeakAll(speakAll);
-    $("orinNew").addEventListener("click", () => { stopDictation(true); stopSpeaking(); conversationId = ""; askedHistory = []; recallIndex = 0; renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
+    $("orinNew").addEventListener("click", () => { stopDictation(true); stopSpeaking(); startChat(); renderEmpty(); $("orinInput").focus(); closeHistoryOnPhone(); });
+    $("orinParked").addEventListener("click", onParkedClick);
     $("orinOwner").addEventListener("click", toggleOwner);
     intelligence = window.RPC_MOUNT_SORIN_INTELLIGENCE?.($("orinIntelligenceBtn"), post, ownerPin);
     $("orinSettingsBtn").addEventListener("click", openSettings);
@@ -747,8 +763,6 @@
   // Outside a text box: "/" (repair statuses are found by typing them after "@").
   const isQuickReplyKey = (e) => e.key === "/" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing;
   // Questions asked in this chat, newest last — ↑ in an empty box brings the last one back to edit.
-  let askedHistory = [];
-  let recallIndex = 0;
   // A repair is shown by its customer's name (what people say), with the repair
 // number only as a fallback; the pick itself still carries the exact repair id.
   // What a picked reference shows as ("@Reminders", "@Anita Singh", "@INV-000256" …).
@@ -1060,18 +1074,18 @@
     return false;
   }
   function recallKeydown(e) {
-    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !askedHistory.length) return false;
+    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !chat.asked.length) return false;
     const input = $("orinInput");
-    const recalled = recallIndex < askedHistory.length && input.value === askedHistory[recallIndex];
+    const recalled = chat.recall < chat.asked.length && input.value === chat.asked[chat.recall];
     if (e.key === "ArrowUp") {
       if (input.value && !recalled) return false;
-      recallIndex = recalled ? Math.max(0, recallIndex - 1) : askedHistory.length - 1;
+      chat.recall = recalled ? Math.max(0, chat.recall - 1) : chat.asked.length - 1;
     } else {
       if (!recalled) return false;
-      recallIndex = Math.min(askedHistory.length, recallIndex + 1);
+      chat.recall = Math.min(chat.asked.length, chat.recall + 1);
     }
     e.preventDefault();
-    input.value = askedHistory[recallIndex] ?? "";
+    input.value = chat.asked[chat.recall] ?? "";
     input.setSelectionRange(input.value.length, input.value.length);
     autosize();
     return true;
@@ -1129,7 +1143,8 @@
     const question = String(textArg ?? input.value).trim();
     const spoken = !!opts.voiceMode;
     unlockSpeech();
-    if (!question || busy) return { raw: "", error: busy ? "Sorin is still answering." : "" };
+    const mine = chat; // stays this chat, even if another one is opened meanwhile
+    if (!question || mine.busy) return { raw: "", error: mine.busy ? "Sorin is still answering." : "" };
     const think = $("orinThinkHarder");
     renderThinkControl();
     const thinkHarder = !spoken && !think.disabled && think.checked;
@@ -1142,8 +1157,10 @@
     const mentioned = editing ? (opts.mentions?.length ? opts.mentions : undefined) : takeMentions();
     const quote = editing ? opts.quote || "" : replyQuote;
     if (!editing) setReplyQuote("");
-    askedHistory.push(question);
-    recallIndex = askedHistory.length;
+    mine.asked.push(question);
+    mine.recall = mine.asked.length;
+    mine.title ||= question;
+    if (ownerPin()) mine.owner = true;
     if (textArg == null) { input.value = ""; autosize(); window.RPC_DRAFTS?.clearInput("orinInput"); }
     const userEl = addUserMessage(question, { quote, mentions: mentioned });
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Thinking…</span></p>`, "is-streaming");
@@ -1154,24 +1171,23 @@
     const drafts = [];
     const undos = [];
     const toolsRun = new Set();
-    busy = new AbortController();
+    const controller = mine.busy = new AbortController();
     let finishAnswer;
-    answering = new Promise((resolve) => { finishAnswer = resolve; });
-    $("orinSend").hidden = true;
-    $("orinStop").hidden = false;
+    mine.answering = new Promise((resolve) => { finishAnswer = resolve; });
+    chatsChanged();
     let renderQueued = false;
     const paint = () => {
       renderQueued = false;
       body.innerHTML = renderMarkdown(splitNext(raw).body);
       const thread = $("orinThread");
-      if (thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140) thread.scrollTop = thread.scrollHeight;
+      if (mine === chat && thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140) thread.scrollTop = thread.scrollHeight;
     };
     try {
       const res = await fetch(ORIN_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId, thinkHarder, editFrom: editing ? opts.editFrom || undefined : undefined, page: spoken || mentioned || quote ? { ...(pageContext || {}), ...(spoken ? { voice: true } : {}), ...(mentioned ? { mentions: mentioned } : {}), ...(quote ? { replyQuote: quote } : {}) } : pageContext }),
-        signal: busy.signal,
+        body: JSON.stringify({ pin: credential(), ownerPin: ownerPin() || undefined, action: "ask", question, conversationId: mine.conversationId, thinkHarder, editFrom: editing ? opts.editFrom || undefined : undefined, page: spoken || mentioned || quote ? { ...(pageContext || {}), ...(spoken ? { voice: true } : {}), ...(mentioned ? { mentions: mentioned } : {}), ...(quote ? { replyQuote: quote } : {}) } : pageContext }),
+        signal: controller.signal,
       });
       const type = res.headers.get("content-type") || "";
       if (!type.includes("text/event-stream")) {
@@ -1193,7 +1209,7 @@
           if (!line.trim()) continue;
           const event = JSON.parse(line);
           if (event.type === "meta") {
-            if (event.userMessageId) userEl.dataset.msgId = event.userMessageId; meta = event; conversationId = event.conversationId; keepOwnerPin(); working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
+            if (event.userMessageId) userEl.dataset.msgId = event.userMessageId; meta = event; if (mine.conversationId !== event.conversationId) { mine.conversationId = event.conversationId; loadConversations(); } keepOwnerPin(); working.textContent = event.tier === "advanced" ? "Analysing…" : "Thinking…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "text") { raw += event.delta; opts.onText?.(event.delta); if (!renderQueued) { renderQueued = true; requestAnimationFrame(paint); } }
           else if (event.type === "restart") { raw = ""; drafts.length = 0; paint(); working.textContent = "Taking a closer look…"; opts.onStatus?.(working.textContent); }
           else if (event.type === "tool") { toolsRun.add(event.name); working.textContent = (TOOL_LABELS[event.name] || "Looking things up") + "…"; opts.onStatus?.(working.textContent); }
@@ -1208,7 +1224,7 @@
       const { body: answerText, next } = splitNext(raw);
       answerEl.insertAdjacentHTML("beforeend", footerHtml(meta));
       // Only the newest answer offers next steps.
-      $("orinThread").querySelectorAll(".orin-next").forEach((el) => el.remove());
+      (answerEl.parentNode || answerEl).querySelectorAll(".orin-next").forEach((el) => el.remove());
       answerEl.insertAdjacentHTML("beforeend", nextChipsHtml(next, toolsRun));
       answerEl.dataset.raw = answerText;
       for (const { type, draft } of drafts) answerEl.appendChild(type === "changeDraft" ? moneyChangeCard(draft) : expenseCard(draft));
@@ -1216,8 +1232,8 @@
       addSaveAll(answerEl);
       // Something needs the person (a card to save, Save all): bring it into view.
       const needsYou = answerEl.querySelector(".orin-save-all, .orin-expense-card");
-      if (needsYou) revealInThread(needsYou, answerEl.querySelector(".orin-expense-card"));
-      if (!spoken && speakAll && answerText.trim()) speak(answerText, answerEl.querySelector("[data-speak]"));
+      if (needsYou && mine === chat) revealInThread(needsYou, answerEl.querySelector(".orin-expense-card"));
+      if (!spoken && mine === chat && speakAll && answerText.trim()) speak(answerText, answerEl.querySelector("[data-speak]"));
       if (meta.budget && status) {
         status.budget = status.role === "owner" ? meta.budget : { ...status.budget, level: meta.budget.level, message: meta.budget.message, exhausted: meta.budget.exhausted };
         if (status.role === "owner") status.advancedAvailable = meta.budget.advancedAllowed;
@@ -1235,10 +1251,11 @@
         if (raw) paint();
         // Admin Mode timed out between two messages: the conversation is kept. Unlock and
         // the same message is sent again in it, so nothing is lost.
-        if (err.code === "needsAdminMode" && conversationId) {
+        if (err.code === "needsAdminMode" && mine.conversationId) {
           answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">Admin Mode switched off on this device, and this conversation needs it. Turn it back on to carry on — your message will be sent again.</p><div class="orin-suggestions"><button type="button" class="orin-chip" data-admin-resume>Turn on Admin Mode and continue</button></div>`);
           answerEl.querySelector("[data-admin-resume]").onclick = async () => {
             if (!(await unlockOwner())) return;
+            if (mine !== chat) return;
             userEl.remove();
             answerEl.remove();
             send(question);
@@ -1246,8 +1263,8 @@
           return { raw: "", error: err.message };
         }
         // The conversation went away (deleted, or from another mode): the next question starts a new one.
-        const lost = /^Conversation not found/.test(err.message || "") && conversationId;
-        if (lost) { conversationId = ""; loadConversations(); }
+        const lost = /^Conversation not found/.test(err.message || "") && mine.conversationId;
+        if (lost) { mine.conversationId = ""; loadConversations(); }
         answerEl.insertAdjacentHTML("beforeend", `<p class="orin-error">${lost ? "That conversation isn't available any more — ask again and Sorin will start a new one." : esc(err.message || "Sorin couldn't answer.")}</p>`);
       }
       if (/owner PIN/i.test(err.message || "")) refreshStatus();
@@ -1256,11 +1273,8 @@
       // Even a stopped or failed answer may already have changed something.
       sorinChanged([...toolsRun]);
       answerEl.classList.remove("is-streaming");
-      busy = null;
-      answering = null;
+      chatFinished(mine);
       finishAnswer();
-      $("orinSend").hidden = false;
-      $("orinStop").hidden = true;
     }
   }
 
@@ -1268,13 +1282,14 @@
   // Edit on one of the person's messages: stops Sorin if it's still answering,
   // turns the bubble into a box, and Send replaces that message — and every
   // message after it, here and in the saved conversation — with the new wording.
-  let answering = null; // settles when the answer in progress has finished or stopped
   async function startEdit(msgEl) {
     if (!msgEl || msgEl.classList.contains("is-editing")) return;
-    if (busy) {
-      busy.abort();
+    const mine = chat;
+    if (mine.busy) {
+      mine.busy.abort();
       stopSpeaking();
-      await answering?.catch(() => {});
+      await mine.answering?.catch(() => {});
+      if (mine !== chat) return;
     }
     $("orinThread").querySelectorAll(".orin-msg-user.is-editing").forEach(cancelEdit);
     msgEl.classList.add("is-editing");
@@ -1303,7 +1318,8 @@
   async function resendEdit(msgEl) {
     const text = msgEl.querySelector(".orin-edit-box textarea")?.value.trim() || "";
     if (!text) { msgEl.querySelector(".orin-edit-box textarea")?.focus(); return; }
-    if (busy) { busy.abort(); await answering?.catch(() => {}); }
+    const mine = chat;
+    if (mine.busy) { mine.busy.abort(); await mine.answering?.catch(() => {}); if (mine !== chat) return; }
     const editFrom = msgEl.dataset.msgId || "";
     const quote = msgEl.dataset.quote || "";
     let mentions;
@@ -1564,7 +1580,7 @@
   } = window.RPC_ORIN_PARTS.voice({
     $, LS_SPEAK, ORIN_URL, TOOL_LABELS, addMessage, autosize, esc, footerHtml, loadConversations,
     payloadType, post, refreshStatus, renderMarkdown, send, sorinChanged, store, syncShortcut,
-    get conversationId() { return conversationId; }, set conversationId(v) { conversationId = v; },
+    get chat() { return chat; },
     get dictation() { return dictation; }, set dictation(v) { dictation = v; },
     get pageContext() { return pageContext; }, set pageContext(v) { pageContext = v; },
     get speakAll() { return speakAll; }, set speakAll(v) { speakAll = v; },
@@ -1584,8 +1600,8 @@
     $, ORIN_URL, addMessage, addUserMessage, autosize, credential, esc, loadConversations,
     ownerPin, post, renderMarkdown, sorinChanged, takeMentions,
     get attachedPdf() { return attachedPdf; }, set attachedPdf(v) { attachedPdf = v; },
-    get busy() { return busy; }, set busy(v) { busy = v; },
-    get conversationId() { return conversationId; }, set conversationId(v) { conversationId = v; },
+    chatFinished, chatsChanged,
+    get chat() { return chat; },
     get status() { return status; }, set status(v) { status = v; },
   });
 
@@ -1667,43 +1683,157 @@
     }
   }
 
+  // ---- Moving between chats --------------------------------------------------------
+  const chatFor = (id) => (!id ? null : chat.conversationId === id ? chat : [...parked].find((c) => c.conversationId === id) || null);
+  // What was asked in Admin Mode is only shown again in Admin Mode.
+  const mayShow = (c) => !c.owner || !!ownerPin();
+  function chatsChanged() {
+    $("orinSend").hidden = !!chat.busy && !chat.reading;
+    $("orinSend").disabled = !!chat.busy && chat.reading;
+    $("orinStop").hidden = !chat.busy || chat.reading;
+    const box = $("orinParked");
+    const others = [...parked].filter(mayShow);
+    box.hidden = !others.length;
+    box.innerHTML = others.map((c) => {
+      const state = c.busy ? "Working" : c.unseen ? "Ready" : "To save";
+      return `<span class="orin-parked-chat${c.unseen ? " is-ready" : ""}">
+        <button type="button" class="orin-parked-open" data-parked="${[...parked].indexOf(c)}" title="${esc(c.title)}">${c.busy ? `<span class="orin-dots" aria-hidden="true"><i></i><i></i><i></i></span>` : ""}<b>${state}</b><span>${esc(c.title || "Chat")}</span></button>
+        ${c.busy ? "" : `<button type="button" class="orin-parked-close" data-parked-close="${[...parked].indexOf(c)}" aria-label="Close ${esc(c.title || "chat")}">×</button>`}</span>`;
+    }).join("");
+    renderConversations();
+  }
+  // Takes the chat off the screen, keeping it if there's something to come back to.
+  function leaveChat() {
+    setReplyQuote("");
+    closeReplyMenu();
+    const thread = $("orinThread");
+    if (chat.busy || thread.querySelector(".orin-expense-card")) {
+      chat.page = pageContext;
+      chat.nodes = document.createElement("div");
+      chat.nodes.append(...thread.childNodes);
+      parked.add(chat);
+    }
+    thread.innerHTML = "";
+  }
+  function startChat() {
+    leaveChat();
+    chat = newChat();
+    chatsChanged();
+  }
+  function showParked(c) {
+    if (!parked.has(c) || !mayShow(c)) return;
+    stopDictation(true);
+    stopSpeaking();
+    leaveChat();
+    parked.delete(c);
+    chat = c;
+    c.unseen = false;
+    const thread = $("orinThread");
+    thread.append(...c.nodes.childNodes);
+    c.nodes = null;
+    pageContext = c.page;
+    renderContext();
+    thread.scrollTop = thread.scrollHeight;
+    chatsChanged();
+    closeHistoryOnPhone();
+  }
+  // An answer (or PDF) ended. In another chat, say so and leave it waiting there.
+  function chatFinished(c) {
+    c.busy = null;
+    c.reading = false;
+    if (parked.has(c)) {
+      c.unseen = true;
+      if (mayShow(c)) window.RPC_TOAST?.(`Sorin finished: “${c.title.length > 60 ? c.title.slice(0, 59).trimEnd() + "…" : c.title}”. Open it at the top of the chat.`, { tone: "success" });
+    }
+    chatsChanged();
+  }
+  // Admin Mode switched off: nothing asked in it stays on this page.
+  function forgetChats() {
+    parked.clear();
+    chat = newChat();
+    chatsChanged();
+  }
+  function onParkedClick(e) {
+    const open = e.target.closest("[data-parked]");
+    const close = e.target.closest("[data-parked-close]");
+    const c = [...parked][Number((open || close)?.dataset[open ? "parked" : "parkedClose"])];
+    if (!c) return;
+    if (open) { showParked(c); return; }
+    if (c.nodes.querySelector(".orin-expense-card") && !confirm("Close this chat? It has a card that hasn't been saved.")) return;
+    parked.delete(c);
+    chatsChanged();
+  }
+
   // ---- Conversations --------------------------------------------------------------
+  let conversationRows = null; // null: not loaded
+  let conversationsSeq = 0;
   async function loadConversations() {
+    if (!$("orinConversations")) return;
+    const seq = ++conversationsSeq;
+    let rows = null;
+    try { rows = (await post({ action: "conversations", query: $("orinSearch").value.trim() })).conversations; } catch (_) { /* the list stays empty */ }
+    if (seq !== conversationsSeq) return;
+    conversationRows = rows;
+    renderConversations();
+  }
+  function renderConversations() {
     const list = $("orinConversations");
     if (!list) return;
-    try {
-      const { conversations } = await post({ action: "conversations", query: $("orinSearch").value.trim() });
-      list.innerHTML = conversations.length
-        ? conversations.map((c) => `<div class="orin-conv${c.id === conversationId ? " is-active" : ""}" data-conv="${esc(c.id)}">
-            <button type="button" class="orin-conv-open" data-open="${esc(c.id)}">${esc(c.title || "Conversation")}</button>
-            <button type="button" class="orin-conv-del" data-del="${esc(c.id)}" aria-label="Delete conversation">×</button></div>`).join("")
-        : `<p class="orin-conv-empty">No conversations yet.</p>`;
-    } catch (_) { list.innerHTML = ""; }
+    if (!conversationRows) { list.innerHTML = ""; return; }
+    list.innerHTML = conversationRows.length
+      ? conversationRows.map((c) => {
+        const here = chatFor(c.id);
+        const state = here?.busy ? `<span class="orin-dots" role="img" aria-label="Sorin is working"><i></i><i></i><i></i></span>` : here?.unseen ? `<span class="orin-conv-ready">Ready</span>` : "";
+        return `<div class="orin-conv${c.id === chat.conversationId ? " is-active" : ""}" data-conv="${esc(c.id)}">
+            <button type="button" class="orin-conv-open" data-open="${esc(c.id)}">${esc(c.title || "Conversation")}</button>${state}
+            <button type="button" class="orin-conv-del" data-del="${esc(c.id)}" aria-label="Delete conversation">×</button></div>`;
+      }).join("")
+      : `<p class="orin-conv-empty">No conversations yet.</p>`;
   }
   async function onConversationClick(e) {
     const del = e.target.closest("[data-del]");
     if (del) {
-      if (!confirm("Delete this conversation?")) return;
-      await post({ action: "deleteConversation", id: del.dataset.del }).catch(() => {});
-      if (del.dataset.del === conversationId) { conversationId = ""; renderEmpty(); }
+      const id = del.dataset.del;
+      if (!confirm(chatFor(id)?.busy ? "Sorin is still working in this conversation. Stop and delete it?" : "Delete this conversation?")) return;
+      const gone = chatFor(id);
+      if (gone) {
+        parked.delete(gone);
+        gone.busy?.abort();
+        await gone.answering?.catch(() => {});
+      }
+      await post({ action: "deleteConversation", id }).catch(() => {});
+      if (gone && gone === chat) { $("orinThread").innerHTML = ""; startChat(); renderEmpty(); }
+      else chatsChanged();
       loadConversations();
       return;
     }
     const open = e.target.closest("[data-open]");
-    if (!open || busy) return;
-    openConversationById(open.dataset.open);
+    if (open) openConversationById(open.dataset.open);
   }
   // Shows an earlier conversation in the chat (the list's tap, and the command bar's "open in chat").
+  let openSeq = 0;
   async function openConversationById(id) {
-    if (!id || busy) return;
+    if (!id) return;
+    const seq = ++openSeq;
+    // Already on this page and still working, or waiting to be read or saved: show that, not the saved copy.
+    const showLive = () => {
+      const live = chatFor(id);
+      if (live && live === chat && (live.busy || $("orinThread").querySelector(".orin-expense-card"))) { closeHistoryOnPhone(); return true; }
+      if (live && parked.has(live) && mayShow(live)) { showParked(live); return true; }
+      return false;
+    };
+    if (showLive()) return;
+    const from = chat;
     try {
       const { messages } = await post({ action: "conversation", id });
-      setReplyQuote("");
-      closeReplyMenu();
-      conversationId = id;
-      askedHistory = messages.filter((m) => m.role === "user").map((m) => m.content);
-      recallIndex = askedHistory.length;
-      $("orinThread").innerHTML = "";
+      // Another chat was opened while this one loaded.
+      if (seq !== openSeq || from !== chat || showLive()) return;
+      stopSpeaking();
+      startChat();
+      chat.conversationId = id;
+      chat.title = messages.find((m) => m.role === "user")?.content || "";
+      chat.asked = messages.filter((m) => m.role === "user").map((m) => m.content);
+      chat.recall = chat.asked.length;
       for (const m of messages) {
         if (m.role === "user") addUserMessage(m.content, { quote: m.meta?.page?.replyQuote || "", mentions: m.meta?.page?.mentions, id: m.meta?.live ? "" : m.id });
         else {
@@ -1738,7 +1868,7 @@
     $, ORIN_URL, closeReplyMenu, esc, loadConversations, modelName, ownerPin, playClip, post,
     refreshStatus, renderEmpty, renderThinkControl, setNotesPanel, setOwnerPin, setReplyQuote,
     stopSpeaking, unlockSpeech,
-    get conversationId() { return conversationId; }, set conversationId(v) { conversationId = v; },
+    forgetChats,
     get lastSupplierScan() { return lastSupplierScan; }, set lastSupplierScan(v) { lastSupplierScan = v; },
     get notesPanel() { return notesPanel; }, set notesPanel(v) { notesPanel = v; },
     get status() { return status; }, set status(v) { status = v; },
@@ -1814,10 +1944,11 @@
     shell();
     window.RPC_ORIN_CONTEXT = null;
     const ctx = raw ? { view: raw.view, agendaDay: raw.view === "agenda" ? $("agenda-day")?.value : undefined, repairId: raw.repairId, customer: raw.customer || undefined, customerPhone: raw.customerPhone || undefined, customerChannel: raw.customerChannel || undefined } : null;
-    pageContext = ctx && (ctx.repairId || ctx.customer || (ctx.view && ctx.view !== "orin")) ? ctx : null;
     // Opened about a specific record ("Ask Sorin" on a repair or a customer's
     // conversation): a fresh conversation, not whatever was being discussed before.
-    if ((pageContext?.repairId || pageContext?.customer) && !busy) { conversationId = ""; $("orinThread").innerHTML = ""; }
+    // (One still working carries on; it's at the top of the chat.)
+    if (ctx?.repairId || ctx?.customer) startChat();
+    pageContext = ctx && (ctx.repairId || ctx.customer || (ctx.view && ctx.view !== "orin")) ? ctx : null;
     renderContext();
     await refreshStatus();
     if (!$("orinThread").querySelector(".orin-msg")) renderEmpty();
@@ -2164,11 +2295,10 @@
     voiceError,
     // "Ask Sorin about this" from the command bar: a fresh chat about this page or repair, with the question sent.
     async askInChat({ question, view = "", repairId = "", mentions: picks = [] }) {
-      if (busy) { window.RPC_TOAST?.("Sorin is still answering — try again in a moment."); return; }
       openChat({ fresh: true, focus: false });
       await new Promise((r) => setTimeout(r, 80));
       await enterOrin({ view, repairId });
-      conversationId = "";
+      if (chat.busy || chat.conversationId) startChat();
       mentions = picks.slice(0, 6).map((m) => ({ ...m, hint: "" }));
       renderMentions();
       send(question);

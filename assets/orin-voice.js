@@ -380,8 +380,11 @@
       el.insertAdjacentHTML("beforeend", footerHtml({ model: live.model, tier: "", reason: "Live voice", costUsd: 0 }));
       el.dataset.raw = assistant;
     }
-    post({ action: "liveSave", conversationId: app.conversationId, user, assistant, model: live.model })
-      .then((r) => { if (r.conversationId) app.conversationId = r.conversationId; loadConversations(); })
+    const chat = app.chat;
+    chat.title ||= user;
+    if (app.status?.role === "owner") chat.owner = true;
+    post({ action: "liveSave", conversationId: chat.conversationId, user, assistant, model: live.model })
+      .then((r) => { if (r.conversationId) chat.conversationId = r.conversationId; loadConversations(); })
       .catch(() => {});
   }
 

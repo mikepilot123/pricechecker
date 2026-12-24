@@ -45,7 +45,7 @@
   }
   function openPartsPdfPicker({ auto = false } = {}) {
     if (!partsPdfGate()) return;
-    if (app.busy) { window.RPC_TOAST?.("Sorin is still answering."); return; }
+    if (app.chat.busy) { window.RPC_TOAST?.("Sorin is still answering."); return; }
     partsPdfAuto = auto;
     $("orinAttachInput").value = "";
     $("orinAttachInput").click();
@@ -67,7 +67,7 @@
   // A PDF chosen with the paperclip or dropped on the chat: checked, then attached (or sent at once for "Parts PDF").
   function acceptPartsPdf(file, { auto = false } = {}) {
     if (!partsPdfGate()) return;
-    if (app.busy) { window.RPC_TOAST?.("Sorin is still answering."); return; }
+    if (app.chat.busy) { window.RPC_TOAST?.("Sorin is still answering."); return; }
     if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) { window.RPC_TOAST?.("Sorin only takes PDF files."); return; }
     if (file.size > PARTS_PDF_MAX_BYTES) { window.RPC_TOAST?.("That PDF is over 2.5MB — compress or split it, then try again."); return; }
     if (auto) { sendPartsPdf(file, $("orinInput").value.trim()); return; }
@@ -121,7 +121,7 @@
 
   async function sendPartsPdf(file, note = "") {
     if (!partsPdfGate()) return { raw: "", error: "PDF upload isn't available right now." };
-    if (app.busy) return { raw: "", error: "Sorin is still answering." };
+    if (app.chat.busy) return { raw: "", error: "Sorin is still answering." };
     app.attachedPdf = null;
     renderAttachments();
     const input = $("orinInput");
@@ -134,8 +134,12 @@
     userEl.querySelector(".orin-user-foot")?.remove(); // a re-send needs the file again
     userEl.querySelector(".orin-user-text").insertAdjacentHTML("afterend", `<p class="orin-attach-line"><svg class="icon" aria-hidden="true"><use href="#i-receipt"></use></svg>${esc(file.name)} · ${esc(fileSize(file.size))}</p>`);
     const answerEl = addMessage("assistant", `<div class="orin-body"></div><p class="orin-working"><span class="orin-dots"><i></i><i></i><i></i></span><span class="orin-working-text">Reading ${esc(file.name)}…</span></p>`, "is-streaming");
-    app.busy = new AbortController();
-    $("orinSend").disabled = true;
+    const chat = app.chat; // stays this chat, even if another one is opened meanwhile
+    chat.busy = new AbortController();
+    chat.reading = true;
+    chat.owner = true;
+    chat.title ||= `${userText} (${file.name})`;
+    app.chatsChanged();
     try {
       const [pdfBase64, documentUrl] = await Promise.all([readPdfBase64(file), uploadPartsPdf(file).catch(() => "")]);
       const { draft } = await post({ action: "readPartsPdf", pdfBase64, fileName: file.name, documentUrl, hint: note });
@@ -146,19 +150,18 @@
         ? `I read **${draft.fileName || file.name}**${draft.vendor ? ` from **${draft.vendor}**` : ""}: ${n} part${n === 1 ? "" : "s"}, US$${total.toFixed(2)} in all${draft.taxAmount ? ` (US$${Number(draft.taxAmount).toFixed(2)} tax split across the parts)` : ""}. Check them below, link each part to its repair, and save — nothing is recorded until you do.`
         : `I couldn't find any parts in **${draft.fileName || file.name}**. Add them below and save, or try another PDF.`;
       answerEl.innerHTML = `<div class="orin-body">${renderMarkdown(intro)}</div>`;
-      answerEl.appendChild(partsShipmentCard(draft, { mentioned, userText: `${userText} [PDF: ${file.name}]` }));
+      answerEl.appendChild(partsShipmentCard(draft, { chat, mentioned, userText: `${userText} [PDF: ${file.name}]` }));
       return { raw: intro };
     } catch (err) {
       answerEl.classList.remove("is-streaming");
       answerEl.innerHTML = `<p class="orin-error">${esc(err.message || "The PDF couldn't be read.")}</p><div class="orin-suggestions"><button type="button" class="orin-chip" data-parts-pdf>Try another PDF</button></div>`;
       return { raw: "", error: err.message };
     } finally {
-      app.busy = null;
-      $("orinSend").disabled = false;
+      app.chatFinished(chat);
     }
   }
 
-  function partsShipmentCard(draft, { mentioned = [], userText = "" } = {}) {
+  function partsShipmentCard(draft, { chat = app.chat, mentioned = [], userText = "" } = {}) {
     const repairs = draft.repairs || [];
     const byId = new Map(repairs.map((r) => [r.id, r]));
     const mentionedIds = mentioned.filter((m) => m.type === "repair" && m.id).map((m) => String(m.id));
@@ -359,8 +362,8 @@
         window.RPC_TOAST?.("Parts shipment saved.", { tone: "success" });
         sorinChanged(["partsOrders", "expenses", "tickets"]);
         // Kept in the conversation like any other turn.
-        post({ action: "liveSave", conversationId: app.conversationId, user: userText, assistant: receipt, model: "parts-pdf" })
-          .then((r) => { if (r.conversationId) app.conversationId = r.conversationId; loadConversations(); }).catch(() => {});
+        post({ action: "liveSave", conversationId: chat.conversationId, user: userText, assistant: receipt, model: "parts-pdf" })
+          .then((r) => { if (r.conversationId) chat.conversationId = r.conversationId; loadConversations(); }).catch(() => {});
       } catch (e) {
         err.textContent = e.message || "The shipment couldn't be saved.";
         err.hidden = false;

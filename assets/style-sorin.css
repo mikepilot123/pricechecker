@@ -11,6 +11,16 @@
 .orin-conv-open { flex: 1; min-width: 0; text-align: left; padding: 8px 10px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .orin-conv-del { border: 0; background: none; color: var(--text-dim); font-size: 1.1rem; padding: 4px 8px; cursor: pointer; visibility: hidden; }
 .orin-conv:hover .orin-conv-del, .orin-conv.is-active .orin-conv-del { visibility: visible; }
+.orin-conv .orin-dots { flex: none; }
+.orin-conv-ready { flex: none; font-size: 0.74rem; font-weight: 700; color: var(--orin-ink); }
+.orin-parked { display: flex; flex: none; gap: 6px; padding: 8px 12px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.orin-parked[hidden] { display: none; }
+.orin-parked-chat { display: inline-flex; flex: none; align-items: center; max-width: 260px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); }
+.orin-parked-chat.is-ready { border-color: var(--orin); background: var(--orin-soft); }
+.orin-parked-open { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 34px; padding: 4px 12px; border: 0; background: none; font: inherit; font-size: 0.84rem; color: inherit; cursor: pointer; }
+.orin-parked-open b { flex: none; color: var(--orin-ink); }
+.orin-parked-open > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orin-parked-close { flex: none; min-height: 34px; padding: 0 12px 0 4px; border: 0; background: none; font-size: 1.1rem; color: var(--text-dim); cursor: pointer; }
 .orin-conv-empty { color: var(--text-dim); font-size: 0.88rem; margin: 6px 4px; }
 .orin-main { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); overflow: hidden; }
 .orin-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); }

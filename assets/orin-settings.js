@@ -96,7 +96,7 @@
       window.dispatchEvent(new Event("rpc-owner-mode-change"));
       await refreshStatus();
       // What the owner was told stays with Admin Mode: staff start afresh.
-      app.conversationId = "";
+      app.forgetChats();
       renderEmpty();
       loadConversations();
       return;
