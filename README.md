@@ -238,6 +238,19 @@ transfer (recorded on the repair and its invoice and deposited on the Account
 tab). Collected no-fix repairs move to Completed Repairs → No Fix, with any
 older repairs marked plain "No Fix".
 
+**Payments** are kept one by one, each with its date, amount, method and an
+optional staff note. *Record payment* (a repair's Device details, or a row on
+the Invoices tab) opens the same window from both places: the payments so far,
+to correct or remove, and a form for a new one, which can be dated in the past.
+A payment on an invoice covering several repairs goes to the ones that still
+owe. The repair's amount paid, the invoice's Payment Made and the Accounting
+tab entry follow, and the invoice (PDF and customer link) lists every payment
+under **Payments Received**. A paid amount changed anywhere else (check-in,
+pickup, the dashboard, Sorin) is logged with that day's date. Payments from
+before this existed were dated once from each repair's activity history, i.e.
+the day they were entered; ones with no history show no date until one is
+added. See `lib/payment-log.js` and `lib/payments.js`.
+
 **Refunds** are logged from the *Refund* button in the footer of a repair's
 Device details (WhatsApp now sits beside the phone number). It first asks
 **Full refund** (everything the client paid) or **Partial refund** (enter the
@@ -246,7 +259,7 @@ say for a screen — and the diagnosis found a different issue so they don't go
 ahead. Then choose cash or bank transfer and give a reason; tick *Cancel the
 repair* to close it, its charge becoming whatever the client keeps paying
 (e.g. a diagnostic fee). The amount paid on the repair and its invoice goes
-down, the refund is listed under Payment and in the activity log, and the
+down, the refund is listed with the payments and in the activity log, and the
 money is withdrawn on the Account tab (cash from cash on hand, a transfer from
 the bank) — not counted as an expense. Refunding a repair that was already
 picked up lowers its charge, and that month's sales, by the refund.

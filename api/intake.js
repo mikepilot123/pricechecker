@@ -39,6 +39,8 @@ import { accountSummary } from "../lib/card-payments.js";
 import { cashCountDays, saveCashCount, deleteCashCount } from "../lib/cash-counts.js";
 import * as heldMoney from "../lib/held-money.js";
 import { listBankTransactions, bankAccountSummary, addBankTransaction, updateBankTransaction, deleteBankTransaction, addCashDepositToBank, depositRepairPayment, refundRepairPayment } from "../lib/bank-transactions.js";
+import { listPayments, recordPayment, updatePayment, deletePayment } from "../lib/payments.js";
+import { linkAccountEntry } from "../lib/payment-log.js";
 import { listPartsOrders, addPartsOrder, updatePartsOrder, deletePartsOrder, renamePartsShipment, setPartsShipmentPaymentStatus } from "../lib/parts-orders.js";
 import { extractPartsFromPdf } from "../lib/parts-order-extraction.js";
 import { scrubTicket, scrubTickets, scrubPartsOrder, scrubPartsOrders, stripSupplierFields } from "../lib/supplier-privacy.js";
@@ -243,7 +245,9 @@ export default async function handler(req, res) {
     if (action === "update") {
       const before = body.depositToAccount ? await getTicketById(body.id) : null;
       // Refunds only go through the "refund" action, which validates them.
+      // Likewise the activity line of a recorded payment.
       delete body._refund;
+      delete body._paymentLog;
       const ticket = await updateTicket(body);
       // Only what was newly collected goes to the account, never the total
       // paid so far — earlier payments were deposited when they were taken.
@@ -284,6 +288,7 @@ export default async function handler(req, res) {
           device: ticket.device,
           reason: refund.reason,
         });
+        if (withdrawal) await linkAccountEntry(ticket.id, withdrawal.id, -refund.amount).catch(() => {});
         accountWithdrawal = withdrawal ? { ok: true, withdrawal } : null;
       } catch (err) {
         accountWithdrawal = { ok: false, error: String(err?.message || err) };
@@ -295,6 +300,13 @@ export default async function handler(req, res) {
         invoiceSync = { changed: false, error: String(syncError?.message || syncError) };
       }
       return res.status(200).json({ ok: true, ticket: await forDevice(ticket, scrubTicket), refund, accountWithdrawal, invoiceSync });
+    }
+    // The dated payments behind a repair's or invoice's paid amount
+    // (lib/payments.js).
+    const paymentActions = { listPayments, recordPayment, updatePayment, deletePayment };
+    if (Object.hasOwn(paymentActions, action)) {
+      const done = await paymentActions[action](body);
+      return res.status(200).json({ ok: true, ...done, tickets: await forDevice(done.tickets, scrubTickets) });
     }
     if (action === "delete") {
       return res.status(200).json({ ok: true, deletedId: await deleteTicket(body) });
@@ -622,6 +634,7 @@ async function depositForRepair(ticket, method, amount) {
       issues: ticket.issues,
       device: ticket.device,
     });
+    if (deposit) await linkAccountEntry(ticket.id, deposit.id, deposit.amount).catch(() => {});
     return deposit ? { ok: true, deposit } : null;
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };

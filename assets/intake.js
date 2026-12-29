@@ -2098,6 +2098,8 @@
 
   $("ticketModalBody").addEventListener("click", (e) => {
     const pencilBtn = e.target.closest("[data-edit-field]");
+    // What was paid is a list of dated payments, so it's changed there.
+    if (pencilBtn?.dataset.editField === "amountPaid") { recordTicketPayment(); return; }
     if (pencilBtn) { startInlineEdit(pencilBtn.closest(".ticket-detail-row"), pencilBtn.dataset.editField); return; }
     const saveBtn = e.target.closest("[data-save-field]");
     if (saveBtn) { saveInlineEdit(saveBtn.closest(".ticket-detail-row"), saveBtn.dataset.saveField); return; }
@@ -3225,8 +3227,8 @@
     paymentActionsHtml, recordTicketPayment, refreshAccountTab, refundButtonHtml,
     reportAccountDeposits, ticketBalance,
   } = window.RPC_INTAKE_PARTS.money({
-    $, FINAL_TICKET_STATUSES, NO_FIX_COLLECTED, PARTS_STATUSES, api, esc, fmtDate, formatMoney,
-    mergeTicket, normalizeTicket, openTicketModal, parseHistoryEntries, refreshBalanceDueRow,
+    $, FINAL_TICKET_STATUSES, NO_FIX_COLLECTED, PARTS_STATUSES, api, esc, formatMoney,
+    mergeTicket, normalizeTicket, openTicketModal, refreshBalanceDueRow,
     render, renderDetailRowStatic, renderStatusChips, roundMoney, syncLinkedInvoiceFromRepair,
     toast,
     get TECHNICIANS() { return TECHNICIANS; }, set TECHNICIANS(v) { TECHNICIANS = v; },

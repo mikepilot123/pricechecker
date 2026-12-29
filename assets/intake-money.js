@@ -3,8 +3,8 @@
 // `app` is what it needs from there; names read as app.x can change or are set up later.
 (window.RPC_INTAKE_PARTS ||= {}).money = (app) => {
   const {
-    $, FINAL_TICKET_STATUSES, NO_FIX_COLLECTED, PARTS_STATUSES, api, esc, fmtDate, formatMoney,
-    mergeTicket, normalizeTicket, openTicketModal, parseHistoryEntries, refreshBalanceDueRow,
+    $, FINAL_TICKET_STATUSES, NO_FIX_COLLECTED, PARTS_STATUSES, api, esc, formatMoney,
+    mergeTicket, normalizeTicket, openTicketModal, refreshBalanceDueRow,
     render, renderDetailRowStatic, renderStatusChips, roundMoney, syncLinkedInvoiceFromRepair,
     toast,
   } = app;
@@ -125,166 +125,66 @@
     });
   }
 
-  // ---- Record a payment from Device details -----------------------------------
-  // The client pays some or all of what's owed: Amount paid goes up on the
-  // repair (and its invoice, which the server keeps in step), and the money
-  // is deposited on the Account tab — cash to cash on hand, a bank transfer to
-  // the bank account. Only the amount just received is deposited; earlier
-  // payments were deposited when they were taken.
-  function recordPaymentButtonHtml(ticket) {
-    const balance = ticketBalance(ticket);
-    if (!(balance > 0)) return "";
-    return `<button type="button" class="primary-btn ticket-record-payment-btn" data-record-payment>
-      <svg class="icon"><use href="#i-cash"></use></svg><span>Record payment</span><small>${esc(formatMoney(balance))} due</small>
-    </button>`;
-  }
+  // ---- Payments in Device details ---------------------------------------------
+  // The dated payments, under Payment, with the button to record another. The
+  // window itself is assets/payments.js, shared with the Invoices tab.
+  const paymentLogs = new Map(); // ticket id → { stamp, payments }
+  const paymentStamp = (t) => `${t.currentVersion}|${t.amountPaid}`;
 
-  // Record payment under Payment, with any past refunds listed below it.
-  // (Refund itself is a footer button — see refundButtonHtml.)
   function paymentActionsHtml(ticket) {
-    return `${recordPaymentButtonHtml(ticket)}${refundListHtml(ticket)}`;
+    const due = ticketBalance(ticket);
+    const known = paymentLogs.get(ticket.id);
+    if (!known || known.stamp !== paymentStamp(ticket)) loadPaymentLog(ticket);
+    return `<div id="ticketPaymentLog">${known ? window.RPC_PAYMENTS.listHtml(known.payments) : `<p class="ops-empty">Loading payments…</p>`}</div>
+      <button type="button" class="${due > 0 ? "primary-btn" : "ghost-btn"} ticket-record-payment-btn" data-record-payment>
+        <svg class="icon"><use href="#i-cash"></use></svg><span>${due > 0 ? "Record payment" : "Edit payments"}</span>${due > 0 ? `<small>${esc(formatMoney(due))} due</small>` : ""}
+      </button>`;
   }
 
-  // Resolves to { amount, method } once staff confirm, or null if they back out.
-  function askPaymentReceived(ticket) {
-    let modal = $("recordPayModal");
-    if (!modal) {
-      modal = document.createElement("div");
-      modal.id = "recordPayModal";
-      modal.className = "modal-backdrop";
-      modal.hidden = true;
-      modal.innerHTML = `
-        <div class="modal-panel pickup-pay-panel" role="dialog" aria-modal="true" aria-labelledby="recordPayTitle">
-          <div class="modal-header">
-            <div><p class="modal-eyebrow">Payment</p><h3 id="recordPayTitle">Record a payment</h3></div>
-            <button type="button" class="modal-close" data-record-pay-cancel aria-label="Close"><svg class="icon"><use href="#i-xmark"></use></svg></button>
-          </div>
-          <div class="modal-body">
-            <p class="empty-sub" id="recordPaySub"></p>
-            <div class="pickup-pay-sums" id="recordPaySums"></div>
-            <label class="field-label" for="recordPayAmount">Amount received</label>
-            <input id="recordPayAmount" class="text-input record-pay-amount" type="number" inputmode="decimal" min="0" step="0.01" />
-            <p class="field-hint" id="recordPayAmountHint"></p>
-            <p class="field-label">How did they pay?</p>
-            <div class="pickup-pay-methods" role="radiogroup" aria-label="Payment method">
-              <button type="button" class="pickup-pay-method" role="radio" aria-checked="false" data-record-method="cash"><svg class="icon"><use href="#i-cash"></use></svg>Cash</button>
-              <button type="button" class="pickup-pay-method" role="radio" aria-checked="false" data-record-method="transfer"><svg class="icon"><use href="#i-receipt"></use></svg>Bank transfer</button>
-            </div>
-            <p class="field-hint">Recorded as paid on the repair and its invoice, and deposited on the Accounting tab — cash to cash on hand, a bank transfer to the bank account.</p>
-            <p class="field-error" id="recordPayError" hidden></p>
-          </div>
-          <div class="modal-footer"><div class="form-actions">
-            <button type="button" class="ghost-btn" data-record-pay-cancel>Cancel</button>
-            <button type="button" class="primary-btn" id="recordPayConfirm" disabled><svg class="icon"><use href="#i-check"></use></svg><span></span></button>
-          </div></div>
-        </div>`;
-      document.body.appendChild(modal);
-    }
-    const balance = ticketBalance(ticket);
-    $("recordPaySub").textContent = `${ticket.customerName || "Customer"} · ${ticket.device || "Device"} · #${ticket.id || ""}`;
-    $("recordPaySums").innerHTML = `
-      <div><span>Repair cost</span><strong>${esc(formatMoney(ticket.repairCost || 0))}</strong></div>
-      <div><span>Paid so far</span><strong>${esc(formatMoney(ticket.amountPaid || 0))}</strong></div>
-      <div class="is-due"><span>Balance due</span><strong>${esc(formatMoney(balance))}</strong></div>`;
-    const amountInput = $("recordPayAmount");
-    const confirmBtn = $("recordPayConfirm");
-    const error = $("recordPayError");
-    amountInput.value = balance.toFixed(2);
-    error.hidden = true;
-    let method = "";
-
-    // The amount as entered, or null when it isn't a payment that can be taken.
-    const enteredAmount = () => {
-      const raw = String(amountInput.value || "").trim();
-      if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) return null;
-      const amount = roundMoney(Number(raw));
-      return amount > 0 && amount <= balance ? amount : null;
+  async function loadPaymentLog(ticket) {
+    const show = (html) => {
+      const el = $("ticketPaymentLog");
+      if (el && app.currentModalTicket?.id === ticket.id) el.innerHTML = html;
     };
-    const refresh = () => {
-      const amount = enteredAmount();
-      const left = amount == null ? balance : roundMoney(balance - amount);
-      $("recordPayAmountHint").textContent = amount == null
-        ? `Enter an amount up to the ${formatMoney(balance)} balance.`
-        : left > 0 ? `${formatMoney(left)} will still be owed after this.` : "This pays the balance in full.";
-      confirmBtn.querySelector("span").textContent = amount == null ? "Record payment" : `Record ${formatMoney(amount)} payment`;
-      confirmBtn.disabled = !method || amount == null;
-    };
-    amountInput.oninput = refresh;
-
-    const methods = modal.querySelectorAll("[data-record-method]");
-    methods.forEach((btn) => {
-      btn.classList.remove("active");
-      btn.setAttribute("aria-checked", "false");
-      btn.onclick = () => {
-        method = btn.dataset.recordMethod;
-        methods.forEach((b) => {
-          b.classList.toggle("active", b === btn);
-          b.setAttribute("aria-checked", b === btn ? "true" : "false");
-        });
-        refresh();
-      };
-    });
-    refresh();
-    modal.hidden = false;
-    amountInput.focus();
-    amountInput.select();
-    return new Promise((resolve) => {
-      const finish = (value) => {
-        modal.hidden = true;
-        document.removeEventListener("keydown", onKey, true);
-        resolve(value);
-      };
-      const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); finish(null); } };
-      document.addEventListener("keydown", onKey, true);
-      modal.querySelectorAll("[data-record-pay-cancel]").forEach((b) => { b.onclick = () => finish(null); });
-      confirmBtn.onclick = () => {
-        const amount = enteredAmount();
-        if (method && amount != null) finish({ amount, method });
-      };
-    });
-  }
-
-  async function recordTicketPayment() {
-    const ticket = app.currentModalTicket;
-    if (!ticket) return;
-    const payment = await askPaymentReceived(ticket);
-    if (!payment) return;
-    const btn = document.querySelector("#ticketRecordPayment [data-record-payment]");
-    if (btn) btn.disabled = true;
     try {
-      const res = await api({
-        action: "update",
-        id: ticket.id,
-        amountPaid: roundMoney((Number(ticket.amountPaid) || 0) + payment.amount),
-        paymentMethod: payment.method,
-        cardType: "",
-        depositToAccount: true,
-      });
+      const res = await api({ action: "listPayments", ticketId: ticket.id });
+      if (!res.ok) throw new Error(res.error || "Rejected");
+      paymentLogs.set(ticket.id, { stamp: paymentStamp(ticket), payments: res.payments });
+      show(window.RPC_PAYMENTS.listHtml(res.payments));
+    } catch (err) {
+      show(`<p class="ops-empty">Couldn't load the payments: ${esc(err.message)}</p>`);
+    }
+  }
+
+  window.RPC_PAYMENTS_HOST = {
+    toast,
+    async request(body) {
+      const res = await api(body);
       if (!res.ok) throw new Error(res.error || "Save failed");
-      mergeTicket(res.ticket);
-      const updated = app.TICKETS.find((t) => t.id === ticket.id) || normalizeTicket(res.ticket);
-      if (app.currentModalTicket && app.currentModalTicket.id === ticket.id) {
-        app.currentModalTicket = updated;
+      return res;
+    },
+    // After any change: the repairs, the open Device details, the Invoices
+    // tab and the Accounting tab all show it.
+    applied(res) {
+      (res.tickets || []).forEach((t) => { paymentLogs.delete(t.id); mergeTicket(t); });
+      if (res.tickets?.length) render();
+      const current = app.currentModalTicket;
+      if (current && res.tickets?.some((t) => t.id === current.id)) {
+        app.currentModalTicket = app.TICKETS.find((t) => t.id === current.id) || current;
         refreshPaymentRows();
       }
-      render();
-      await app.settleInvoiceForTicket(ticket.id);
-      const left = ticketBalance(updated);
-      const deposit = res.accountDeposit;
-      if (deposit && !deposit.ok) {
-        reportAccountDeposits([deposit]);
-      } else {
-        if (deposit) refreshAccountTab();
-        toast(
-          `${formatMoney(payment.amount)} payment recorded${deposit ? ` and deposited to ${accountDepositPlace(deposit.deposit)}` : ""}. ` +
-            (left > 0 ? `${formatMoney(left)} still owed.` : "Paid in full."),
-          { tone: "info", duration: 4000 }
-        );
-      }
-    } catch (err) {
-      if (btn) btn.disabled = false;
-      toast(`Couldn't record the payment: ${err.message}. Nothing was deposited — check your connection and try again.`);
-    }
+      if (res.accountDeposit?.ok || res.accountChanged) refreshAccountTab();
+      if (res.invoice) window.RPC_INVOICE?.updateInList(res.invoice);
+    },
+  };
+
+  function recordTicketPayment() {
+    const ticket = app.currentModalTicket;
+    if (!ticket) return;
+    window.RPC_PAYMENTS.open({ ticketId: ticket.id }, {
+      sub: `${ticket.customerName || "Customer"} · ${ticket.device || "Device"}`,
+      total: ticket.repairCost, paid: ticket.amountPaid,
+    });
   }
 
   // Redraws Amount paid, Paid by, Balance due and the Record payment button
@@ -310,17 +210,6 @@
   // tab (cash from cash on hand, a transfer from the bank) — as a withdrawal
   // that isn't counted as an expense.
   const REFUND_METHOD_LABELS = { cash: "Cash", transfer: "Bank transfer" };
-  const REFUND_LOG_RE = /^Refunded TT\$([\d.]+) by (cash|bank transfer) — (.*?)(?:;|$)/;
-
-  /** Past refunds, newest first, read back from the activity log. */
-  function ticketRefunds(ticket) {
-    return parseHistoryEntries(ticket.history)
-      .map((entry) => {
-        const m = REFUND_LOG_RE.exec(entry.msg);
-        return m ? { when: entry.when, amount: Number(m[1]), method: m[2], reason: m[3] } : null;
-      })
-      .filter(Boolean);
-  }
 
   // In the footer, always shown so staff know where refunds live; it can only
   // be used once the client has paid something.
@@ -382,13 +271,6 @@
         if (option && !option.disabled) finish(option.dataset.refundKind);
       };
     });
-  }
-
-  function refundListHtml(ticket) {
-    const refunds = ticketRefunds(ticket);
-    if (!refunds.length) return "";
-    return `<ul class="ticket-refund-list" aria-label="Refunds">${refunds.map((r) => `
-      <li><strong>${esc(formatMoney(r.amount))} refunded</strong> <span>by ${esc(r.method)} · ${esc(fmtDate(r.when))}</span><p>${esc(r.reason)}</p></li>`).join("")}</ul>`;
   }
 
   // Resolves to { amount, method, reason, closeAs } once staff confirm, or

@@ -57,7 +57,7 @@
   // (the "View invoice" link in emails opens the same PDF).
   let pdfModule = null;
   function loadPdfModule() {
-    pdfModule ||= import("../lib/invoice-pdf.js?v=1").catch((err) => { pdfModule = null; throw err; });
+    pdfModule ||= import("../lib/invoice-pdf.js?v=2").catch((err) => { pdfModule = null; throw err; });
     return pdfModule;
   }
 
@@ -220,9 +220,15 @@
             <div class="inv-totals">
               <div><span>Sub Total</span><span id="invSubTotal"></span></div>
               <div class="inv-strong"><span>Total</span><span id="invTotal"></span></div>
-              <label class="inv-paid"><span>Payment Made</span><span class="inv-paid-value">(-) <input id="invPaymentMade" class="inv-inline inv-inline-num" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" aria-label="Payment made" /></span></label>
+              <label class="inv-paid"><span>Payment Made</span><span class="inv-paid-value">(-) <span id="invPaidTotal"></span><input id="invPaymentMade" class="inv-inline inv-inline-num" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" aria-label="Payment made" /></span></label>
               <div class="inv-due"><span>Balance Due</span><span id="invBalanceDue"></span></div>
             </div>
+
+            <section class="inv-payments" id="invPayments" hidden>
+              <div class="inv-payments-head"><p>Payments Received</p>
+                <button type="button" class="ghost-btn" data-inv-payments><svg class="icon"><use href="#i-cash"></use></svg><span>Record or edit payments</span></button></div>
+              <div id="invPaymentsList"></div>
+            </section>
 
             <section class="inv-notes">
               <p class="inv-muted-label">Notes</p>
@@ -266,6 +272,16 @@
       updateEditorTotals();
     });
     modal.querySelector("#invPaymentMade").addEventListener("input", updateEditorTotals);
+    modal.querySelector("[data-inv-payments]").addEventListener("click", () => {
+      const current = editing;
+      if (!current?.invoice.id) return;
+      openPayments(current.invoice, (saved) => {
+        if (editing !== current) return;
+        // Only the payments: whatever else is being edited stays as typed.
+        current.invoice = { ...current.invoice, payments: saved.payments, paymentMade: saved.paymentMade };
+        renderEditorPayments();
+      });
+    });
     bindCustomerSuggest();
     modal.querySelector("#invNotes").addEventListener("input", (e) => autoGrow(e.target));
     modal.querySelectorAll("[data-inv-save]").forEach((btn) => btn.addEventListener("click", () => saveEditor(btn)));
@@ -282,7 +298,7 @@
       });
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !modal.hidden) { e.stopPropagation(); closeEditor(); }
+      if (e.key === "Escape" && !modal.hidden && !window.RPC_PAYMENTS?.isOpen()) { e.stopPropagation(); closeEditor(); }
     }, true);
     return modal;
   }
@@ -540,6 +556,26 @@
     })).filter((it) => it.description || it.rate);
   }
 
+  // A saved invoice's Payment Made is the total of its dated payments, changed
+  // in the payments window. A new one can start with a deposit, typed in.
+  function renderEditorPayments() {
+    const { invoice } = editing;
+    const saved = !!invoice.id;
+    $("invPaymentMade").value = num(invoice.paymentMade) || "";
+    $("invPaymentMade").hidden = saved;
+    $("invPaidTotal").textContent = saved ? money(invoice.paymentMade) : "";
+    $("invPayments").hidden = !saved;
+    if (saved) $("invPaymentsList").innerHTML = window.RPC_PAYMENTS.listHtml(invoice.payments || []);
+    updateEditorTotals();
+  }
+
+  function openPayments(inv, onSaved) {
+    window.RPC_PAYMENTS.open({ invoiceId: inv.id }, {
+      sub: `${inv.number} · ${inv.billTo?.name || "Customer"}`, total: totalsOf(inv).total, paid: inv.paymentMade,
+      onChange: (res) => onSaved?.(res.invoice),
+    });
+  }
+
   function updateEditorTotals() {
     const cur = editing?.invoice?.currency || "TTD";
     document.querySelectorAll("#invItems .invoice-item").forEach((row) => {
@@ -659,7 +695,6 @@
     $("invBillName").value = invoice.billTo?.name || "";
     $("invBillPhone").value = invoice.billTo?.phone || "";
     $("invBillEmail").value = invoice.billTo?.email || "";
-    $("invPaymentMade").value = num(invoice.paymentMade) || "";
     $("invNotes").value = invoice.notes || "";
     suggest.devices = [];
     suggest.device = "";
@@ -673,7 +708,7 @@
     (invoice.items || []).forEach(addItemRow);
     if (!(invoice.items || []).length) addItemRow({ description: "", detail: "", qty: 1, rate: "" });
     $("invError").hidden = true;
-    updateEditorTotals();
+    renderEditorPayments();
     updateLogPreview();
     modal.hidden = false;
     modal.querySelector(".invoice-editor-body").scrollTop = 0;
@@ -720,7 +755,8 @@
         email: $("invBillEmail").value.trim(),
       },
       items,
-      paymentMade: num($("invPaymentMade").value),
+      // Changed only through its payments once the invoice exists.
+      ...(editing.invoice.id ? {} : { paymentMade: num($("invPaymentMade").value) }),
       notes: $("invNotes").value,
     };
     const buttons = document.querySelectorAll("#invoiceEditorModal [data-inv-save]");
@@ -843,6 +879,14 @@
     return `<button type="button" class="bal-mark" data-inv-remind="${esc(inv.id)}" aria-label="Send ${who} a payment reminder for invoice ${esc(inv.number)}"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>Remind</button>${note}`;
   }
 
+  // Under the paid amount: when, or how many payments.
+  function paidSummary(inv) {
+    const payments = (inv.payments || []).filter((p) => p.kind === "payment");
+    if (payments.length > 1) return `${payments.length} payments`;
+    if (payments.length) return payments[0].paidOn ? displayDate(payments[0].paidOn) : "No date";
+    return "Payments";
+  }
+
   function renderInvoiceList() {
     if (!$("invList")) return;
     const today = todayYmd();
@@ -912,7 +956,7 @@
         const itemsText = (inv.items || []).map((i) => i.description).filter(Boolean).join(" · ");
         const balanceHtml = t.balanceDue > 0.004
           ? `<span class="bal-pill is-due">${esc(cur)}${esc(money(t.balanceDue))} due</span>
-             <button type="button" class="bal-mark" data-inv-markpaid="${esc(inv.id)}" aria-label="Mark ${who}'s ${esc(cur)}${esc(money(t.balanceDue))} balance as paid"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Mark paid</button>`
+             <button type="button" class="bal-mark" data-inv-payments="${esc(inv.id)}" aria-label="Record a payment from ${who} on invoice ${esc(inv.number)}"><svg class="icon" aria-hidden="true"><use href="#i-cash"></use></svg>Record payment</button>`
           : t.balanceDue < -0.004
             ? `<span class="bal-pill is-credit">${esc(cur)}${esc(money(-t.balanceDue))} over</span>`
             : `<span class="bal-pill is-paid"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Paid</span>`;
@@ -933,7 +977,7 @@
           <span class="inv-money inv-c-amount"><span class="sales-m-label">Amount</span><strong>${esc(cur)}${esc(money(t.total))}</strong></span>
           <span class="inv-money inv-c-paid">
             <span class="sales-m-label">Paid</span>
-            <label class="money-field"><span aria-hidden="true">$</span><input class="sales-amt inv-paid-input" type="text" inputmode="decimal" autocomplete="off" data-inv-paid="${esc(inv.id)}" value="${esc(money(t.paymentMade))}" aria-label="Amount paid on invoice ${esc(inv.number)}" /></label>
+            <button type="button" class="inv-paid-btn" data-inv-payments="${esc(inv.id)}" aria-label="Payments on invoice ${esc(inv.number)}: ${esc(cur)}${esc(money(t.paymentMade))} paid">${esc(money(t.paymentMade))}<small>${esc(paidSummary(inv))}</small></button>
           </span>
           <span class="inv-money inv-c-balance"><span class="sales-m-label">Balance</span>${balanceHtml}</span>
           <span class="inv-c-actions">
@@ -1010,7 +1054,7 @@
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const amt = (v) => num(v).toFixed(2);
-    const lines = [["Invoice date", "Invoice #", "Customer", "Phone", "Email", "Items", "Status", "Due date", "Total (TTD)", "Paid (TTD)", "Balance due (TTD)"]];
+    const lines = [["Invoice date", "Invoice #", "Customer", "Phone", "Email", "Items", "Status", "Due date", "Total (TTD)", "Paid (TTD)", "Balance due (TTD)", "Payments"]];
     let total = 0, paid = 0, balance = 0;
     for (const inv of rows) {
       const t = totalsOf(inv);
@@ -1019,6 +1063,7 @@
         inv.invoiceDate, inv.number, inv.billTo?.name, inv.billTo?.phone, inv.billTo?.email,
         (inv.items || []).map((i) => `${i.description}${num(i.qty) !== 1 ? ` x${num(i.qty)}` : ""} (${money(num(i.qty || 1) * num(i.rate))})`).join("; "),
         invoiceStatus(inv, today).label, inv.dueDate, amt(t.total), amt(t.paymentMade), amt(t.balanceDue),
+        (inv.payments || []).map((p) => `${p.paidOn || "no date"}: ${p.kind === "refund" ? "refund " : ""}${amt(p.amount)}${p.method ? ` ${p.method}` : ""}`).join("; "),
       ]);
     }
     lines.push([]);
@@ -1039,43 +1084,6 @@
     if (i >= 0) list.invoices[i] = { ...list.invoices[i], ...saved };
     else list.invoices.unshift(saved);
     renderInvoiceList();
-  }
-
-  // Paid is edited in place (same as the dashboard's Sales breakdown):
-  // saved on Enter or when the field is left; "Mark paid" settles the
-  // balance. Linked repairs are updated to match.
-  const parseMoney = (raw) => {
-    const cleaned = String(raw ?? "").replace(/[$,\s]/g, "");
-    return cleaned === "" ? NaN : Math.round(Number(cleaned) * 100) / 100;
-  };
-
-  async function saveInvoicePaid(inv, value, { input, button } = {}) {
-    const row = $("invList").querySelector(`[data-inv-open="${CSS.escape(inv.id)}"]`);
-    if (!Number.isFinite(value) || value < 0) {
-      if (input) {
-        const field = input.closest(".money-field") || input;
-        field.classList.add("is-invalid");
-        input.value = input.defaultValue;
-        setTimeout(() => field.classList.remove("is-invalid"), 1500);
-      }
-      return;
-    }
-    if (value === num(inv.paymentMade)) { if (input) input.value = input.defaultValue; return; }
-    row?.classList.add("is-saving");
-    if (button) button.disabled = true;
-    try {
-      const res = await request({ action: "update", id: inv.id, invoice: { paymentMade: value } });
-      replaceInList(res.invoice);
-      const fresh = $("invList").querySelector(`[data-inv-open="${CSS.escape(inv.id)}"]`);
-      fresh?.classList.add("is-saved");
-      setTimeout(() => fresh?.classList.remove("is-saved"), 1200);
-      await syncRepairs(res.invoice);
-    } catch (err) {
-      row?.classList.remove("is-saving");
-      if (input) input.value = input.defaultValue;
-      if (button) button.disabled = false;
-      notify("Couldn't save the payment: " + (err.message || err), "error");
-    }
   }
 
   function newInvoiceDraft() {
@@ -1133,7 +1141,6 @@
         $("invListSelect").focus();
         return;
       }
-      if (e.target.closest(".money-field")) { e.stopPropagation(); return; }
       const emailBtn = e.target.closest("[data-inv-email]");
       if (emailBtn) {
         e.stopPropagation();
@@ -1148,11 +1155,11 @@
         if (inv) window.RPC_EMAIL?.openCompose(inv, { reminder: true, onSent: (sent) => replaceInList(sent) });
         return;
       }
-      const markPaid = e.target.closest("[data-inv-markpaid]");
-      if (markPaid) {
+      const payments = e.target.closest("[data-inv-payments]");
+      if (payments) {
         e.stopPropagation();
-        const inv = byId(markPaid.dataset.invMarkpaid);
-        if (inv) saveInvoicePaid(inv, totalsOf(inv).total, { button: markPaid });
+        const inv = byId(payments.dataset.invPayments);
+        if (inv) openPayments(inv); // the list is refreshed by updateInList
         return;
       }
       const pdf = e.target.closest("[data-inv-pdf]");
@@ -1178,9 +1185,6 @@
       }
       if (row) openEditor(byId(row.dataset.invOpen), { onSaved: (saved) => replaceInList(saved), onDeleted: removeFromList });
     });
-    $("invList").addEventListener("focusin", (e) => {
-      if (e.target.matches(".inv-paid-input")) setTimeout(() => e.target.select(), 0);
-    });
     $("invList").addEventListener("change", (e) => {
       if (e.target.id === "invSelectShown") {
         dismissDeleteConfirmation();
@@ -1196,19 +1200,9 @@
         if (box.checked) list.selected.add(box.dataset.invSelect);
         else list.selected.delete(box.dataset.invSelect);
         updateInvoiceSelection();
-        return;
       }
-      const input = e.target.closest(".inv-paid-input");
-      if (!input) return;
-      const inv = byId(input.dataset.invPaid);
-      if (inv) saveInvoicePaid(inv, parseMoney(input.value), { input });
     });
     $("invList").addEventListener("keydown", (e) => {
-      if (e.target.matches(".inv-paid-input")) {
-        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
-        if (e.key === "Escape") { e.stopPropagation(); e.target.value = e.target.defaultValue; e.target.blur(); }
-        return;
-      }
       if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-inv-open]")) {
         e.preventDefault();
         e.target.click();
@@ -1224,5 +1218,7 @@
   });
 
   window.RPC_INVOICE_CLOSE_EDITOR = closeEditor;
-  window.RPC_INVOICE = { buildPdf, downloadPdf, sharePdf, canSharePdf, renderCard, openEditor, totalsOf, invoiceStatus };
+  window.RPC_INVOICE = { buildPdf, downloadPdf, sharePdf, canSharePdf, renderCard, openEditor, totalsOf, invoiceStatus,
+    // A payment was recorded (assets/payments.js): show it if the invoice is listed.
+    updateInList: (saved) => { if (list.invoices.some((x) => x.id === saved.id)) replaceInList(saved); } };
 })();
