@@ -347,7 +347,7 @@
           if (!line.trim()) continue;
           const event = JSON.parse(line);
           if (event.type === "text") out.text += event.delta;
-          else if (event.type === "restart") { out.text = ""; out.undos = []; out.drafts = 0; }
+          else if (event.type === "restart") { out.text = ""; out.drafts = 0; } // what it already saved keeps its Undo
           else if (event.type === "undo") out.undos.push(event.undo);
           else if (event.type === "expenseDraft" || event.type === "changeDraft") out.drafts++;
           else if (event.type === "tool") out.tools.push(event.name);
