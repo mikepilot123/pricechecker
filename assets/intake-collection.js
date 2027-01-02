@@ -15,15 +15,19 @@
 
   // ---- Devices Under Warranty ---------------------------------------------------
   // Repairs → Devices Under Warranty. A repair fixed and picked up carries the
-  // shop's 60-day warranty (as printed on its invoices), counted from pickup
+  // shop's 14-day warranty (as printed on its invoices; 60 days for repairs
+  // checked in before the change — see lib/tickets.js), counted from pickup
   // (pickedUpAt, set by the server). "Claim warranty" opens a new, free repair
   // for the same client and device, linked back to this one (warrantyOf).
-  const WARRANTY_DAYS = 60;
+  const WARRANTY_DAYS = 14;
+  const OLD_WARRANTY_DAYS = 60;
+  const WARRANTY_CHANGED_AT = Date.parse("2027-01-03T00:00:00-04:00");
   const DAY_MS = 24 * 60 * 60 * 1000;
 
   function warrantyEnds(t) {
     if (t.status !== "Picked Up" || t.warrantyOf || !t.pickedUpAt) return null;
-    const ends = new Date(new Date(t.pickedUpAt).getTime() + WARRANTY_DAYS * DAY_MS);
+    const ends = new Date(new Date(t.pickedUpAt).getTime()
+      + (Date.parse(t.created) < WARRANTY_CHANGED_AT ? OLD_WARRANTY_DAYS : WARRANTY_DAYS) * DAY_MS);
     return isNaN(ends) ? null : ends;
   }
   function warrantyDaysLeft(t) {

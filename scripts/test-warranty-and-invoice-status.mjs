@@ -100,15 +100,27 @@ await test("a warranty claim can't itself be claimed on", async () => {
   assert.match(res.error, new RegExp(`original repair #${fixed.id}`));
 });
 
-await test(`after ${WARRANTY_DAYS} days the warranty has ended`, async () => {
+await test("repairs checked in before the change keep 60 days", async () => {
   const { ticket: old } = await repairs({ action: "add", customerName: "Old Client (fake)", phone: "8680000012", device: "Galaxy S21", issues: "Charging port", repairCost: "350", amountPaid: "350" });
   await repairs({ action: "update", id: old.id, status: "Picked Up" });
-  await sql`UPDATE tickets SET picked_up_at = now() - interval '61 days' WHERE id = ${old.id}`;
+  // Checked in before the change, so this one keeps 60 days.
+  await sql`UPDATE tickets SET created_at = '2026-10-01', picked_up_at = now() - interval '61 days' WHERE id = ${old.id}`;
   const res = await call(intake, { action: "claimWarranty", id: old.id, problem: "Port loose" });
   assert.equal(res.ok, false);
   assert.match(res.error, /warranty on this repair has ended/);
   await sql`UPDATE tickets SET picked_up_at = now() - interval '59 days' WHERE id = ${old.id}`;
   await repairs({ action: "claimWarranty", id: old.id, problem: "Port loose" });
+});
+
+await test(`newer repairs have ${WARRANTY_DAYS} days`, async () => {
+  const { ticket } = await repairs({ action: "add", customerName: "New Client (fake)", phone: "8680000013", device: "Galaxy S22", issues: "Charging port", repairCost: "350", amountPaid: "350" });
+  await repairs({ action: "update", id: ticket.id, status: "Picked Up" });
+  await sql`UPDATE tickets SET created_at = '2027-02-01', picked_up_at = now() - interval '15 days' WHERE id = ${ticket.id}`;
+  const res = await call(intake, { action: "claimWarranty", id: ticket.id, problem: "Port loose" });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /14-day warranty on this repair has ended/);
+  await sql`UPDATE tickets SET picked_up_at = now() - interval '13 days' WHERE id = ${ticket.id}`;
+  await repairs({ action: "claimWarranty", id: ticket.id, problem: "Port loose" });
 });
 
 await test("diagnostic-only jobs have no warranty; a diagnostic plus a real repair does", async () => {

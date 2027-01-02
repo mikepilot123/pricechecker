@@ -265,8 +265,9 @@ the bank) — not counted as an expense. Refunding a repair that was already
 picked up lowers its charge, and that month's sales, by the refund.
 
 **Devices Under Warranty** (Repairs → Devices Under Warranty) lists repairs
-fixed and picked up in the last 60 days — the warranty printed on the shop's
-invoices, counted from pickup — soonest to expire first. *Claim warranty* asks
+fixed and picked up that are still inside the warranty printed on the shop's
+invoices — 14 days from pickup (60 days for repairs checked in before 3 Jan
+2027) — soonest to expire first. *Claim warranty* asks
 what's wrong now and opens a new repair for the same client and device at no
 charge, starting at Received and tagged *Warranty claim · #original* on the
 Repairs list; the claim is noted on the original repair's activity log and
