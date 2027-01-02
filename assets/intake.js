@@ -2548,7 +2548,7 @@
   let formPaymentMethod = "";
   const {
     accessoryItemLabel, accessoryItems, accessoryOtherMissing, accessoryPickerHtml,
-    accessoryTagHtml, applyLogDevicePrefill, buildIssuesString, closeForm,
+    accessoryTagHtml, applyLogDevicePrefill, bindAccessoryTag, buildIssuesString, closeForm,
     confirmAccessoriesReturned, customerFieldsError, deviceColorError, formAccessoriesError,
     formAmountCollected, formInventoryItemKey, handleAccessoryClick, hasAccessoriesToReturn,
     joinIssues, noteAccessoriesReturned, openForm, openFormForClient, parseIssuesString,
@@ -4010,6 +4010,7 @@
       techBtn.onkeydown = (e) => e.stopPropagation();
     }
     bindActivityLogBtn(head.querySelector(".activity-log-btn"), t);
+    bindAccessoryTag(head);
     const moreBtn = head.querySelector("[data-more-issues]");
     if (moreBtn) {
       moreBtn.onclick = (e) => {

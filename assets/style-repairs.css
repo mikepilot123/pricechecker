@@ -311,7 +311,7 @@
 }
 .ticket-device-fallback { width: 30px; height: 30px; stroke-width: 1.6; }
 /* The device photo column. What the client left shows as a green tag under
-   the device name (assets/intake.js accessoryTagHtml). */
+   the device name (assets/intake-checkin.js accessoryTagHtml). */
 .ticket-thumb-col {
   grid-area: thumb;
   position: relative;
@@ -323,6 +323,7 @@
 }
 .ticket-thumb-col .ticket-device-thumb { grid-area: auto; }
 .ticket-accessory-tag {
+  position: relative;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -341,6 +342,49 @@
 .ticket-accessory-tag-label { color: #166534; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; font-size: 0.7rem; }
 .ticket-accessory-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ticket-accessory-item .icon { width: 14px; height: 14px; stroke-width: 2; }
+.ticket-accessory-more {
+  position: relative;
+  min-height: 0;
+  padding: 1px 8px;
+  border: 1px solid #86efac;
+  border-radius: 999px;
+  background: #fff;
+  color: #166534;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+/* A bigger tap target than the small pill it draws. */
+.ticket-accessory-more::after { content: ""; position: absolute; inset: -9px -8px; }
+.ticket-accessory-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+  max-width: min(260px, 70vw);
+  padding: 8px 12px;
+  border: 1px solid #86efac;
+  border-radius: var(--radius-md);
+  background: #ecfdf3;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+}
+/* Bridges the gap so the pointer can move from "+N" onto the list. */
+.ticket-accessory-pop::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 6px; }
+.ticket-accessory-pop .ticket-accessory-item { white-space: normal; }
+.ticket-accessory-pop .icon { flex: none; }
+.ticket-accessory-tag.is-open .ticket-accessory-pop { display: flex; }
+/* The card clips to its rounded corners; let the open list spill past it. */
+.ticket:has(.ticket-accessory-tag.is-open) { overflow: visible; }
+@media (hover: hover) {
+  .ticket-accessory-more:hover ~ .ticket-accessory-pop,
+  .ticket-accessory-pop:hover { display: flex; }
+  .ticket:has(.ticket-accessory-more:hover),
+  .ticket:has(.ticket-accessory-pop:hover) { overflow: visible; }
+}
 .ticket-device-thumb img { display: none; width: 100%; height: 100%; object-fit: contain; padding: 9px; }
 .ticket-device-thumb.has-image img { display: block; }
 .ticket-device-thumb.has-image .ticket-device-fallback { display: none; }

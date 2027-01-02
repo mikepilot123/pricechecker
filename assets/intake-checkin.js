@@ -221,18 +221,49 @@
     Other: "i-acc-other",
   };
 
-  /** The green "Left: Charger · Case" tag under the device name on a repair
-   *  card: each item's icon and name, so what to hand back is clear at a
-   *  glance. Hovering shows the descriptions. Nothing when nothing was left
-   *  or it wasn't recorded. */
+  /** The green "Left: Charger +2" tag under the device name on a repair card:
+   *  the first item's icon and name, then a "+N" button for the rest, which
+   *  shows them on hover or click (bindAccessoryTag). Nothing when nothing
+   *  was left or it wasn't recorded. */
   function accessoryTagHtml(ticket) {
     const items = accessoryItems(ticket.accessories || "");
     if (!items.length) return "";
+    const [first, ...rest] = items;
+    const itemHtml = (item, label) =>
+      `<span class="ticket-accessory-item"><svg class="icon" aria-hidden="true"><use href="#${item.icon}"></use></svg>${esc(label)}</span>`;
     const tip = "Left with device: " + items.map((item) => accessoryItemLabel(item, ": ")).join(" · ");
-    return `<div class="ticket-accessory-tag" title="${esc(tip)}" aria-label="${esc(tip)}">
+    // No title when there is a list to open — the browser tooltip would cover it.
+    const more = rest.length
+      ? `<button type="button" class="ticket-accessory-more" aria-expanded="false" aria-label="${esc(`${rest.length} more left with device: ${rest.map((item) => accessoryItemLabel(item, ": ")).join(", ")}`)}">+${rest.length}</button>
+      <span class="ticket-accessory-pop">${rest.map((item) => itemHtml(item, accessoryItemLabel(item, ": "))).join("")}</span>`
+      : "";
+    return `<div class="ticket-accessory-tag"${rest.length ? "" : ` title="${esc(tip)}"`}>
       <span class="ticket-accessory-tag-label">Left:</span>
-      ${items.map((item) => `<span class="ticket-accessory-item"><svg class="icon" aria-hidden="true"><use href="#${item.icon}"></use></svg>${esc(item.name)}</span>`).join("")}
+      ${itemHtml(first, first.name)}${more}
     </div>`;
+  }
+
+  /** Makes the "+N" in a card's tag open and close. Hover is CSS; a click or
+   *  tap keeps the list open until the next click elsewhere or Escape. None of
+   *  it should also open the repair behind the tag. */
+  function bindAccessoryTag(root) {
+    const button = root.querySelector(".ticket-accessory-more");
+    if (!button) return;
+    const tag = button.closest(".ticket-accessory-tag");
+    const setOpen = (open) => {
+      tag.classList.toggle("is-open", open);
+      button.setAttribute("aria-expanded", String(open));
+      const method = open ? "addEventListener" : "removeEventListener";
+      document[method]("click", onOutside, true);
+      document[method]("keydown", onKey, true);
+    };
+    const onOutside = (e) => { if (!tag.isConnected || !tag.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    button.onclick = () => setOpen(!tag.classList.contains("is-open"));
+    button.onkeydown = (e) => e.stopPropagation();
+    // Taps on the open list stay on the list.
+    tag.querySelector(".ticket-accessory-pop").onclick = (e) => e.stopPropagation();
+    button.addEventListener("click", (e) => e.stopPropagation());
   }
 
   /** True when the repair has things to hand back at pickup. */
@@ -967,7 +998,7 @@
 
   return {
     accessoryItemLabel, accessoryItems, accessoryOtherMissing, accessoryPickerHtml,
-    accessoryTagHtml, applyLogDevicePrefill, buildIssuesString, closeForm,
+    accessoryTagHtml, applyLogDevicePrefill, bindAccessoryTag, buildIssuesString, closeForm,
     confirmAccessoriesReturned, customerFieldsError, deviceColorError, formAccessoriesError,
     formAmountCollected, formInventoryItemKey, handleAccessoryClick, hasAccessoriesToReturn,
     joinIssues, noteAccessoriesReturned, openForm, openFormForClient, parseIssuesString,
