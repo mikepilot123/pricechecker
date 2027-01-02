@@ -485,7 +485,7 @@
 
   // ---- Account sub-tabs ------------------------------------------------------
   // Expenses / Bank account (balance). Sidebar's "Account sections" group on
-  // desktop, in-page pill row on mobile — same split as Appointments/Targets.
+  // desktop, an in-page drop-down on mobile.
   function setAccountPanel(panel) {
     if (window.RPC_DEVICE_ACCESS?.blocksView("account")) return;
     document.querySelectorAll("[data-account-panel-section]").forEach((section) => {
@@ -509,6 +509,21 @@
       closeNavDrawer();
     });
   });
+
+  // The mobile drop-down lists the sidebar's sections and follows them: which
+  // one is open, and which are hidden on this device. Hidden ones are left out
+  // altogether, as some phone pickers show hidden <option>s anyway.
+  const accountSelect = $("accountPanelSelect");
+  const accountButtons = [...document.querySelectorAll(".appt-subnav-btn[data-account-panel]")];
+  function syncAccountSelect() {
+    const shown = accountButtons.filter((btn) => !btn.hidden);
+    accountSelect.replaceChildren(...shown.map((btn) => new Option(btn.textContent.trim(), btn.dataset.accountPanel)));
+    accountSelect.value = shown.find((btn) => btn.classList.contains("active"))?.dataset.accountPanel || "";
+  }
+  accountButtons.forEach((btn) => new MutationObserver(syncAccountSelect)
+    .observe(btn, { attributes: true, attributeFilter: ["class", "hidden"] }));
+  syncAccountSelect();
+  accountSelect.addEventListener("change", () => setAccountPanel(accountSelect.value));
 
   // ---- Repairs sub-tabs -------------------------------------------------------
   // "Existing repairs" (in progress) / "Completed Repairs" (was its own top-level

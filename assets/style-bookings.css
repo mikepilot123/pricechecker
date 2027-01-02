@@ -186,6 +186,9 @@
 }
 .appt-subnav-btn:hover { background: var(--card-hover); }
 .appt-subnav-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Accounting's sections on mobile: one drop-down. */
+.account-content-subnav { margin-bottom: 18px; }
+.account-content-subnav select { min-height: 48px; font-weight: 600; cursor: pointer; }
 
 .completed-repairs-topbar {
   position: sticky;

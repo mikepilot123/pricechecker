@@ -37,7 +37,7 @@
   <!-- One stylesheet in several files: later files override earlier ones, so keep this order. -->
   <link rel="stylesheet" href="assets/style.css?v=split-1" />
   <link rel="stylesheet" href="assets/style-repairs.css?v=acc-more-1" />
-  <link rel="stylesheet" href="assets/style-bookings.css?v=split-1" />
+  <link rel="stylesheet" href="assets/style-bookings.css?v=acct-select-1" />
   <link rel="stylesheet" href="assets/style-accounts.css?v=split-1" />
   <link rel="stylesheet" href="assets/style-invoices.css?v=payments-1" />
   <link rel="stylesheet" href="assets/style-devices.css?v=split-1" />
@@ -531,17 +531,11 @@
 
   <!-- ============ ACCOUNT VIEW ============ -->
   <!-- Money in and money out. Navigated from the sidebar's "Account sections"
-       group (Expenses / Bank account) on desktop, or the in-page pill row
-       below on mobile, same split as Appointments/Targets. -->
+       group (Expenses / Bank account) on desktop, or the drop-down below on
+       mobile (filled from the sidebar group by assets/intake.js). -->
   <main class="container view" id="view-account" hidden>
-    <div class="appt-subnav account-content-subnav" role="tablist" aria-label="Account sections">
-      <button type="button" class="appt-subnav-btn" data-account-panel="expenses" role="tab" aria-selected="false">Expenses</button>
-      <button type="button" class="appt-subnav-btn active" data-account-panel="overview" role="tab" aria-selected="true">Bank account</button>
-      <button type="button" class="appt-subnav-btn" data-account-panel="cashIntelligence" hidden role="tab" aria-selected="false">Cash Flow Intelligence</button>
-      <button type="button" class="appt-subnav-btn" data-account-panel="cashCount" role="tab" aria-selected="false">Cash count</button>
-      <button type="button" class="appt-subnav-btn" data-account-panel="customOrders" role="tab" aria-selected="false">Custom orders</button>
-      <button type="button" class="appt-subnav-btn" data-account-panel="staffCash" role="tab" aria-selected="false">Staff cash</button>
-      <button type="button" class="appt-subnav-btn" data-account-panel="forecast" role="tab" aria-selected="false">Forecast &amp; profit</button>
+    <div class="account-content-subnav">
+      <select class="text-input" id="accountPanelSelect" aria-label="Accounting section"></select>
     </div>
     <!-- ---------- Bank account balance ---------- -->
     <section class="appt-panel" data-account-panel-section="overview">
@@ -3178,7 +3172,7 @@
   <script defer src="assets/intake-money.js?v=payments-1"></script>
   <script defer src="assets/intake-expenses.js?v=split-1"></script>
   <script defer src="assets/intake-collection.js?v=warranty-14"></script>
-  <script defer src="assets/intake.js?v=acc-more-1"></script>
+  <script defer src="assets/intake.js?v=acct-select-1"></script>
   <script defer src="assets/invoice.js?v=payments-1"></script>
   <script defer src="assets/email.js?v=invoice-reminders-1"></script>
   <script defer src="assets/zoho.js?v=zoho-2"></script>
